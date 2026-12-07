@@ -55,8 +55,13 @@ async function audit(vacancyId, action, performedById, payload) {
 async function emailMember(member, vacancy, exercise, kind, { candidateName } = {}) {
   const role = member.isChair ? 'as chair of the shortlisting committee'
     : member.isSecretary ? 'as secretary of the shortlisting committee' : 'as a member of the shortlisting committee';
+  const reviewEnds = exercise.moderationDeadline ? ` The joint review ends by ${escapeHtml(formatWhen(exercise.moderationDeadline))}.` : '';
   const lead = kind === 'moderation'
-    ? '<p>Rating has closed. As chair, please use your link to settle the items the committee disagreed on.</p>'
+    ? `<p>Rating has closed. As chair, please use your link to settle the items the committee disagreed on.${reviewEnds}</p>`
+    : kind === 'review'
+      ? `<p>Rating has closed for <strong>${escapeHtml(vacancy.jobRef)} ${escapeHtml(vacancy.title)}</strong>, and the committee's joint review is open.
+Your link now shows every member's ratings. Where the committee disagreed on an essential criterion you can change your own vote, giving
+your reason - every change is kept. The chair rules on whatever is still split.${reviewEnds}</p>`
     : kind === 'acting'
       ? `<p>The chair of the shortlisting committee for <strong>${escapeHtml(vacancy.jobRef)} ${escapeHtml(vacancy.title)}</strong> has a conflict
 of interest for <strong>${escapeHtml(candidateName || 'one applicant')}</strong>. HR has asked you to rule, in the chair's place, on the items the
@@ -94,7 +99,7 @@ async function computeRanking(exercise) {
       conflict: Boolean(x.conflictAt),
       values: Object.fromEntries(x.ratings.map((r) => [r.criterionId, r.value]))
     }))
-  })), exercise.decisions || []);
+  })), exercise.decisions || [], { scoring: exercise.scoring || committee.SCORING });
   const appOf = new Map(apps.map((a) => [a.id, a]));
   const chair = (exercise.members || []).find((m) => m.isChair);
   return {
@@ -235,6 +240,13 @@ async function get(req, res) {
       proposedCount: await model.countByStatus(vacancyId, ['ShortlistProposed']),
       approvedCount: await model.countByStatus(vacancyId, PAST_SHORTLIST),
       results: showResults ? rows : null,
+      // Members' changes of their own votes at the joint review (scoring 2).
+      ratingChanges: showResults && (exercise.scoring || committee.SCORING) >= 2
+        ? ((await model.findRatingChanges(exercise.id)) || []).map((h) => ({
+          applicationId: h.assignment.applicationId, criterionId: h.criterionId, name: h.memberName,
+          from: h.fromValue, to: h.toValue, reason: h.reason, at: h.changedAt
+        }))
+        : [],
       coverage: exercise.status === 'Rating' ? coverageOf(exercise, rows) : null,
       disputedCount: showResults ? rows.filter((r) => r.band === 'Disputed').length : null
     }
@@ -589,6 +601,11 @@ async function startModeration(req, res) {
   const chair = exercise.members.find((m) => m.isChair);
   const vacancy = await vacancyModel.findById(exercise.vacancyId);
   if (chair && disputed > 0) await emailMember(chair, vacancy, exercise, 'moderation');
+  // Scoring 2: every member may change their own vote on a disputed item at
+  // the joint review, so every member is told it is open.
+  if (disputed > 0 && (exercise.scoring || committee.SCORING) >= 2) {
+    for (const m of exercise.members.filter((x) => !x.isChair && x.submittedAt)) await emailMember(m, vacancy, exercise, 'review');
+  }
   // Acting chairs named during rating, for disputed applicants only.
   for (const r of rows.filter((x) => x.band === 'Disputed' && x.chairConflicted && x.actingChair)) {
     const acting = exercise.members.find((m) => m.id === r.actingChair.memberId);
@@ -616,7 +633,10 @@ async function close(req, res) {
     data: { committeeRank: r.rank, committeeBand: r.band, committeeScore: r.score, committeeAgreement: r.agreement }
   })));
   await audit(exercise.vacancyId, 'Shortlisting committee closed', req.user.id, {
-    ranking: rows.map((r) => ({ applicationId: r.applicationId, rank: r.rank, band: r.band, score: r.score }))
+    ranking: rows.map((r) => ({
+      applicationId: r.applicationId, rank: r.rank, band: r.band, score: r.score,
+      ...(r.essentialPoints != null ? { essentialPoints: r.essentialPoints, desirablePoints: r.desirablePoints } : {})
+    }))
   });
   await hiringManagers.notify(exercise.vacancyId, 'shortlistingComplete');
   broadcastDashboardEvent('ShortlistCommitteeUpdated', { vacancyId: exercise.vacancyId });

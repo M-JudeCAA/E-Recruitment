@@ -10,6 +10,8 @@ const router = express.Router();
 router.use('/:token', panelLimiters);
 router.get('/:token', controller.view);
 router.get('/:token/advert', controller.advert);
+router.get('/:token/scores', controller.scores);
+router.put('/:token/applicants/:applicationId/revise', controller.revise);
 router.get('/:token/applicants/:applicationId', controller.applicant);
 router.put('/:token/applicants/:applicationId/ratings', controller.saveRatings);
 router.post('/:token/applicants/:applicationId/conflict', controller.declareConflict);

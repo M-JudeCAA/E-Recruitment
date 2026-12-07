@@ -1182,6 +1182,10 @@ model ShortlistExercise {
   // closes anything by itself - HR closes rating and the exercise.
   ratingDeadline          DateTime?
   moderationDeadline      DateTime?
+  // How the committee's ratings are scored (shortlistCommitteeService): 2
+  // since 3 Dec 2026 (essential 70 / desirable 30, pass mark 70); 1 for
+  // exercises closed before, which keep the results they closed with.
+  scoring                 Int                       @default(2)
   nominationStatus        CommitteeNominationStatus @default(Draft)
   nominationSubmittedAt   DateTime?
   nominationSubmittedById Int?
@@ -1240,14 +1244,17 @@ model ShortlistAssignment {
   conflictAt     DateTime?
   conflictReason String?           @db.Text
   ratings        ShortlistRating[]
+  ratingChanges  ShortlistRatingChange[]
 
   @@unique([memberId, applicationId])
   @@index([applicationId])
 }
 
 // One member's rating of one applicant on one criterion. Essential: 0 not
-// met, 1 partly met, 2 met. Desirable: 1-5. Editable until the member
-// submits; no history is kept.
+// met, 2 met (1 partly met, scoring 1 only). Desirable: 0-5 (1-5 in scoring
+// 1). Editable until the member submits; after that only a disputed
+// essential vote changes, at moderation, each change kept in
+// ShortlistRatingChange.
 model ShortlistRating {
   id           Int                 @id @default(autoincrement())
   assignmentId Int
@@ -1258,6 +1265,23 @@ model ShortlistRating {
   updatedAt    DateTime            @updatedAt
 
   @@unique([assignmentId, criterionId])
+}
+
+// A member changing their own vote on a disputed essential criterion at the
+// committee's joint review (3 Dec 2026), with the reason - the history the
+// committee and HR see. memberName is a snapshot.
+model ShortlistRatingChange {
+  id           Int                 @id @default(autoincrement())
+  assignmentId Int
+  assignment   ShortlistAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  criterionId  String
+  fromValue    Int?
+  toValue      Int
+  reason       String              @db.Text
+  memberName   String
+  changedAt    DateTime            @default(now())
+
+  @@index([assignmentId])
 }
 
 // The chair's ruling on a disputed essential criterion for one applicant,

@@ -12,7 +12,7 @@ import { useConfirm } from './ConfirmDialog';
 import { useReportError } from './ErrorDialog';
 import ReasonDialog from './ReasonDialog';
 import { inputStyle, sectionLabel, hintText, chipStyle } from './interviews/formStyles';
-import { BAND_LABELS, STAGE_LABELS, ratingLabel } from '../utils/shortlistCommittee';
+import { BAND_LABELS, CONSENSUS_LABELS, QUALIFIED_BANDS, STAGE_LABELS, PASS_MARK, ratingLabel, sheetPoints, formatPoints } from '../utils/shortlistCommittee';
 
 // HR's side of a vacancy's shortlisting committee (backend
 // shortlistCommitteeController.js). Setup: the assessment sheet (generated
@@ -35,19 +35,42 @@ function toLocalInput(value) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+// What the weights mean, in words: which essential criteria an applicant can
+// miss and still pass, and which they can't.
+function MakeUpLine({ rows, sheet }) {
+  const name = (k) => {
+    const i = rows.findIndex((c, idx) => (c.id || `#${idx}`) === k);
+    return rows[i]?.label?.trim() || 'an unnamed criterion';
+  };
+  const list = (keys) => keys.map((k) => `"${name(k)}"`).join(keys.length > 2 ? ', ' : ' or ');
+  if (!rows.some((c) => c.kind === 'Essential')) return null;
+  return (
+    <p style={{ ...hintText, margin: '8px 0 0', padding: '8px 10px', background: 'var(--color-bg-subtle)', borderRadius: 'var(--radius-sm)' }}>
+      {!rows.some((c) => c.kind === 'Desirable')
+        ? 'There are no desirable criteria, so only an applicant who meets every essential criterion reaches the pass mark.'
+        : sheet.canMiss.length
+          ? `An applicant can miss ${list(sheet.canMiss)} and still pass, if their desirable ratings make up that criterion's points.`
+          : 'Every essential criterion is worth more than the 30 desirable points, so each must be met to pass.'}
+      {rows.some((c) => c.kind === 'Desirable') && sheet.mustMeet.length > 0 && ` ${list(sheet.mustMeet)} must be met.`}
+    </p>
+  );
+}
+
 function CriteriaEditor({ criteria, onSave, saving }) {
   const [rows, setRows] = useState(criteria);
   useEffect(() => setRows(criteria), [criteria]);
   const set = (i, patch) => setRows(rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
   const dirty = JSON.stringify(rows) !== JSON.stringify(criteria);
+  const sheet = sheetPoints(rows);
 
   return (
     <div style={{ marginBottom: 16 }}>
       <span style={sectionLabel}>Assessment sheet</span>
       <p style={{ ...hintText, marginTop: 0 }}>
-        Built from the vacancy's requirements. Essential criteria are rated Met / Partly met / Not met and decide who qualifies;
-        desirable criteria are rated 1-5 and separate the qualified. The weight (1-5) sets how much each counts in the score.
-        The sheet locks when rating opens.
+        Built from the vacancy's requirements. Essential criteria are rated Met / Not met and share 70 points; desirable criteria are
+        rated 0 (not held) to 5 and share 30. The weight (1-5) sets each criterion's share of its group's points. An applicant passes
+        with {PASS_MARK} points or more, so a missed essential criterion can be made up by desirable points - unless it is worth more
+        than 30. The sheet locks when rating opens.
       </p>
       {rows.map((c, i) => (
         <div key={c.id || i} style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6, flexWrap: 'wrap' }}>
@@ -59,11 +82,18 @@ function CriteriaEditor({ criteria, onSave, saving }) {
           <select aria-label="Weight" value={c.weight} onChange={(e) => set(i, { weight: Number(e.target.value) })} style={{ ...inputStyle, width: 90 }}>
             {[1, 2, 3, 4, 5].map((w) => <option key={w} value={w}>Weight {w}</option>)}
           </select>
+          <span style={{ ...hintText, width: 70, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }} title="Points this criterion is worth">
+            {formatPoints(sheet.points[c.id || `#${i}`])} pts
+          </span>
+          {sheet.mustMeet.includes(c.id || `#${i}`) && (
+            <span style={{ ...hintText, color: 'var(--color-danger)', fontWeight: 600 }} title="Worth more than the 30 desirable points, so it can never be made up">Must be met</span>
+          )}
           {c.autoKey && <span style={hintText} title="Raters see the automated check for this criterion">system check</span>}
           <button type="button" aria-label="Remove criterion" onClick={() => setRows(rows.filter((_, idx) => idx !== i))}
             style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-danger)' }}><Trash2 size={14} /></button>
         </div>
       ))}
+      <MakeUpLine rows={rows} sheet={sheet} />
       <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
         <Button variant="ghost" onClick={() => setRows([...rows, { kind: 'Essential', label: '', weight: 1 }])}><Plus size={14} /> Add criterion</Button>
         <Button onClick={() => onSave(rows)} disabled={!dirty} loading={saving} loadingText="Saving...">Save sheet</Button>
@@ -165,25 +195,35 @@ function CoverageList({ coverage, onAdd, busy }) {
 
 function ResultsTable({ exercise, canEdit, onActingChair, busy }) {
   const [open, setOpen] = useState(null);
+  const { points } = sheetPoints(exercise.criteria);
   const pager = usePagination(exercise.results);
   const criteria = exercise.criteria;
+  // Scoring 2: essential and desirable points, total, pass/fail; scoring 1
+  // (closed before 3 Dec 2026): band, score and agreement as they were.
+  const v2 = exercise.scoring !== 1;
+  const headers = v2
+    ? ['Rank', 'Applicant', 'Result', 'Essential /70', 'Desirable /30', 'Score', 'Raters', '']
+    : ['Rank', 'Applicant', 'Committee view', 'Score', 'Agreement', 'Raters', ''];
+  const num = { padding: '8px 10px', fontVariantNumeric: 'tabular-nums' };
   return (
     <div style={{ border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)', marginBottom: 12, overflowX: 'auto' }}>
+      {v2 && <p style={{ ...hintText, margin: 0, padding: '8px 10px' }}>Pass mark {PASS_MARK}. While an essential criterion is disputed it earns nothing, so a disputed applicant's score is what is settled so far.</p>}
       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
         <thead>
           <tr style={{ background: 'var(--color-bg-subtle)', textAlign: 'left' }}>
-            {['Rank', 'Applicant', 'Committee view', 'Score', 'Agreement', 'Raters', ''].map((h) => <th key={h} style={{ padding: '8px 10px', fontWeight: 600 }}>{h}</th>)}
+            {headers.map((h) => <th key={h} style={{ padding: '8px 10px', fontWeight: 600 }}>{h}</th>)}
           </tr>
         </thead>
         <tbody>
           {pager.pageRows.map((r) => (
             <React.Fragment key={r.applicationId}>
               <tr style={{ borderTop: '1px solid var(--color-border)' }}>
-                <td style={{ padding: '8px 10px', fontVariantNumeric: 'tabular-nums' }}>{['Unanimous', 'Majority'].includes(r.band) ? r.rank : '—'}</td>
+                <td style={{ padding: '8px 10px', fontVariantNumeric: 'tabular-nums' }}>{QUALIFIED_BANDS.includes(r.band) ? r.rank : '—'}</td>
                 <td style={{ padding: '8px 10px' }}>{r.candidateName}</td>
                 <td style={{ padding: '8px 10px' }}>
                   <StatusBadge status={r.band} label={BAND_LABELS[r.band]} />
                   {r.disputed.length > 0 && <span style={{ ...hintText, marginLeft: 6 }}>{r.disputed.length} to settle</span>}
+                  {v2 && r.consensus && <span style={{ ...hintText, marginLeft: 6 }}>{CONSENSUS_LABELS[r.consensus]}</span>}
                   {r.chairConflicted && r.band === 'Disputed' && exercise.status === 'Moderation' && (
                     <div style={{ ...hintText, marginTop: 4 }}>
                       Chair stood down.{' '}
@@ -198,8 +238,18 @@ function ResultsTable({ exercise, canEdit, onActingChair, busy }) {
                     </div>
                   )}
                 </td>
-                <td style={{ padding: '8px 10px', fontVariantNumeric: 'tabular-nums' }}>{r.score}</td>
-                <td style={{ padding: '8px 10px', fontVariantNumeric: 'tabular-nums' }}>{Math.round(r.agreement * 100)}%</td>
+                {v2 ? (
+                  <>
+                    <td style={num}>{formatPoints(r.essentialPoints)}</td>
+                    <td style={num}>{formatPoints(r.desirablePoints)}</td>
+                    <td style={{ ...num, fontWeight: 600 }}>{formatPoints(r.score)}</td>
+                  </>
+                ) : (
+                  <>
+                    <td style={num}>{r.score}</td>
+                    <td style={num}>{Math.round(r.agreement * 100)}%</td>
+                  </>
+                )}
                 <td style={{ padding: '8px 10px' }}>{r.raterCount}</td>
                 <td style={{ padding: '8px 10px' }}>
                   <button type="button" aria-label={open === r.applicationId ? 'Hide ratings' : 'Show ratings'} onClick={() => setOpen(open === r.applicationId ? null : r.applicationId)}
@@ -208,7 +258,7 @@ function ResultsTable({ exercise, canEdit, onActingChair, busy }) {
               </tr>
               {open === r.applicationId && (
                 <tr>
-                  <td colSpan={7} style={{ padding: '4px 10px 12px', background: 'var(--color-bg-subtle)' }}>
+                  <td colSpan={headers.length} style={{ padding: '4px 10px 12px', background: 'var(--color-bg-subtle)' }}>
                     {criteria.map((c) => {
                       const result = r.criteria.find((x) => x.id === c.id);
                       return (
@@ -216,10 +266,16 @@ function ResultsTable({ exercise, canEdit, onActingChair, busy }) {
                           <strong>{c.label}</strong> <span style={hintText}>({c.kind})</span>
                           {c.kind === 'Essential' && <> · {result.outcome === 'Disputed' ? <strong style={{ color: 'var(--color-warning)' }}>Disputed</strong> : result.outcome === 'Met' ? 'Met' : 'Not met'}{result.decidedByChair ? ' (chair\'s ruling)' : result.unanimous ? ' (unanimous)' : ''}</>}
                           {c.kind === 'Desirable' && result.average != null && <> · average {result.average}/5</>}
+                          {(exercise.ratingChanges || []).filter((h) => h.applicationId === r.applicationId && h.criterionId === c.id).map((h) => (
+                            <div key={`${h.name}-${h.at}`} style={{ ...hintText, color: 'var(--color-primary)' }}>
+                              {h.name} changed their vote at the review: {ratingLabel(c, h.from)} to {ratingLabel(c, h.to)} - "{h.reason}" ({new Date(h.at).toLocaleString()})
+                            </div>
+                          ))}
+                          {v2 && points[c.id] != null && <span style={hintText}> · {formatPoints(Math.round(points[c.id] * (result.credit || 0) * 10) / 10)} of {formatPoints(points[c.id])} pts</span>}
                           <div style={hintText}>
                             {r.raters.filter((x) => x.submitted).map((x) => (x.conflict
                               ? `${x.name}: stood down (${x.conflictReason})`
-                              : `${x.name}: ${ratingLabel(c, x.ratings[c.id]?.value)}${x.ratings[c.id]?.comment ? ` - "${x.ratings[c.id].comment}"` : ''}`)).join(' · ')}
+                              : `${x.name}: ${ratingLabel(c, x.ratings[c.id]?.value, exercise.scoring)}${x.ratings[c.id]?.comment ? ` - "${x.ratings[c.id].comment}"` : ''}`)).join(' · ')}
                           </div>
                         </div>
                       );

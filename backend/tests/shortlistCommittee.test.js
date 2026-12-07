@@ -230,8 +230,8 @@ describe('moving through the stages', () => {
     expect(prisma.shortlistExercise.updateMany).not.toHaveBeenCalled();
   });
 
-  test('closing snapshots each applicant\'s rank, band and score', async () => {
-    prisma.shortlistExercise.findUnique.mockResolvedValue(exercise({ status: 'Moderation' }));
+  test('closing snapshots each applicant\'s rank, band and score (scoring 1)', async () => {
+    prisma.shortlistExercise.findUnique.mockResolvedValue(exercise({ status: 'Moderation', scoring: 1 }));
     prisma.shortlistAssignment.findMany.mockResolvedValue(assignmentsFor({
       100: [[2, 3], [2, 3], [2, 3]], // unanimous
       101: [[2, 5], [2, 5], [0, 5]] // majority, better desirable
@@ -245,6 +245,23 @@ describe('moving through the stages', () => {
     expect(prisma.application.update).toHaveBeenCalledWith({
       where: { id: 101 }, data: expect.objectContaining({ committeeRank: 2, committeeBand: 'Majority' })
     });
+  });
+});
+
+test('closing snapshots each applicant score under scoring 2: essential 70 / desirable 30', async () => {
+  prisma.shortlistExercise.findUnique.mockResolvedValue(exercise({ status: 'Moderation', scoring: 2 }));
+  prisma.shortlistAssignment.findMany.mockResolvedValue(assignmentsFor({
+    100: [[2, 3], [2, 3], [2, 3]], // essential met (70) + desirable 3/5 of 30 (18)
+    101: [[0, 5], [0, 5], [0, 5]] // essential not met, by everyone: 0 + 30
+  }));
+  prisma.application.findMany.mockResolvedValue(appsFor([100, 101]));
+  const res = mockRes();
+  await hr.close({ ...staff, params, body: {} }, res);
+  expect(prisma.application.update).toHaveBeenCalledWith({
+    where: { id: 100 }, data: expect.objectContaining({ committeeRank: 1, committeeBand: 'Passed', committeeScore: 88 })
+  });
+  expect(prisma.application.update).toHaveBeenCalledWith({
+    where: { id: 101 }, data: expect.objectContaining({ committeeRank: 2, committeeBand: 'Failed', committeeScore: 30 })
   });
 });
 
@@ -557,5 +574,79 @@ describe('UAT, 3 Dec 2026: what members see, the secretary and the deadlines', (
     const theirs = mockRes();
     await hr.get({ user: { id: 61, role: 'Director' }, params }, theirs);
     expect(theirs.json.mock.calls[0][0].exercise.nominationSubmittedByYou).toBe(false);
+  });
+});
+
+describe('scoring 2 at the joint review', () => {
+  const moderation = (overrides = {}) => ({ ...exercise({ status: 'Moderation', scoring: 2, ...overrides }), vacancy: { id: 3, jobRef: 'UCAA/1', title: 'ATC', positionsRequired: 1 } });
+  const asMember = (i, overrides) => prisma.shortlistMember.findUnique.mockResolvedValue({ ...MEMBERS[i], exercise: moderation(overrides) });
+  const revise = async (body, token = 't3') => {
+    const res = mockRes();
+    await panel.revise({ params: { token, applicationId: '100' }, body }, res);
+    return res;
+  };
+  beforeEach(() => {
+    // Applicant 100: the chair and Member Two say Met, Member Three Not met.
+    prisma.shortlistAssignment.findMany.mockResolvedValue(assignmentsFor({ 100: [[2, 3], [2, 3], [0, 3]] }));
+    prisma.application.findMany.mockResolvedValue(appsFor([100]));
+    prisma.shortlistAssignment.findUnique.mockResolvedValue({ id: 1002, memberId: 3, applicationId: 100, conflictAt: null, ratings: [] });
+    prisma.shortlistRatingChange.findMany.mockResolvedValue([]);
+  });
+
+  test('a member changes their own vote on a disputed item, with a reason, and the change is kept', async () => {
+    asMember(2);
+    expect((await revise({ criterionId: 'e1e1e1', value: 2, reason: 'short' })).status).toHaveBeenCalledWith(400);
+
+    const res = await revise({ criterionId: 'e1e1e1', value: 2, reason: 'The transcript shows the degree after all' });
+    expect(res.status).not.toHaveBeenCalled();
+    expect(prisma.shortlistRating.update).toHaveBeenCalledWith({ where: { assignmentId_criterionId: { assignmentId: 1002, criterionId: 'e1e1e1' } }, data: { value: 2 } });
+    expect(prisma.shortlistRatingChange.create).toHaveBeenCalledWith({ data: {
+      assignmentId: 1002, criterionId: 'e1e1e1', fromValue: 0, toValue: 2, reason: 'The transcript shows the degree after all', memberName: 'Member Three'
+    } });
+  });
+
+  test('not once the chair has ruled, and not in an exercise scored the old way', async () => {
+    asMember(2, { decisions: [{ applicationId: 100, criterionId: 'e1e1e1', outcome: 'Met', reason: 'x', decidedByName: 'Chair Person' }] });
+    expect((await revise({ criterionId: 'e1e1e1', value: 2, reason: 'The transcript shows the degree after all' })).status).toHaveBeenCalledWith(422);
+    asMember(2, { scoring: 1 });
+    expect((await revise({ criterionId: 'e1e1e1', value: 2, reason: 'The transcript shows the degree after all' })).status).toHaveBeenCalledWith(422);
+    expect(prisma.shortlistRating.update).not.toHaveBeenCalled();
+  });
+
+  test('an item the members agreed on stays listed, with its history', async () => {
+    prisma.shortlistAssignment.findMany.mockResolvedValue(assignmentsFor({ 100: [[2, 3], [2, 3], [2, 3]] }));
+    prisma.shortlistRatingChange.findMany.mockResolvedValue([{
+      assignmentId: 1002, criterionId: 'e1e1e1', fromValue: 0, toValue: 2, reason: 'Transcript checked', memberName: 'Member Three',
+      changedAt: new Date('2026-12-08T09:00:00Z'), assignment: { applicationId: 100, memberId: 3 }
+    }]);
+    asMember(1);
+    prisma.shortlistAssignment.findMany.mockResolvedValueOnce([{ applicationId: 100, calibration: false, conflictAt: null, ratings: [], application: { id: 100, candidate: { fullName: 'Candidate 100' } } }]);
+    const res = mockRes();
+    await panel.view({ params: { token: 't2' } }, res);
+    const [item] = res.json.mock.calls[0][0].disputes[0].items;
+    expect(item).toMatchObject({ agreed: 'Met', canRevise: false, history: [expect.objectContaining({ name: 'Member Three', from: 0, to: 2 })] });
+  });
+
+  test('every member sees the committee\'s scores, with each member\'s ratings', async () => {
+    asMember(1);
+    const res = mockRes();
+    await panel.scores({ params: { token: 't2' } }, res);
+    const body = res.json.mock.calls[0][0];
+    expect(body.passMark).toBe(70);
+    expect(body.points).toEqual({ e1e1e1: 70, d1d1d1: 30 });
+    expect(body.applicants[0]).toMatchObject({ applicationId: 100, band: 'Disputed', essentialPoints: 0, desirablePoints: 18 });
+    expect(body.applicants[0].raters.map((r) => r.ratings.e1e1e1)).toEqual([2, 2, 0]);
+  });
+
+  test('ratings are on the new scales: Met / Not met, and 0 to 5', async () => {
+    prisma.shortlistMember.findUnique.mockResolvedValue({ ...MEMBERS[1], submittedAt: null, exercise: { ...exercise({ status: 'Rating', scoring: 2 }), vacancy: VACANCY } });
+    prisma.shortlistAssignment.findUnique.mockResolvedValue({ id: 55, memberId: 2, applicationId: 100, conflictAt: null, ratings: [] });
+    let res = mockRes();
+    await panel.saveRatings({ params: { token: 't2', applicationId: '100' }, body: { ratings: [{ criterionId: 'e1e1e1', value: 1 }] } }, res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json.mock.calls[0][0].error).toMatch(/Met or Not met/);
+    res = mockRes();
+    await panel.saveRatings({ params: { token: 't2', applicationId: '100' }, body: { ratings: [{ criterionId: 'd1d1d1', value: 0 }] } }, res);
+    expect(prisma.shortlistRating.upsert).toHaveBeenCalledTimes(1);
   });
 });

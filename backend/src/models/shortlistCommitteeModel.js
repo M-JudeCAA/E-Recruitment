@@ -41,6 +41,16 @@ module.exports = {
   deleteMember: (id) => prisma.shortlistMember.delete({ where: { id } }),
   // One chair per exercise - clearing the others before setting a new one.
   clearChair: (exerciseId) => prisma.shortlistMember.updateMany({ where: { exerciseId, isChair: true }, data: { isChair: false } }),
+  // A member's change of their own vote at the joint review, and the vote.
+  reviseRating: (assignmentId, criterionId, change) => prisma.$transaction([
+    prisma.shortlistRating.update({ where: { assignmentId_criterionId: { assignmentId, criterionId } }, data: { value: change.toValue } }),
+    prisma.shortlistRatingChange.create({ data: { assignmentId, criterionId, ...change } })
+  ]),
+  findRatingChanges: (exerciseId) => prisma.shortlistRatingChange.findMany({
+    where: { assignment: { member: { exerciseId } } },
+    orderBy: { changedAt: 'asc' },
+    select: { assignmentId: true, criterionId: true, fromValue: true, toValue: true, reason: true, memberName: true, changedAt: true, assignment: { select: { applicationId: true, memberId: true } } }
+  }),
   clearSecretary: (exerciseId) => prisma.shortlistMember.updateMany({ where: { exerciseId, isSecretary: true }, data: { isSecretary: false } }),
   markSubmitted: (id, at) => prisma.shortlistMember.updateMany({ where: { id, submittedAt: null }, data: { submittedAt: at } }),
 
