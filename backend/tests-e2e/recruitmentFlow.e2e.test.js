@@ -163,7 +163,9 @@ test('carries a vacancy from creation to an accepted hire', async () => {
     body: '<p>We appoint {{candidateName}} as {{jobTitle}} from {{startDate}}.</p>'
   }), 200);
   const appointment = expectStatus(await api(tokens.hro).get(`/api/documents/offers/${offer.id}/appointment`), 200).body;
-  expect(appointment.html).toMatch(/^<p>We appoint Alice Nakato as .+ from \d{1,2} \w+ \d{4}\.<\/p>$/);
+  // HR's wording, printed on the letterhead with the job reference as Our Ref.
+  expect(appointment.html).toMatch(/<div class="lh-body"><p>We appoint Alice Nakato as .+ from \d{1,2} \w+ \d{4}\.<\/p><\/div>/);
+  expect(appointment.html).toMatch(/Our Ref: UCAA\/ADV\/EXT\/\d{3}\/\d{4}/);
   expect(await prisma.dataAccessLog.count({ where: { action: 'Printed an appointing instrument' } })).toBe(1);
   expectStatus(await api(tokens.manager).delete('/api/documents/templates/appointmentInstrument'), 200);
   expect(expectStatus(await api(tokens.hro).get(`/api/documents/offers/${offer.id}/appointment`), 200).body.html).toContain('RE: APPOINTMENT AS');
