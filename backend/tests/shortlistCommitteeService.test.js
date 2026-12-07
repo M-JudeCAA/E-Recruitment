@@ -1,5 +1,6 @@
 const {
-  defaultCriteria, normalizeCriteria, planAssignments, computeResults, shortlistFromResults, MET, PARTLY, NOT_MET
+  defaultCriteria, normalizeCriteria, planAssignments, computeResultsV1: computeResults, computeResults: computeCurrent,
+  sheetPoints, validRating, shortlistFromResults, MET, PARTLY, NOT_MET
 } = require('../src/services/shortlistCommitteeService');
 
 const E1 = { id: 'e1e1e1', kind: 'Essential', label: 'Degree', weight: 1 };
@@ -20,7 +21,8 @@ function applicant(applicationId, raters, extra = {}) {
   };
 }
 
-describe('computeResults', () => {
+// Scoring 1 - exercises closed before 3 Dec 2026.
+describe('computeResults (scoring 1)', () => {
   test('bands follow the committee\'s agreement on essential criteria', () => {
     const rows = computeResults(CRITERIA, [
       applicant(1, [[MET, MET, 4], [MET, MET, 4], [MET, MET, 2]]), // unanimous
@@ -168,5 +170,95 @@ describe('criteria', () => {
     expect(out[1].id).toMatch(/^[a-f0-9]{12}$/);
     expect(() => normalizeCriteria([{ kind: 'Desirable', label: 'Masters' }])).toThrow(/Essential/);
     expect(() => normalizeCriteria([{ kind: 'Essential', label: 'Degree', weight: 9 }])).toThrow(/weight/);
+  });
+});
+
+// Scoring 2 (3 Dec 2026): essential 70 / desirable 30 by weight, pass mark
+// 70, Met / Not met only, desirable 0-5 at rating / 5.
+describe('scoring 2', () => {
+  // The worked example agreed with HR: Senior Accountant.
+  const DEG = { id: 'deg000', kind: 'Essential', label: 'Degree in Accounting', weight: 2 };
+  const EXP = { id: 'exp000', kind: 'Essential', label: '5 years experience', weight: 1 };
+  const CPA = { id: 'cpa000', kind: 'Essential', label: 'CPA', weight: 1 };
+  const MAS = { id: 'mas000', kind: 'Desirable', label: 'Masters', weight: 2 };
+  const PUB = { id: 'pub000', kind: 'Desirable', label: 'Public sector experience', weight: 1 };
+  const SHEET = [DEG, EXP, CPA, MAS, PUB];
+  // Three raters agreeing on everything: essentials [deg, exp, cpa] (true = Met), desirable ratings [mas, pub].
+  const agreed = (applicationId, [deg, exp, cpa], [mas, pub], extra = {}) => ({
+    applicationId,
+    experienceYears: extra.experienceYears || 0,
+    ratings: [0, 1, 2].map(() => ({
+      memberSubmitted: true, conflict: false,
+      values: { deg000: deg ? MET : NOT_MET, exp000: exp ? MET : NOT_MET, cpa000: cpa ? MET : NOT_MET, mas000: mas, pub000: pub }
+    }))
+  });
+
+  test('each criterion is worth its weight\'s share of 70 or 30; one worth more than 30 must be met', () => {
+    const { points, mustMeet, canMiss } = sheetPoints(SHEET);
+    expect(points).toEqual({ deg000: 35, exp000: 17.5, cpa000: 17.5, mas000: 20, pub000: 10 });
+    expect(mustMeet).toEqual(['deg000']);
+    expect(canMiss).toEqual(['exp000', 'cpa000']);
+  });
+
+  test('the worked example: a missed essential is made up by desirable points only when they reach its points', () => {
+    const rows = computeCurrent(SHEET, [
+      agreed(1, [true, true, true], [4, 3]), // Susan
+      agreed(2, [true, true, true], [1, 1]), // Stephen
+      agreed(3, [true, true, false], [5, 5]), // David
+      agreed(4, [true, false, true], [2, 3]), // Peninah
+      agreed(5, [false, true, true], [5, 5]) // Mark
+    ]);
+    const byId = Object.fromEntries(rows.map((r) => [r.applicationId, r]));
+    expect([byId[1].score, byId[2].score, byId[3].score, byId[4].score, byId[5].score]).toEqual([92, 76, 82.5, 66.5, 65]);
+    expect(byId[3]).toMatchObject({ essentialPoints: 52.5, desirablePoints: 30, band: 'Passed', consensus: 'Unanimous' });
+    expect(byId[4].band).toBe('Failed');
+    expect(byId[5].band).toBe('Failed');
+    expect(rows.map((r) => r.applicationId)).toEqual([1, 3, 2, 4, 5]);
+  });
+
+  test('0 means not held - no desirable points at all', () => {
+    const [row] = computeCurrent(SHEET, [agreed(1, [true, true, true], [0, 0])]);
+    expect(row).toMatchObject({ desirablePoints: 0, score: 70, band: 'Passed' });
+  });
+
+  test('any disagreement on an essential criterion is disputed and earns nothing until settled', () => {
+    const split = agreed(1, [true, true, true], [5, 5]);
+    split.ratings[2].values.cpa000 = NOT_MET;
+    let [row] = computeCurrent(SHEET, [split]);
+    expect(row).toMatchObject({ band: 'Disputed', disputed: ['cpa000'], essentialPoints: 52.5, consensus: null });
+
+    [row] = computeCurrent(SHEET, [split], [{ applicationId: 1, criterionId: 'cpa000', outcome: 'Met' }]);
+    expect(row).toMatchObject({ band: 'Passed', score: 100, consensus: 'Ruled' });
+  });
+
+  test('a leftover "Partly met" is no vote, and fewer than two votes goes to the chair', () => {
+    const left = agreed(1, [true, true, true], [3, 3]);
+    left.ratings[0].values.cpa000 = PARTLY;
+    left.ratings[1].values.cpa000 = PARTLY;
+    const [row] = computeCurrent(SHEET, [left]);
+    expect(row.disputed).toEqual(['cpa000']);
+    expect(row.criteria.find((c) => c.id === 'cpa000')).toMatchObject({ raters: 1, tooFewRaters: true });
+  });
+
+  test('ratings of members who stood down or never submitted do not count', () => {
+    const a = agreed(1, [true, true, true], [5, 5]);
+    a.ratings[2] = { memberSubmitted: true, conflict: true, values: { deg000: NOT_MET, exp000: NOT_MET, cpa000: NOT_MET, mas000: 0, pub000: 0 } };
+    const [row] = computeCurrent(SHEET, [a]);
+    expect(row).toMatchObject({ band: 'Passed', score: 100, raterCount: 2 });
+  });
+
+  test('the scales: Met / Not met, and 0 to 5', () => {
+    expect(validRating(DEG, MET)).toBe(true);
+    expect(validRating(DEG, PARTLY)).toBe(false);
+    expect(validRating(MAS, 0)).toBe(true);
+    expect(validRating(MAS, 6)).toBe(false);
+    // Scoring 1 kept its own.
+    expect(validRating(DEG, PARTLY, 1)).toBe(true);
+    expect(validRating(MAS, 0, 1)).toBe(false);
+  });
+
+  test('a passed applicant can be proposed for interview', () => {
+    const rows = computeCurrent(SHEET, [agreed(1, [true, true, true], [4, 3]), agreed(2, [false, true, true], [5, 5])]);
+    expect(shortlistFromResults(rows, 1)).toEqual([1]);
   });
 });

@@ -387,22 +387,22 @@ const closeApplications = (vacancyId) => prisma.vacancy.update({ where: { id: va
 const DESIRABLE_BASE = { strong: 5, good: 4, fair: 3, weak: 2 };
 
 // One member's ratings of one applicant. profile: strong | good | fair | weak;
-// notMet: the index of an essential criterion the majority find not met;
-// dispute: the index of an essential criterion the raters split on
-// (Met / Partly / Not met), which the chair must then settle.
+// notMet: the index of an essential criterion every rater finds not met;
+// dispute: the index of an essential criterion the raters split on (two
+// Met, one Not met), which goes to the committee's joint review. Scoring 2:
+// essential Met (2) / Not met (0), desirable 0-5.
 function ratingsFor(criteria, { profile = 'good', notMet = null, dispute = null }, memberIdx, salt) {
   const essentials = criteria.filter((c) => c.kind === 'Essential');
   return criteria.map((c, i) => {
     if (c.kind === 'Essential') {
       const e = essentials.indexOf(c);
       if (dispute === e) {
-        const value = [2, 1, 0][memberIdx % 3];
+        const value = [2, 2, 0][memberIdx % 3];
         return { criterionId: c.id, value, comment: value === 0 ? 'The application does not show this clearly enough for me to accept it.' : null };
       }
-      if (notMet === e && memberIdx % 3 !== 2) {
+      if (notMet === e) {
         return { criterionId: c.id, value: 0, comment: 'Not demonstrated in the application or the documents provided.' };
       }
-      if (profile === 'fair' && e === 0 && memberIdx === 1) return { criterionId: c.id, value: 1, comment: 'Only partly shown.' };
       return { criterionId: c.id, value: 2, comment: null };
     }
     const wobble = (memberIdx + i + salt) % 3 === 0 ? -1 : 0;

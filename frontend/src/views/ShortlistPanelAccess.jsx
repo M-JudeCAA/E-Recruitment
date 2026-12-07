@@ -10,7 +10,7 @@ import TextArea from '../components/TextArea';
 import Skeleton from '../components/Skeleton';
 import StatusBadge from '../components/StatusBadge';
 import { useConfirm } from '../components/ConfirmDialog';
-import { ESSENTIAL_OPTIONS, DESIRABLE_LABELS, ratingLabel } from '../utils/shortlistCommittee';
+import { essentialOptions, desirableLabels, desirableValues, ratingLabel, formatPoints, BAND_LABELS, CONSENSUS_LABELS, ESSENTIAL_LABELS } from '../utils/shortlistCommittee';
 import DocumentLink from '../components/DocumentLink';
 import Pagination, { usePagination } from '../components/Pagination';
 import { Chips } from '../components/workspace/ui';
@@ -20,10 +20,13 @@ import { orgLabel } from '../utils/orgNames';
 
 // Public page - a shortlisting committee member's private link (no account;
 // committee members are never HR staff). They rate each applicant assigned
-// to them on the vacancy's criteria - essential ones Met / Partly met / Not
-// met, desirable ones 1-5 - blind to the rest of the committee, and can
-// change any rating until they submit. At moderation the chair also gets the
-// disputed items, with every rater's view, to rule on. A large pool means
+// to them on the vacancy's criteria - essential ones Met / Not met (sharing
+// 70 points), desirable ones 0-5 (sharing 30) - blind to the rest of the
+// committee, and can change any rating until they submit. At moderation
+// (the joint review) every member sees everyone's scores and the disputed
+// items, may change their own vote on a disputed item with a reason, and the
+// chair rules on what is still split. Exercises closed before 3 Dec 2026
+// were scored Met / Partly met / Not met and 1-5. A large pool means
 // hundreds of applicants per member, so the list is searched, filtered and
 // paged; prev/next walk the list as it was filtered when the applicant was
 // opened. See backend shortlistPanelController.js.
@@ -86,7 +89,8 @@ function Profile({ applicant }) {
   );
 }
 
-function RatingSheet({ token, applicant, onSaved, onNext }) {
+function RatingSheet({ token, applicant, points, onSaved, onNext }) {
+  const scoring = applicant.scoring || 2;
   const confirm = useConfirm();
   const [values, setValues] = useState(applicant.ratings);
   const [error, setError] = useState('');
@@ -137,7 +141,9 @@ function RatingSheet({ token, applicant, onSaved, onNext }) {
         const v = values[c.id] || {};
         return (
           <fieldset key={c.id} disabled={!applicant.editable} style={{ border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)', padding: '10px 12px', margin: '0 0 10px' }}>
-            <legend style={{ fontSize: 14, fontWeight: 600, padding: '0 4px' }}>{c.label} <span style={{ ...muted, fontWeight: 400 }}>· {c.kind}</span></legend>
+            <legend style={{ fontSize: 14, fontWeight: 600, padding: '0 4px' }}>
+              {c.label} <span style={{ ...muted, fontWeight: 400 }}>· {c.kind}{points?.[c.id] != null ? ` · ${formatPoints(points[c.id])} points` : ''}</span>
+            </legend>
             {c.reference && (
               <div style={{ ...muted, marginBottom: 6 }}>
                 {c.reference.source}: {c.reference.detail}{c.reference.met === false ? ' (flagged)' : ''}
@@ -145,13 +151,20 @@ function RatingSheet({ token, applicant, onSaved, onNext }) {
             )}
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {c.kind === 'Essential'
-                ? ESSENTIAL_OPTIONS.map((o) => (
+                ? essentialOptions(scoring).map((o) => (
                   <button key={o.value} type="button" aria-pressed={v.value === o.value} style={choice(v.value === o.value)} onClick={() => set(c.id, { value: o.value })}>{o.label}</button>
                 ))
-                : [1, 2, 3, 4, 5].map((n) => (
-                  <button key={n} type="button" aria-pressed={v.value === n} title={DESIRABLE_LABELS[n]} style={choice(v.value === n)} onClick={() => set(c.id, { value: n })}>{n}</button>
+                : desirableValues(scoring).map((n) => (
+                  <button key={n} type="button" aria-pressed={v.value === n} aria-label={`${n} - ${desirableLabels(scoring)[n]}`} title={desirableLabels(scoring)[n]}
+                    style={choice(v.value === n)} onClick={() => set(c.id, { value: n })}>{n}</button>
                 ))}
             </div>
+            {c.kind === 'Desirable' && (
+              <div style={{ ...muted, marginTop: 4 }}>
+                {v.value != null ? `${v.value} - ${desirableLabels(scoring)[v.value]}. ` : ''}
+                {scoring === 1 ? '1 poor to 5 outstanding.' : '0 = not held, 1 very weak to 5 excellent.'}
+              </div>
+            )}
             <input aria-label={`Comment on ${c.label}`} placeholder={c.kind === 'Essential' && v.value === 0 ? 'Why is it not met? (required)' : 'Comment (optional)'}
               value={v.comment || ''} onChange={(e) => set(c.id, { comment: e.target.value })}
               style={{ marginTop: 8, width: '100%', padding: '8px 10px', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontSize: 13, boxSizing: 'border-box' }} />
@@ -177,6 +190,54 @@ function RatingSheet({ token, applicant, onSaved, onNext }) {
   );
 }
 
+// One disputed item, as a member sees it at the joint review: every
+// member's vote, the changes made so far, and - for a member whose vote
+// counts - changing their own vote with a reason (scoring 2).
+function ReviseVote({ token, d, item, onChanged }) {
+  const [value, setValue] = useState(null);
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [open, setOpen] = useState(false);
+  const other = item.myVote === 2 ? 0 : 2;
+  const save = async () => {
+    setError(''); setSaving(true);
+    try {
+      await client.put(`/api/shortlist-panel/${token}/applicants/${d.applicationId}/revise`, { criterionId: item.criterionId, value, reason });
+      setOpen(false); setReason(''); setValue(null);
+      await onChanged();
+    } catch (err) {
+      setError(err.response?.data?.error || 'Could not change your vote');
+    } finally {
+      setSaving(false);
+    }
+  };
+  if (!open) {
+    return (
+      <p style={{ fontSize: 13, margin: '6px 0' }}>
+        Your vote: <strong>{ESSENTIAL_LABELS[item.myVote] || 'none'}</strong>{' '}
+        <Button variant="ghost" style={{ padding: '2px 10px', fontSize: 13 }} onClick={() => { setOpen(true); setValue(other); }}>Change my vote</Button>
+      </p>
+    );
+  }
+  return (
+    <div style={{ margin: '8px 0', padding: '8px 10px', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)' }}>
+      <Alert type="error" message={error} />
+      <div style={{ display: 'flex', gap: 6, marginBottom: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <span style={{ fontSize: 13 }}>Change my vote to</span>
+        {[[2, 'Met'], [0, 'Not met']].filter(([v]) => v !== item.myVote).map(([v, label]) => (
+          <button key={v} type="button" aria-pressed={value === v} style={choice(value === v)} onClick={() => setValue(v)}>{label}</button>
+        ))}
+      </div>
+      <TextArea label="Why you are changing your vote (kept with the change)" required value={reason} onChange={(e) => setReason(e.target.value)} />
+      <div style={{ display: 'flex', gap: 8 }}>
+        <Button onClick={save} disabled={value == null || reason.trim().length < 10} loading={saving}>Change my vote</Button>
+        <Button variant="ghost" onClick={() => setOpen(false)} disabled={saving}>Cancel</Button>
+      </div>
+    </div>
+  );
+}
+
 function Disputes({ token, disputes, onChanged }) {
   const [drafts, setDrafts] = useState({});
   const [error, setError] = useState('');
@@ -199,12 +260,15 @@ function Disputes({ token, disputes, onChanged }) {
   };
 
   if (disputes.length === 0) return <Alert type="success" message="Nothing is in dispute - HR can close the exercise." />;
+  const canRuleAny = disputes.some((d) => d.canRule);
+  const canReviseAny = disputes.some((d) => d.items.some((i) => i.canRevise));
   return (
     <>
       <p style={muted}>
-        {disputes.some((d) => d.canRule)
-          ? "The committee couldn't agree on these essential criteria. Record the committee's ruling on each, with the reason - the ranking updates as you go. HR closes the exercise once none are left."
-          : "The committee couldn't agree on these essential criteria. Each member's rating is shown; the chair records the committee's ruling on each, and the rulings appear here as they are made."}
+        The committee didn't all agree on these essential criteria. Each member's vote is shown.
+        {canReviseAny && ' After discussing them you can change your own vote, giving your reason - every change is kept. An item is settled once every vote is the same.'}
+        {canRuleAny ? ' Record the committee\'s ruling on whatever is still split, with the reason - the ranking updates as you go.' : ' The chair rules on whatever is still split.'}
+        {' '}HR closes the exercise once nothing is left.
       </p>
       <Alert type="error" message={error} />
       {disputes.map((d) => (
@@ -219,18 +283,34 @@ function Disputes({ token, disputes, onChanged }) {
           {d.items.map((item) => {
             const draft = drafts[key(d, item)] || {};
             const criterion = { kind: 'Essential' };
+            const settled = item.decision || item.agreed;
             return (
               <div key={item.criterionId} style={{ borderTop: '1px solid var(--color-border)', paddingTop: 10, marginTop: 10 }}>
                 <strong>{item.label}</strong>
                 <ul style={{ fontSize: 13, paddingLeft: 18 }}>
                   {item.ratings.map((r) => <li key={r.name}>{r.name}: {ratingLabel(criterion, r.value)}{r.comment ? ` - "${r.comment}"` : ''}</li>)}
                 </ul>
+                {(item.history || []).length > 0 && (
+                  <div style={{ ...muted, marginBottom: 6 }}>
+                    {item.history.map((h) => (
+                      <div key={`${h.name}-${h.at}`}>
+                        {h.name} changed their vote: {ratingLabel(criterion, h.from)} to {ratingLabel(criterion, h.to)} - "{h.reason}" ({new Date(h.at).toLocaleString()})
+                      </div>
+                    ))}
+                  </div>
+                )}
                 {item.decision ? (
                   <p style={{ fontSize: 13 }}>
-                    <StatusBadge status={item.decision.outcome === 'Met' ? 'Majority' : 'NotQualified'} label={item.decision.outcome === 'Met' ? 'Ruled met' : 'Ruled not met'} />
+                    <StatusBadge status={item.decision.outcome === 'Met' ? 'Passed' : 'NotQualified'} label={item.decision.outcome === 'Met' ? 'Ruled met' : 'Ruled not met'} />
                     {' '}{item.decision.reason} <span style={muted}>- {item.decision.by}</span>
                   </p>
-                ) : d.canRule && (
+                ) : item.agreed ? (
+                  <p style={{ fontSize: 13 }}>
+                    <StatusBadge status={item.agreed === 'Met' ? 'Passed' : 'NotQualified'} label={item.agreed === 'Met' ? 'Agreed met at the review' : 'Agreed not met at the review'} />
+                  </p>
+                ) : null}
+                {!settled && item.canRevise && <ReviseVote token={token} d={d} item={item} onChanged={onChanged} />}
+                {!settled && d.canRule && (
                   <>
                     <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
                       {[['Met', 'Met'], ['NotMet', 'Not met']].map(([value, label]) => (
@@ -251,6 +331,85 @@ function Disputes({ token, disputes, onChanged }) {
         </Card>
       ))}
     </>
+  );
+}
+
+// Every member's scores, from the joint review on (scoring 2): each
+// applicant's result and every member's rating on every criterion.
+function CommitteeScores({ token, scoring }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const [open, setOpen] = useState(null);
+  useEffect(() => {
+    client.get(`/api/shortlist-panel/${token}/scores`)
+      .then((res) => setData(res.data))
+      .catch((err) => setError(err.response?.data?.error || 'Could not load the committee\'s scores'));
+  }, [token]);
+  const pager = usePagination(data?.applicants || []);
+  if (error) return <Alert type="error" message={error} />;
+  if (!data) return <Skeleton width="100%" height={200} radius={6} />;
+  const cell = { padding: '8px 10px', fontVariantNumeric: 'tabular-nums' };
+  return (
+    <Card style={{ padding: 0, overflowX: 'auto' }}>
+      <p style={{ ...muted, margin: 0, padding: '10px 12px' }}>
+        Every member's ratings, now that rating has closed. {data.passMark ? `Pass mark ${data.passMark}. ` : ''}
+        A disputed essential criterion earns nothing until it is settled.
+      </p>
+      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
+        <thead>
+          <tr style={{ background: 'var(--color-bg-subtle)', textAlign: 'left' }}>
+            {['Rank', 'Applicant', 'Result', 'Essential /70', 'Desirable /30', 'Score', ''].map((h) => <th key={h} style={{ padding: '8px 10px', fontWeight: 600 }}>{h}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {pager.pageRows.map((a) => (
+            <React.Fragment key={a.applicationId}>
+              <tr style={{ borderTop: '1px solid var(--color-border)' }}>
+                <td style={cell}>{a.band === 'Passed' ? a.rank : '—'}</td>
+                <td style={{ padding: '8px 10px' }}>{a.candidateName}</td>
+                <td style={{ padding: '8px 10px' }}>
+                  <StatusBadge status={a.band} label={BAND_LABELS[a.band]} />
+                  {a.consensus && <span style={{ ...muted, marginLeft: 6 }}>{CONSENSUS_LABELS[a.consensus]}</span>}
+                </td>
+                <td style={cell}>{formatPoints(a.essentialPoints)}</td>
+                <td style={cell}>{formatPoints(a.desirablePoints)}</td>
+                <td style={{ ...cell, fontWeight: 600 }}>{formatPoints(a.score)}</td>
+                <td style={{ padding: '8px 10px' }}>
+                  <button type="button" aria-label={open === a.applicationId ? 'Hide ratings' : 'Show ratings'} onClick={() => setOpen(open === a.applicationId ? null : a.applicationId)}
+                    style={{ background: 'none', border: 'none', cursor: 'pointer' }}>{open === a.applicationId ? <ChevronLeft size={16} style={{ transform: 'rotate(90deg)' }} /> : <ChevronRight size={16} style={{ transform: 'rotate(90deg)' }} />}</button>
+                </td>
+              </tr>
+              {open === a.applicationId && (
+                <tr>
+                  <td colSpan={7} style={{ padding: '4px 10px 12px', background: 'var(--color-bg-subtle)' }}>
+                    <table style={{ borderCollapse: 'collapse', fontSize: 13, width: '100%' }}>
+                      <thead>
+                        <tr>
+                          <th style={{ textAlign: 'left', padding: '4px 6px' }}>Criterion</th>
+                          {a.raters.map((r) => <th key={r.name} style={{ textAlign: 'left', padding: '4px 6px' }}>{r.name}</th>)}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {data.criteria.map((c) => (
+                          <tr key={c.id} style={{ borderTop: '1px solid var(--color-border)' }}>
+                            <td style={{ padding: '4px 6px' }}>
+                              {c.label} <span style={muted}>· {c.kind}{data.points?.[c.id] != null ? ` · ${formatPoints(data.points[c.id])} pts` : ''}</span>
+                              {a.disputed.includes(c.id) && <strong style={{ color: 'var(--color-warning)', marginLeft: 6 }}>Disputed</strong>}
+                            </td>
+                            {a.raters.map((r) => <td key={r.name} style={{ padding: '4px 6px' }}>{ratingLabel(c, r.ratings[c.id], scoring)}</td>)}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </td>
+                </tr>
+              )}
+            </React.Fragment>
+          ))}
+        </tbody>
+      </table>
+      <Pagination {...pager.props} noun="applicants" />
+    </Card>
   );
 }
 
@@ -325,7 +484,7 @@ export default function ShortlistPanelAccess() {
   }, [list, filter, query]);
   const pager = usePagination(shown, { resetKey: `${filter}|${query}` });
 
-  const wide = Boolean(openId && showAdvert && tab !== 'disputes' && tab !== 'advert');
+  const wide = Boolean(openId && showAdvert && !['disputes', 'advert', 'scores'].includes(tab));
   const wrap = (children) => <div style={{ maxWidth: wide ? 1440 : 1000, margin: '0 auto' }}>{children}</div>;
   if (error && !ctx) return wrap(<><PageHeader title="Shortlisting" /><Alert type="error" message={error} /></>);
   if (!ctx) return wrap(<><Skeleton width={260} height={22} style={{ marginBottom: 12 }} /><Skeleton width="100%" height={200} radius={6} /></>);
@@ -360,7 +519,7 @@ export default function ShortlistPanelAccess() {
     <>
       <PageHeader
         title={`Shortlisting - ${ctx.vacancy.jobRef} ${ctx.vacancy.title}`}
-        subtitle={`Hi ${ctx.name}${ctx.isChair ? ', you chair this committee' : ctx.isSecretary ? ', you are the committee secretary' : ''}. Rate each applicant against the job's requirements - the other members can't see your ratings.`}
+        subtitle={`Hi ${ctx.name}${ctx.isChair ? ', you chair this committee' : ctx.isSecretary ? ', you are the committee secretary' : ''}. ${ctx.stage === 'Moderation' ? 'Rating has closed - the committee is reviewing what it disagreed on.' : "Rate each applicant against the job's requirements - the other members can't see your ratings until rating closes."}`}
       />
       <Alert type="error" message={error} />
       <Alert type="success" message={message} />
@@ -381,7 +540,8 @@ export default function ShortlistPanelAccess() {
         {[
           ['applicants', 'My ratings'],
           ['advert', 'The advert'],
-          ...(ctx.disputes && ctx.stage === 'Moderation' ? [['disputes', `Disputed items (${ctx.disputes.filter((d) => d.items.some((i) => !i.decision)).length})`]] : [])
+          ...(ctx.disputes && ctx.stage === 'Moderation' ? [['disputes', `Disputed items (${ctx.disputes.filter((d) => d.items.some((i) => !i.decision && !i.agreed)).length})`]] : []),
+          ...(ctx.stage === 'Moderation' && ctx.scoring !== 1 ? [['scores', 'Committee scores']] : [])
         ].map(([k, label]) => (
           <button key={k} role="tab" aria-selected={tab === k} type="button" onClick={() => setTab(k)} style={{
             background: 'none', border: 'none', padding: '8px 12px', cursor: 'pointer', fontFamily: 'inherit', fontSize: 14, fontWeight: 600,
@@ -392,6 +552,8 @@ export default function ShortlistPanelAccess() {
 
       {tab === 'advert' ? (
         <AdvertPane advert={advert} error={advertError} />
+      ) : tab === 'scores' && ctx.stage === 'Moderation' ? (
+        <CommitteeScores token={token} scoring={ctx.scoring} />
       ) : tab === 'disputes' && ctx.disputes && ctx.stage === 'Moderation' ? (
         <Disputes token={token} disputes={ctx.disputes || []} onChanged={load} />
       ) : openId ? (
@@ -409,7 +571,7 @@ export default function ShortlistPanelAccess() {
             <div className={`grid grid-cols-1 md:grid-cols-2 ${showAdvert ? 'xl:grid-cols-3' : ''} gap-4`} style={{ alignItems: 'start' }}>
               {showAdvert && <AdvertPane advert={advert} error={advertError} />}
               <Profile token={token} applicant={applicant} />
-              <RatingSheet token={token} applicant={applicant} onSaved={load}
+              <RatingSheet token={token} applicant={applicant} points={ctx.points} onSaved={load}
                 onNext={() => (index >= 0 && index < navIds.length - 1 ? openApplicant(navIds[index + 1]) : openApplicant(null))} />
             </div>
           )}

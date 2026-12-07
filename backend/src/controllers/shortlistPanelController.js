@@ -39,9 +39,14 @@ async function loadMember(req, res) {
   return member;
 }
 
-function completeFor(criteria, assignment) {
-  return Boolean(assignment.conflictAt) || criteria.every((c) => assignment.ratings.some((r) => r.criterionId === c.id));
+// Every criterion rated on the exercise's scale - a "Partly met" left from
+// before scoring 2 is not a rating, so the member is asked to choose again.
+function completeFor(criteria, assignment, scoring = committee.SCORING) {
+  return Boolean(assignment.conflictAt)
+    || criteria.every((c) => assignment.ratings.some((r) => r.criterionId === c.id && committee.validRating(c, r.value, scoring)));
 }
+
+const scoringOf = (exercise) => exercise.scoring || committee.SCORING;
 
 // GET - the member's list and where they stand.
 async function view(req, res) {
@@ -59,13 +64,17 @@ async function view(req, res) {
     moderationDeadline: exercise.moderationDeadline,
     submittedAt: member.submittedAt,
     criteria: exercise.criteria,
+    scoring: scoringOf(exercise),
+    // What each criterion is worth (scoring 2), shown beside it.
+    points: scoringOf(exercise) >= 2 ? committee.sheetPoints(exercise.criteria).points : null,
+    passMark: scoringOf(exercise) >= 2 ? committee.PASS_MARK : null,
     applicants: assignments.map((a) => ({
       applicationId: a.applicationId,
       candidateName: a.application.candidate.fullName,
       calibration: a.calibration,
       conflict: Boolean(a.conflictAt),
       rated: a.ratings.length,
-      complete: completeFor(exercise.criteria, a)
+      complete: completeFor(exercise.criteria, a, scoringOf(exercise))
     }))
   };
   // Every member follows the moderation (UAT, 3 Dec 2026: their link
@@ -80,11 +89,16 @@ async function view(req, res) {
 // member (not the chair) stood down from. canRule says whether this member
 // rules on that applicant: the chair, or the acting chair HR named;
 // `role` says which ('chair' | 'acting' | 'member').
-async function disputesFor(exercise, member) {
-  const { rows } = await computeRanking(exercise);
+async function disputesFor(exercise, member, ranking) {
+  const { rows } = ranking || await computeRanking(exercise);
+  const changes = scoringOf(exercise) >= 2 ? (await model.findRatingChanges(exercise.id)) || [] : [];
   const essential = exercise.criteria.filter((c) => c.kind === 'Essential');
+  const changed = (r, criterionId) => changes.some((h) => h.assignment.applicationId === r.applicationId && h.criterionId === criterionId);
+  // An item stays on the list once settled - by the chair, or by members
+  // changing their votes at the review - so its history stays in view.
+  const onList = (r, c) => r.disputed.includes(c.id) || r.criteria.find((x) => x.id === c.id)?.decidedByChair || changed(r, c.id);
   return rows
-    .filter((r) => r.band === 'Disputed' || r.criteria.some((c) => c.decidedByChair))
+    .filter((r) => essential.some((c) => onList(r, c)))
     .filter((r) => member.isChair || !r.raters.some((x) => x.memberId === member.id && x.conflict))
     .map((r) => ({
       applicationId: r.applicationId,
@@ -94,13 +108,22 @@ async function disputesFor(exercise, member) {
       actingChair: r.actingChair ? r.actingChair.name : null,
       canRule: r.actingChair?.memberId === member.id || (member.isChair && !r.chairConflicted),
       items: essential
-        .filter((c) => r.disputed.includes(c.id) || r.criteria.find((x) => x.id === c.id).decidedByChair)
+        .filter((c) => onList(r, c))
         .map((c) => {
           const decision = (exercise.decisions || []).find((d) => d.applicationId === r.applicationId && d.criterionId === c.id);
+          const mine = r.raters.find((x) => x.memberId === member.id && x.submitted && !x.conflict);
           return {
             criterionId: c.id,
             label: c.label,
+            // Scoring 2: the member's own counted vote, which they may change
+            // (with a reason) until the item is settled.
+            myVote: mine ? mine.ratings[c.id]?.value ?? null : null,
+            canRevise: scoringOf(exercise) >= 2 && Boolean(mine) && !decision && r.disputed.includes(c.id),
+            history: changes.filter((h) => h.assignment.applicationId === r.applicationId && h.criterionId === c.id)
+              .map((h) => ({ name: h.memberName, from: h.fromValue, to: h.toValue, reason: h.reason, at: h.changedAt })),
             decision: decision ? { outcome: decision.outcome, reason: decision.reason, by: decision.decidedByName } : null,
+            // Agreed by the members at the review (their votes now all the same).
+            agreed: !decision && !r.disputed.includes(c.id) ? r.criteria.find((x) => x.id === c.id)?.outcome || null : null,
             ratings: r.raters.filter((x) => x.submitted && !x.conflict).map((x) => ({
               name: x.name, value: x.ratings[c.id]?.value ?? null, comment: x.ratings[c.id]?.comment || null
             }))
@@ -148,7 +171,11 @@ async function applicant(req, res) {
           : null
     })),
     conflict: assignment.conflictAt ? { reason: assignment.conflictReason } : null,
-    ratings: Object.fromEntries(assignment.ratings.map((r) => [r.criterionId, { value: r.value, comment: r.comment }])),
+    // A leftover "Partly met" (scoring 1) is shown as not rated yet.
+    ratings: Object.fromEntries(assignment.ratings
+      .filter((r) => { const c = member.exercise.criteria.find((x) => x.id === r.criterionId); return !c || committee.validRating(c, r.value, scoringOf(member.exercise)); })
+      .map((r) => [r.criterionId, { value: r.value, comment: r.comment }])),
+    scoring: scoringOf(member.exercise),
     editable: member.exercise.status === 'Rating' && !member.submittedAt && !assignment.conflictAt
   });
 }
@@ -174,8 +201,12 @@ async function saveRatings(req, res) {
     const criterion = byId.get(r?.criterionId);
     if (!criterion) return res.status(400).json({ error: 'Unknown criterion' });
     const value = Number(r.value);
-    if (!committee.validRating(criterion, value)) {
-      return res.status(400).json({ error: `"${criterion.label}": ${criterion.kind === 'Essential' ? 'choose Met, Partly met or Not met' : 'rate it 1 to 5'}` });
+    const scoring = scoringOf(member.exercise);
+    if (!committee.validRating(criterion, value, scoring)) {
+      const scale = criterion.kind === 'Essential'
+        ? (scoring === 1 ? 'choose Met, Partly met or Not met' : 'choose Met or Not met')
+        : (scoring === 1 ? 'rate it 1 to 5' : 'rate it 0 (not held) to 5');
+      return res.status(400).json({ error: `"${criterion.label}": ${scale}` });
     }
     const comment = typeof r.comment === 'string' ? r.comment.trim().slice(0, 2000) || null : null;
     if (criterion.kind === 'Essential' && value === committee.NOT_MET && !comment) {
@@ -208,7 +239,7 @@ async function submit(req, res) {
   const member = await loadMember(req, res);
   if (!member || !assertRatingOpen(member, res)) return;
   const assignments = await model.findMemberAssignments(member.id);
-  const incomplete = assignments.filter((a) => !completeFor(member.exercise.criteria, a));
+  const incomplete = assignments.filter((a) => !completeFor(member.exercise.criteria, a, scoringOf(member.exercise)));
   if (incomplete.length) {
     return res.status(422).json({ error: `${incomplete.length} applicant(s) still need every criterion rated`, incomplete: incomplete.map((a) => a.applicationId) });
   }
@@ -278,6 +309,63 @@ async function filePreview(req, res) {
   await sendPreview(res, req.params.filename);
 }
 
+// PUT revise - scoring 2, at the joint review: a member changes their own
+// vote on a disputed essential criterion, with the reason; the change is
+// kept. Only their counted vote (submitted, not stood down), only while the
+// item is disputed and the chair hasn't ruled.
+async function revise(req, res) {
+  const member = await loadMember(req, res);
+  if (!member) return;
+  const { exercise } = member;
+  if (exercise.status !== 'Moderation') return res.status(422).json({ error: 'Votes are changed at the joint review, once rating has closed' });
+  if (scoringOf(exercise) < 2) return res.status(422).json({ error: 'This exercise is settled by the chair alone' });
+  const applicationId = Number(req.params.applicationId);
+  const criterion = exercise.criteria.find((c) => c.id === req.body.criterionId);
+  if (!criterion || criterion.kind !== 'Essential') return res.status(400).json({ error: 'Choose an essential criterion' });
+  const value = Number(req.body.value);
+  if (value !== committee.MET && value !== committee.NOT_MET) return res.status(400).json({ error: 'Choose Met or Not met' });
+  const reason = typeof req.body.reason === 'string' ? req.body.reason.trim().slice(0, 2000) : '';
+  if (reason.length < 10) return res.status(400).json({ error: 'Say why you are changing your vote (10 characters or more)' });
+
+  const disputes = await disputesFor(exercise, member);
+  const item = disputes.find((d) => d.applicationId === applicationId)?.items.find((i) => i.criterionId === criterion.id);
+  if (!item) return res.status(422).json({ error: 'That item is not in dispute' });
+  if (!item.canRevise) {
+    return res.status(422).json({ error: item.decision ? 'The chair has already ruled on this item' : 'Only a member whose submitted vote counts on this applicant can change it' });
+  }
+  if (item.myVote === value) return res.status(422).json({ error: 'That is already your vote' });
+  const assignment = await model.findAssignment(member.id, applicationId);
+  if (!assignment) return res.status(404).json({ error: 'That applicant is not on your list' });
+  await model.reviseRating(assignment.id, criterion.id, { fromValue: item.myVote, toValue: value, reason, memberName: member.name });
+  broadcastDashboardEvent('ShortlistCommitteeUpdated', { vacancyId: exercise.vacancyId });
+  res.json({ message: 'Your vote has been changed.' });
+}
+
+// GET scores - scoring 2, from the joint review on: every member sees the
+// committee's scores - each applicant's result and every member's ratings -
+// except for applicants they stood down from (the chair sees all).
+async function scores(req, res) {
+  const member = await loadMember(req, res);
+  if (!member) return;
+  const { exercise } = member;
+  if (exercise.status !== 'Moderation') return res.status(422).json({ error: 'The committee\'s scores are shown once rating has closed' });
+  const { rows } = await computeRanking(exercise);
+  res.json({
+    criteria: exercise.criteria,
+    points: scoringOf(exercise) >= 2 ? committee.sheetPoints(exercise.criteria).points : null,
+    passMark: scoringOf(exercise) >= 2 ? committee.PASS_MARK : null,
+    applicants: rows
+      .filter((r) => member.isChair || !r.raters.some((x) => x.memberId === member.id && x.conflict))
+      .map((r) => ({
+        applicationId: r.applicationId, candidateName: r.candidateName, rank: r.rank, band: r.band, consensus: r.consensus || null,
+        score: r.score, essentialPoints: r.essentialPoints ?? null, desirablePoints: r.desirablePoints ?? null, disputed: r.disputed,
+        raters: r.raters.filter((x) => x.submitted && !x.conflict).map((x) => ({
+          name: x.name, ratings: Object.fromEntries(Object.entries(x.ratings).map(([k, v]) => [k, v.value]))
+        }))
+      }))
+  });
+}
+
 // GET advert - the vacancy as advertised, shown beside the applicant while
 // rating (UAT, 3 Dec 2026). The public advert only: toPublicVacancy strips
 // the requisition and every HR-only column.
@@ -290,4 +378,4 @@ async function advert(req, res) {
   res.json(toPublicVacancy(advertised));
 }
 
-module.exports = { view, applicant, advert, saveRatings, declareConflict, submit, decide, file, filePreview };
+module.exports = { view, applicant, advert, scores, revise, saveRatings, declareConflict, submit, decide, file, filePreview };

@@ -4,21 +4,37 @@ const { AppError } = require('../utils/errorResponse');
 // The shortlisting committee's rules - pure functions, no database.
 //
 // A committee (never HR staff) rates every screened applicant on the
-// vacancy's criteria: Essential ones Met / Partly met / Not met, Desirable
-// ones 1-5. Each applicant is placed in a band by how the raters agree on the
-// essential criteria, then ranked:
+// vacancy's criteria. Two ways of scoring, kept per exercise
+// (ShortlistExercise.scoring) so a closed exercise keeps the results it
+// closed with:
 //
-//   1. band: Unanimous (every rater: every essential met) > Majority (every
-//      essential met by a majority, or by the chair's ruling) > Disputed (an
-//      essential with no clear majority - the chair must rule before the
-//      exercise can close) > NotQualified (a majority, or the chair, found an
-//      essential not met);
-//   2. weighted consensus score (0-100) across all criteria - desirable
-//      criteria are what separate equally qualified applicants;
-//   3. agreement (0-1) - a united committee's 80 ranks above a split 80;
-//   4. years of experience.
+// Scoring 2 (agreed 3 Dec 2026, the current one):
+//   - Essential criteria are Met or Not met; Desirable ones 0-5 (0 = not
+//     held), credited at rating / 5.
+//   - Essential criteria share 70 points and desirable ones 30, each in
+//     proportion to its weight (1-5): a criterion's points are its weight /
+//     its group's total weight x 70 (or 30).
+//   - An essential criterion counts as Met only when the committee agrees:
+//     every counted rater voted the same, or the chair ruled. ANY
+//     disagreement (or fewer than MIN_RATERS counted votes) makes it
+//     Disputed: it goes to the committee's joint review at moderation,
+//     where members may change their own vote (with a reason, kept) and
+//     the chair rules on what is still split.
+//   - Desirable points are the average of the counted ratings x the
+//     criterion's points / 5.
+//   - Score = essential points + desirable points (0-100). Pass mark
+//     PASS_MARK (70): Passed at or above it, Failed below - so a missed
+//     essential criterion worth 30 points or less can be made up by
+//     desirable points, one worth more cannot ("must be met").
+//   - Ranked by result (Passed > Disputed > Failed), then score, then
+//     years of experience.
 //
-// Applicants equal on all four share a rank, and the interview shortlist
+// Scoring 1 (exercises closed before then): Essential Met / Partly met /
+// Not met, Desirable 1-5, bands by majority vote (Unanimous > Majority >
+// Disputed > NotQualified), then a weighted consensus score, agreement and
+// experience - see computeResultsV1.
+//
+// Applicants equal on everything share a rank, and the interview shortlist
 // takes everyone tied at the cut line, so nobody is dropped by chance.
 // Only ratings of members who have submitted count, and an applicant needs
 // at least MIN_RATERS of them for the committee's view to stand - with fewer
@@ -26,11 +42,17 @@ const { AppError } = require('../utils/errorResponse');
 // to the chair, rather than one person deciding alone.
 
 const NOT_MET = 0;
-const PARTLY = 1;
+const PARTLY = 1; // scoring 1 only
 const MET = 2;
 const ESSENTIAL_LABELS = { [NOT_MET]: 'Not met', [PARTLY]: 'Partly met', [MET]: 'Met' };
+const SCORING = 2; // what a new exercise uses
+const ESSENTIAL_SHARE = 70;
+const DESIRABLE_SHARE = 30;
+const PASS_MARK = 70;
+const DESIRABLE_MAX = 5;
 const BAND_ORDER = { Unanimous: 1, Majority: 2, Disputed: 3, NotQualified: 4 };
-const QUALIFIED_BANDS = ['Unanimous', 'Majority'];
+const BAND_ORDER_V2 = { Passed: 1, Disputed: 2, Failed: 3 };
+const QUALIFIED_BANDS = ['Unanimous', 'Majority', 'Passed'];
 const MAX_CRITERIA = 40;
 const MIN_MEMBERS = 3;
 const MIN_RATERS = 2;
@@ -117,10 +139,37 @@ function normalizeCriteria(input) {
   return list;
 }
 
-// Checks one rating value against its criterion's scale.
-function validRating(criterion, value) {
+// Checks one rating value against its criterion's scale: scoring 2 -
+// Essential Met / Not met, Desirable 0-5; scoring 1 - Essential Met / Partly
+// met / Not met, Desirable 1-5.
+function validRating(criterion, value, scoring = SCORING) {
   if (!Number.isInteger(value)) return false;
-  return criterion.kind === 'Essential' ? value >= NOT_MET && value <= MET : value >= 1 && value <= 5;
+  if (scoring === 1) return criterion.kind === 'Essential' ? value >= NOT_MET && value <= MET : value >= 1 && value <= 5;
+  return criterion.kind === 'Essential' ? value === MET || value === NOT_MET : value >= 0 && value <= DESIRABLE_MAX;
+}
+
+/**
+ * What each criterion is worth under scoring 2, for the assessment sheet:
+ * { points: { [criterionId]: points }, mustMeet: [ids], canMiss: [ids] } -
+ * an essential criterion worth more than the whole desirable share can't be
+ * made up by desirable points (mustMeet); one worth less can (canMiss).
+ */
+function sheetPoints(criteria) {
+  const list = asList(criteria);
+  const total = (kind) => list.filter((c) => c.kind === kind).reduce((s, c) => s + (c.weight || 1), 0);
+  const essentialWeight = total('Essential');
+  const desirableWeight = total('Desirable');
+  const points = {};
+  for (const c of list) {
+    const [share, weight] = c.kind === 'Essential' ? [ESSENTIAL_SHARE, essentialWeight] : [DESIRABLE_SHARE, desirableWeight];
+    points[c.id] = weight ? round(share * (c.weight || 1) / weight, 1) : 0;
+  }
+  const essentials = list.filter((c) => c.kind === 'Essential');
+  return {
+    points,
+    mustMeet: essentials.filter((c) => points[c.id] > DESIRABLE_SHARE).map((c) => c.id),
+    canMiss: essentials.filter((c) => points[c.id] <= DESIRABLE_SHARE).map((c) => c.id)
+  };
 }
 
 // `count` of `ids` drawn at random (a partial Fisher-Yates shuffle).
@@ -176,8 +225,8 @@ const round = (n, dp) => Math.round(n * 10 ** dp) / 10 ** dp;
 const mean = (values) => values.reduce((s, v) => s + v, 0) / values.length;
 
 /**
- * One applicant's result on one criterion. ratings: the counted raters'
- * values; decision: the chair's ruling, if any.
+ * Scoring 1: one applicant's result on one criterion. ratings: the counted
+ * raters' values; decision: the chair's ruling, if any.
  */
 function criterionResult(criterion, ratings, decision, { raterCount = ratings.length } = {}) {
   const n = ratings.length;
@@ -209,7 +258,90 @@ function criterionResult(criterion, ratings, decision, { raterCount = ratings.le
 }
 
 /**
- * Ranks the pool.
+ * Scoring 2: one applicant's result on one criterion. ratings: the counted
+ * raters' values on the scale (a scoring 1 "Partly met" left over from
+ * before is no vote); decision: the chair's ruling, if any. credit is the
+ * share of the criterion's points earned (0-1).
+ */
+function criterionResultV2(criterion, ratings, decision) {
+  if (criterion.kind === 'Desirable') {
+    const valid = ratings.filter((v) => Number.isInteger(v) && v >= 0 && v <= DESIRABLE_MAX);
+    const average = valid.length ? mean(valid) : null;
+    return { id: criterion.id, kind: 'Desirable', raters: valid.length, average: average == null ? null : round(average, 2), credit: average == null ? 0 : average / DESIRABLE_MAX };
+  }
+  const votes = ratings.filter((v) => v === MET || v === NOT_MET);
+  const counts = { met: votes.filter((v) => v === MET).length, notMet: votes.filter((v) => v === NOT_MET).length };
+  const tooFewRaters = votes.length < MIN_RATERS;
+  let outcome;
+  if (decision) outcome = decision.outcome;
+  else if (tooFewRaters) outcome = 'Disputed';
+  else if (counts.met === votes.length) outcome = 'Met';
+  else if (counts.notMet === votes.length) outcome = 'NotMet';
+  else outcome = 'Disputed';
+  return {
+    id: criterion.id, kind: 'Essential', raters: votes.length, counts, outcome,
+    unanimous: !decision && outcome !== 'Disputed',
+    tooFewRaters,
+    decidedByChair: Boolean(decision),
+    credit: outcome === 'Met' ? 1 : 0
+  };
+}
+
+function rankRows(rows, key) {
+  const compare = (x, y) => {
+    const a = key(x); const b = key(y);
+    for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return a[i] - b[i];
+    return 0;
+  };
+  rows.sort((x, y) => compare(x, y) || x.applicationId - y.applicationId);
+  // Competition ranking: 1, 2, 2, 4 - ties share a rank.
+  rows.forEach((r, i) => { r.rank = i > 0 && compare(rows[i - 1], r) === 0 ? rows[i - 1].rank : i + 1; });
+  return rows;
+}
+
+/**
+ * Scoring 2. Returns rows sorted by rank: { applicationId, band (Passed |
+ * Disputed | Failed), consensus (Unanimous | Ruled, null while disputed),
+ * score, essentialPoints, desirablePoints, passMark, experienceYears, rank,
+ * raterCount, criteria: [...criterionResultV2], disputed: [criterionId] }.
+ * While an item is disputed it earns nothing, so the score shown is what is
+ * settled so far.
+ */
+function computeResultsV2(criteria, applicants, decisions = []) {
+  const decisionOf = new Map(decisions.map((d) => [`${d.applicationId}|${d.criterionId}`, d]));
+  const { points } = sheetPoints(criteria);
+  const rows = applicants.map((a) => {
+    const counted = a.ratings.filter((r) => r.memberSubmitted && !r.conflict);
+    const results = criteria.map((c) => criterionResultV2(
+      c,
+      counted.map((r) => r.values[c.id]).filter((v) => Number.isInteger(v)),
+      decisionOf.get(`${a.applicationId}|${c.id}`)
+    ));
+    const sum = (kind) => criteria.reduce((s, c, i) => s + (c.kind === kind ? points[c.id] * results[i].credit : 0), 0);
+    const essentialPoints = round(sum('Essential'), 1);
+    const desirablePoints = round(sum('Desirable'), 1);
+    const score = round(essentialPoints + desirablePoints, 1);
+    const essentials = results.filter((r) => r.kind === 'Essential');
+    const disputed = essentials.filter((r) => r.outcome === 'Disputed').map((r) => r.id);
+    const band = disputed.length ? 'Disputed' : score >= PASS_MARK ? 'Passed' : 'Failed';
+    return {
+      applicationId: a.applicationId,
+      band,
+      consensus: disputed.length ? null : essentials.some((r) => r.decidedByChair) ? 'Ruled' : 'Unanimous',
+      score, essentialPoints, desirablePoints, passMark: PASS_MARK,
+      agreement: null,
+      experienceYears: round(a.experienceYears || 0, 1),
+      raterCount: counted.length,
+      criteria: results,
+      disputed
+    };
+  });
+  return rankRows(rows, (r) => [BAND_ORDER_V2[r.band], -r.score, -r.experienceYears]);
+}
+
+/**
+ * Ranks the pool with the exercise's way of scoring (options.scoring, the
+ * current one by default).
  *
  * applicants: [{ applicationId, experienceYears, ratings: [{ memberSubmitted,
  *   conflict, values: { [criterionId]: number } }] }] - one ratings entry per
@@ -220,7 +352,12 @@ function criterionResult(criterion, ratings, decision, { raterCount = ratings.le
  * experienceYears, rank, raterCount, criteria: [...criterionResult],
  * disputed: [criterionId] }.
  */
-function computeResults(criteria, applicants, decisions = []) {
+function computeResults(criteria, applicants, decisions = [], { scoring = SCORING } = {}) {
+  return scoring === 1 ? computeResultsV1(criteria, applicants, decisions) : computeResultsV2(criteria, applicants, decisions);
+}
+
+// Scoring 1 - exercises closed before 3 Dec 2026 keep these results.
+function computeResultsV1(criteria, applicants, decisions = []) {
   const decisionOf = new Map(decisions.map((d) => [`${d.applicationId}|${d.criterionId}`, d]));
   const totalWeight = criteria.reduce((s, c) => s + c.weight, 0) || 1;
 
@@ -253,16 +390,7 @@ function computeResults(criteria, applicants, decisions = []) {
     };
   });
 
-  const key = (r) => [BAND_ORDER[r.band], -r.score, -r.agreement, -r.experienceYears];
-  const compare = (x, y) => {
-    const a = key(x); const b = key(y);
-    for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return a[i] - b[i];
-    return 0;
-  };
-  rows.sort((x, y) => compare(x, y) || x.applicationId - y.applicationId);
-  // Competition ranking: 1, 2, 2, 4 - ties share a rank.
-  rows.forEach((r, i) => { r.rank = i > 0 && compare(rows[i - 1], r) === 0 ? rows[i - 1].rank : i + 1; });
-  return rows;
+  return rankRows(rows, (r) => [BAND_ORDER[r.band], -r.score, -r.agreement, -r.experienceYears]);
 }
 
 /**
@@ -283,6 +411,8 @@ function shortlistFromResults(rows, count, positionsRequired = 1) {
 }
 
 module.exports = {
-  NOT_MET, PARTLY, MET, ESSENTIAL_LABELS, BAND_ORDER, QUALIFIED_BANDS, MIN_MEMBERS, MIN_RATERS,
-  defaultCriteria, normalizeCriteria, validRating, planAssignments, criterionResult, computeResults, shortlistFromResults
+  NOT_MET, PARTLY, MET, ESSENTIAL_LABELS, BAND_ORDER, BAND_ORDER_V2, QUALIFIED_BANDS, MIN_MEMBERS, MIN_RATERS,
+  SCORING, ESSENTIAL_SHARE, DESIRABLE_SHARE, PASS_MARK, DESIRABLE_MAX,
+  defaultCriteria, normalizeCriteria, validRating, sheetPoints, planAssignments, criterionResult, criterionResultV2,
+  computeResults, computeResultsV1, computeResultsV2, shortlistFromResults
 };

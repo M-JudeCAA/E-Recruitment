@@ -92,9 +92,11 @@ describe('how a committee rating reads', () => {
     expect(ratingLabel({ kind: 'Essential' }, 0)).toBe('Not met');
   });
 
-  test('desirable criteria: the score and what it means', () => {
-    expect(ratingLabel({ kind: 'Desirable' }, 5)).toBe('5 - Outstanding');
-    expect(ratingLabel({ kind: 'Desirable' }, 1)).toBe('1 - Poor');
+  test('desirable criteria: the score and what it means (0 to 5; 1 to 5 in exercises scored the old way)', () => {
+    expect(ratingLabel({ kind: 'Desirable' }, 5)).toBe('5 - Excellent');
+    expect(ratingLabel({ kind: 'Desirable' }, 0)).toBe('0 - Not held');
+    expect(ratingLabel({ kind: 'Desirable' }, 5, 1)).toBe('5 - Outstanding');
+    expect(ratingLabel({ kind: 'Desirable' }, 1, 1)).toBe('1 - Poor');
   });
 
   test('not rated yet', () => {
