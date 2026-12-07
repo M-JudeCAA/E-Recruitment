@@ -6,6 +6,11 @@ const accessLog = require('../services/accessLogService');
 const { broadcastDashboardEvent } = require('../realtime/dashboardSocket');
 const vacancyModel = require('../models/vacancyModel');
 const { toPublicVacancy } = require('../utils/publicVacancy');
+const verification = require('../services/committeeVerificationService');
+const { sendMail } = require('../utils/mailer');
+const { escapeHtml } = require('../utils/interviewFormat');
+const { verifyIdToken, EntraAuthError } = require('../services/entraAuthService');
+const { internalFrontendUrl } = require('../config/frontendUrl');
 
 // Public - a shortlisting committee member's private link (no account, no
 // JWT; committee members are never HR staff). A member sees only the
@@ -25,7 +30,8 @@ function parseJsonList(text) {
   }
 }
 
-async function loadMember(req, res) {
+// verified: false for the sign-in calls themselves (request a code, check it).
+async function loadMember(req, res, { verified = true } = {}) {
   const member = await model.findMemberByToken(req.params.token);
   if (!member) { res.status(410).json({ error: 'This link is no longer valid - ask HR for the current one' }); return null; }
   // Who is acting through the link, for the audit and activity logs.
@@ -36,7 +42,110 @@ async function loadMember(req, res) {
   if (member.exercise.accessExpiresAt && new Date(member.exercise.accessExpiresAt) <= new Date()) {
     res.status(410).json({ error: 'Access to this shortlisting exercise has ended. Please contact HR if you still need it.' }); return null;
   }
+  // The second step: the link opens nothing until the member has entered a
+  // code emailed to them, in this browser (committeeVerificationService).
+  if (verified && !verification.isVerified(req, member)) {
+    const method = verification.methodFor(member);
+    res.status(401).json({
+      error: method === 'microsoft' ? 'Sign in with your UCAA Microsoft account to open this page' : 'Enter the code we email you to open this page',
+      code: 'VERIFICATION_REQUIRED',
+      method,
+      // Microsoft sign-in works on Internal Careers (its redirect address is
+      // registered there) - the page moves there if opened elsewhere.
+      signInUrl: method === 'microsoft' ? `${internalFrontendUrl}/shortlist-panel/${member.token}` : null,
+      name: member.name,
+      email: verification.maskEmail(member.email),
+      vacancy: { jobRef: member.exercise.vacancy?.jobRef, title: member.exercise.vacancy?.title },
+      codeSent: Boolean(member.codeSentAt && member.codeExpiresAt && new Date(member.codeExpiresAt) > new Date())
+    });
+    return null;
+  }
   return member;
+}
+
+// POST code - emails the member a one-time code (at most one a minute).
+async function sendCode(req, res) {
+  const member = await loadMember(req, res, { verified: false });
+  if (!member) return;
+  if (verification.methodFor(member) === 'microsoft') {
+    return res.status(400).json({ error: 'Sign in with your UCAA Microsoft account instead', code: 'USE_MICROSOFT' });
+  }
+  const wait = verification.resendWait(member);
+  if (wait > 0) return res.status(429).json({ error: `A code was sent a moment ago - you can ask for another in ${wait} seconds`, code: 'CODE_RECENTLY_SENT', retryAfter: wait });
+  const { code, data } = verification.issueCode(member);
+  await model.updateMember(member.id, data);
+  const vacancy = member.exercise.vacancy || {};
+  const sent = await sendMail({
+    from: 'public',
+    to: member.email,
+    subject: `Your sign-in code: ${code}`,
+    html: `<p>Dear ${escapeHtml(member.name)},</p>
+<p>Your code to open the shortlisting committee page for <strong>${escapeHtml(vacancy.jobRef || '')} ${escapeHtml(vacancy.title || '')}</strong> is:</p>
+<p style="font-size:28px;font-weight:700;letter-spacing:6px;margin:12px 0">${code}</p>
+<p>It works for ${verification.CODE_MINUTES === 1 ? '1 minute' : `${verification.CODE_MINUTES} minutes`}, so enter it straight away. If you didn't ask for it, ignore this email - nobody can open the page without it - and let HR know.</p>
+<p>UCAA Human Resources</p>`
+  }).catch(() => null);
+  if (!sent) return res.status(502).json({ error: 'We could not send the code just now - please try again in a minute, or contact HR', code: 'CODE_NOT_SENT' });
+  res.json({ message: `We have emailed a code to ${verification.maskEmail(member.email)}.`, email: verification.maskEmail(member.email), minutes: verification.CODE_MINUTES });
+}
+
+// POST entra { idToken } - a member with a UCAA address signs in with their
+// Microsoft account (the candidate app registration, as on Internal
+// Careers). It must be the account of the address HR invited.
+async function signInWithMicrosoft(req, res) {
+  const member = await loadMember(req, res, { verified: false });
+  if (!member) return;
+  if (verification.methodFor(member) !== 'microsoft') {
+    return res.status(400).json({ error: 'This link signs in with an emailed code', code: 'USE_CODE' });
+  }
+  let identity;
+  try {
+    identity = await verifyIdToken(req.body?.idToken, 'candidate');
+  } catch (err) {
+    if (err instanceof EntraAuthError) return res.status(err.status).json({ error: err.message });
+    throw err;
+  }
+  if (identity.email !== String(member.email).trim().toLowerCase()) {
+    return res.status(403).json({
+      error: `This link is for ${verification.maskEmail(member.email)} - sign in with that Microsoft account (you signed in as ${identity.email})`,
+      code: 'WRONG_ACCOUNT'
+    });
+  }
+  await model.updateMember(member.id, { verifiedAt: new Date() });
+  verification.setSession(req, res, member);
+  res.json({ message: 'Signed in.' });
+}
+
+// POST verify { code } - a correct code opens the link in this browser.
+async function verify(req, res) {
+  const member = await loadMember(req, res, { verified: false });
+  if (!member) return;
+  if (verification.methodFor(member) === 'microsoft') {
+    return res.status(400).json({ error: 'Sign in with your UCAA Microsoft account instead', code: 'USE_MICROSOFT' });
+  }
+  const result = verification.checkCode(member, req.body?.code);
+  if (!result.ok) {
+    if (result.reason === 'wrong') {
+      await model.updateMember(member.id, { codeAttempts: { increment: 1 } });
+      return res.status(400).json({
+        error: result.attemptsLeft > 0 ? `That code is not right - ${result.attemptsLeft} attempt${result.attemptsLeft === 1 ? '' : 's'} left` : 'That code is not right. Ask for a new code.',
+        code: 'CODE_WRONG', attemptsLeft: result.attemptsLeft
+      });
+    }
+    const message = { none: 'Ask for a code first', expired: 'That code has expired - ask for a new one', locked: 'Too many wrong attempts - ask for a new code' }[result.reason];
+    return res.status(400).json({ error: message, code: `CODE_${result.reason.toUpperCase()}` });
+  }
+  await model.updateMember(member.id, { codeHash: null, codeExpiresAt: null, codeAttempts: 0, verifiedAt: new Date() });
+  verification.setSession(req, res, member);
+  res.json({ message: 'Signed in.' });
+}
+
+// DELETE session - signs this browser out of the link.
+async function signOut(req, res) {
+  const member = await loadMember(req, res, { verified: false });
+  if (!member) return;
+  verification.clearSession(req, res, member);
+  res.json({ message: 'Signed out.' });
 }
 
 // Every criterion rated on the exercise's scale - a "Partly met" left from
@@ -378,4 +487,4 @@ async function advert(req, res) {
   res.json(toPublicVacancy(advertised));
 }
 
-module.exports = { view, applicant, advert, scores, revise, saveRatings, declareConflict, submit, decide, file, filePreview };
+module.exports = { sendCode, verify, signInWithMicrosoft, signOut, view, applicant, advert, scores, revise, saveRatings, declareConflict, submit, decide, file, filePreview };

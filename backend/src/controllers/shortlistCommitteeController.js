@@ -10,6 +10,7 @@ const { frontendUrl, internalFrontendUrl } = require('../config/frontendUrl');
 const { externalSiteOpen } = require('../config/externalSite');
 const { validateEmail } = require('../utils/validators');
 const { internalDomains } = require('../services/entraAuthService');
+const verification = require('../services/committeeVerificationService');
 const { escapeHtml, formatWhen } = require('../utils/interviewFormat');
 const { classifyError, sendError } = require('../utils/errorResponse');
 const { broadcastDashboardEvent } = require('../realtime/dashboardSocket');
@@ -37,9 +38,13 @@ function parseVacancyId(req, res) {
   return id;
 }
 
-// On Internal Careers while the public site is closed (config/externalSite.js); the page itself works on either.
+// On Internal Careers for a member with a UCAA address who signs in with
+// Microsoft (its sign-in page is registered there - committeeVerificationService
+// methodFor), and for everyone while the public site is closed
+// (config/externalSite.js); otherwise the public site. The page works on either.
 function linkFor(member) {
-  return `${externalSiteOpen() ? frontendUrl : internalFrontendUrl}/shortlist-panel/${member.token}`;
+  const internal = !externalSiteOpen() || verification.methodFor(member) === 'microsoft';
+  return `${internal ? internalFrontendUrl : frontendUrl}/shortlist-panel/${member.token}`;
 }
 
 function newToken() {
@@ -214,6 +219,9 @@ async function get(req, res) {
   const base = {
     vacancy: { id: vacancy.id, jobRef: vacancy.jobRef, title: vacancy.title, positionsRequired: vacancy.positionsRequired, deadline: vacancy.deadline },
     poolCount: pool.length,
+    // UCAA's email domains - the members form treats any other address as
+    // someone from outside UCAA, who needs a reason (memberRules).
+    internalDomains: internalDomains(),
     // Internal applicants whose employment HR hasn't verified - they applied
     // before that was required, and proposing a shortlist that includes them
     // is refused (workflowService.assertCanShortlist). Warned about up front.

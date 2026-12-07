@@ -1,13 +1,19 @@
 const express = require('express');
 const controller = require('../controllers/shortlistPanelController');
 
-const { panelLimiters } = require('../middleware/rateLimit');
+const { panelLimiters, panelCodeLimiters } = require('../middleware/rateLimit');
 
 const router = express.Router();
 
 // Public - a shortlisting committee member's private link (see
 // shortlistPanelController.js). Rate limited, see middleware/rateLimit.js.
 router.use('/:token', panelLimiters);
+// The two-step sign-in (committeeVerificationService); everything else
+// needs the session it opens.
+router.post('/:token/code', panelCodeLimiters, controller.sendCode);
+router.post('/:token/verify', panelCodeLimiters, controller.verify);
+router.post('/:token/entra', panelCodeLimiters, controller.signInWithMicrosoft);
+router.delete('/:token/session', controller.signOut);
 router.get('/:token', controller.view);
 router.get('/:token/advert', controller.advert);
 router.get('/:token/scores', controller.scores);

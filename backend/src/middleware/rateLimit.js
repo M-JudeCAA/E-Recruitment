@@ -96,4 +96,12 @@ const panelLimiters = [
   createRateLimiter({ name: 'committee link per link', windowMs: 15 * MINUTE, max: 600, keyFrom: (req) => `link:${req.params.token}` })
 ];
 
-module.exports = { createRateLimiter, authLimiters, panelLimiters, byIp, byEmail };
+// The committee's sign-in code: asking for one and trying one, per link and
+// per address - on top of the code's own limits (a minute between codes,
+// five tries each).
+const panelCodeLimiters = [
+  createRateLimiter({ name: 'committee code per link', windowMs: 15 * MINUTE, max: 20, keyFrom: (req) => `code:${req.params.token}` }),
+  createRateLimiter({ name: 'committee code per address', windowMs: 15 * MINUTE, max: 60, keyFrom: byIp })
+];
+
+module.exports = { createRateLimiter, authLimiters, panelLimiters, panelCodeLimiters, byIp, byEmail };

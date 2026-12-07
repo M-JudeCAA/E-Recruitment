@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { ChevronLeft, ChevronRight, CheckCircle2, Circle, Paperclip, Crown, Gavel, Search, FileText } from 'lucide-react';
-import client from '../models/apiClient';
+import { ChevronLeft, ChevronRight, CheckCircle2, Circle, Paperclip, Crown, Gavel, Search, FileText, ShieldCheck, LogOut } from 'lucide-react';
+import client, { COMMITTEE_SIGN_IN_EVENT } from '../models/panelClient';
+import { signInWithMicrosoft } from '../models/entraAuth';
 import PageHeader from '../components/PageHeader';
 import Card from '../components/Card';
 import Button from '../components/Button';
@@ -430,10 +431,128 @@ function AdvertPane({ advert, error }) {
 
 const ADVERT_KEY = 'committee.advertShown';
 
+// The second step of a committee member's sign-in (UAT, 3 Dec 2026): the
+// link alone opens nothing until they enter a one-time code emailed to them.
+// A correct code keeps this browser signed in for 12 hours (an HttpOnly
+// cookie on the link's own path - backend committeeVerificationService.js).
+function CodeSignIn({ token, info, onSignedIn }) {
+  const [sent, setSent] = useState(Boolean(info.codeSent));
+  const [code, setCode] = useState('');
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const send = async () => {
+    setError(''); setMessage(''); setBusy(true);
+    try {
+      const res = await client.post(`/api/shortlist-panel/${token}/code`);
+      setSent(true); setCode('');
+      setMessage(`${res.data.message} It works for ${res.data.minutes === 1 ? '1 minute' : `${res.data.minutes} minutes`}, so enter it straight away - if it hasn't arrived, check your junk folder, then send a new one.`);
+    } catch (err) {
+      setError(err.response?.data?.error || 'Could not send the code');
+      if (err.response?.data?.code === 'CODE_RECENTLY_SENT') setSent(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const check = async (e) => {
+    e.preventDefault();
+    setError(''); setMessage(''); setBusy(true);
+    try {
+      await client.post(`/api/shortlist-panel/${token}/verify`, { code: code.trim() });
+      await onSignedIn();
+    } catch (err) {
+      setError(err.response?.data?.error || 'That did not work');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div style={{ maxWidth: 460, margin: '0 auto' }}>
+      <PageHeader title="Shortlisting committee" subtitle={info.vacancy?.jobRef ? `${info.vacancy.jobRef} ${info.vacancy.title}` : undefined} />
+      <Card>
+        <h3 style={{ marginTop: 0, display: 'flex', alignItems: 'center', gap: 8 }}><ShieldCheck size={18} /> Confirm it's you</h3>
+        <p style={{ fontSize: 14 }}>
+          Hi {info.name}. To keep applicants' details safe, this page also needs a one-time code, which we email to <strong>{info.email}</strong>.
+        </p>
+        <Alert type="error" message={error} />
+        <Alert type="success" message={message} />
+        {sent ? (
+          <form onSubmit={check}>
+            <label htmlFor="committee-code" style={{ display: 'block', fontSize: 14, fontWeight: 600, marginBottom: 6 }}>Code from the email</label>
+            <input id="committee-code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} autoFocus
+              onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+              style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', fontSize: 22, letterSpacing: 8, textAlign: 'center', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit' }} />
+            <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+              <Button type="submit" disabled={code.length !== 6} loading={busy}>Open the page</Button>
+              <Button type="button" variant="ghost" onClick={send} disabled={busy}>Send a new code</Button>
+            </div>
+          </form>
+        ) : (
+          <Button onClick={send} loading={busy} loadingText="Sending...">Email me a code</Button>
+        )}
+        <p style={{ ...muted, marginTop: 12 }}>You stay signed in on this browser for 12 hours. Don't share the code or your link.</p>
+      </Card>
+    </div>
+  );
+}
+
+// A member with a UCAA address signs in with their Microsoft account (UCAA's
+// own sign-in, with its multi-factor step) instead of an emailed code. It
+// works on Internal Careers, where the sign-in page is registered - opened
+// anywhere else, the page moves there.
+function MicrosoftSignIn({ token, info, onSignedIn }) {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const elsewhere = info.signInUrl && !info.signInUrl.startsWith(window.location.origin);
+  useEffect(() => {
+    if (elsewhere) window.location.replace(info.signInUrl);
+  }, [elsewhere, info.signInUrl]);
+
+  const signIn = async () => {
+    setError(''); setBusy(true);
+    try {
+      const idToken = await signInWithMicrosoft('candidate');
+      if (!idToken) return; // closed the window
+      await client.post(`/api/shortlist-panel/${token}/entra`, { idToken });
+      await onSignedIn();
+    } catch (err) {
+      setError(err.response?.data?.error || err.message || 'Microsoft sign-in failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div style={{ maxWidth: 460, margin: '0 auto' }}>
+      <PageHeader title="Shortlisting committee" subtitle={info.vacancy?.jobRef ? `${info.vacancy.jobRef} ${info.vacancy.title}` : undefined} />
+      <Card>
+        <h3 style={{ marginTop: 0, display: 'flex', alignItems: 'center', gap: 8 }}><ShieldCheck size={18} /> Sign in with your UCAA account</h3>
+        {elsewhere ? (
+          <p style={{ fontSize: 14 }}>Taking you to UCAA sign-in...</p>
+        ) : (
+          <>
+            <p style={{ fontSize: 14 }}>
+              Hi {info.name}. To keep applicants' details safe, sign in with your UCAA Microsoft account - the one for <strong>{info.email}</strong>.
+            </p>
+            <Alert type="error" message={error} />
+            <Button onClick={signIn} loading={busy} loadingText="Signing in...">Sign in with Microsoft</Button>
+            <p style={{ ...muted, marginTop: 12 }}>You stay signed in on this browser for 12 hours.</p>
+          </>
+        )}
+      </Card>
+    </div>
+  );
+}
+
 export default function ShortlistPanelAccess() {
   const { token } = useParams();
   const confirm = useConfirm();
   const [ctx, setCtx] = useState(null);
+  // Set when the link needs the emailed code first (401 VERIFICATION_REQUIRED).
+  const [signIn, setSignIn] = useState(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [openId, setOpenId] = useState(null);
@@ -463,9 +582,24 @@ export default function ShortlistPanelAccess() {
   }, [wantAdvert, advert, advertError, ctx, token]);
 
   const load = useCallback(() => client.get(`/api/shortlist-panel/${token}`)
-    .then((res) => { setCtx(res.data); setError(''); })
-    .catch((err) => { setCtx(null); setError(err.response?.data?.error || 'This link is not valid.'); }), [token]);
+    .then((res) => { setCtx(res.data); setSignIn(null); setError(''); })
+    .catch((err) => {
+      setCtx(null);
+      if (err.response?.data?.code === 'VERIFICATION_REQUIRED') { setSignIn(err.response.data); setError(''); return; }
+      setError(err.response?.data?.error || 'This link is not valid.');
+    }), [token]);
   useEffect(() => { load(); }, [load]);
+  // Any call finding the sign-in over brings the code screen back.
+  useEffect(() => {
+    const back = (e) => { setCtx(null); setOpenId(null); setSignIn(e.detail); };
+    window.addEventListener(COMMITTEE_SIGN_IN_EVENT, back);
+    return () => window.removeEventListener(COMMITTEE_SIGN_IN_EVENT, back);
+  }, []);
+  const signOut = async () => {
+    try { await client.delete(`/api/shortlist-panel/${token}/session`); } catch { /* signed out below either way */ }
+    setCtx(null); setOpenId(null); setSignIn(null);
+    await load();
+  };
 
   const openApplicant = useCallback((id, ids) => {
     setOpenId(id); setApplicant(null);
@@ -486,6 +620,8 @@ export default function ShortlistPanelAccess() {
 
   const wide = Boolean(openId && showAdvert && !['disputes', 'advert', 'scores'].includes(tab));
   const wrap = (children) => <div style={{ maxWidth: wide ? 1440 : 1000, margin: '0 auto' }}>{children}</div>;
+  if (signIn?.method === 'microsoft') return <MicrosoftSignIn token={token} info={signIn} onSignedIn={load} />;
+  if (signIn) return <CodeSignIn token={token} info={signIn} onSignedIn={load} />;
   if (error && !ctx) return wrap(<><PageHeader title="Shortlisting" /><Alert type="error" message={error} /></>);
   if (!ctx) return wrap(<><Skeleton width={260} height={22} style={{ marginBottom: 12 }} /><Skeleton width="100%" height={200} radius={6} /></>);
 
@@ -519,6 +655,7 @@ export default function ShortlistPanelAccess() {
     <>
       <PageHeader
         title={`Shortlisting - ${ctx.vacancy.jobRef} ${ctx.vacancy.title}`}
+        actions={<Button variant="ghost" onClick={signOut}><LogOut size={14} /> Sign out</Button>}
         subtitle={`Hi ${ctx.name}${ctx.isChair ? ', you chair this committee' : ctx.isSecretary ? ', you are the committee secretary' : ''}. ${ctx.stage === 'Moderation' ? 'Rating has closed - the committee is reviewing what it disagreed on.' : "Rate each applicant against the job's requirements - the other members can't see your ratings until rating closes."}`}
       />
       <Alert type="error" message={error} />
