@@ -18,6 +18,7 @@ import OfferActions from './offers/OfferActions';
 import { hintText } from './interviews/formStyles';
 import { errorMessage } from '../utils/interviews';
 import DocumentLink from './DocumentLink';
+import { useShowIfBlocking } from './ErrorDialog';
 
 // ===========================================================================
 // Step three of selection: the post-interview merit list (backend
@@ -115,6 +116,7 @@ export default function MeritListBoard({ vacancy, staffRole, reloadKey, onChange
   const canApprove = rank >= ROLE_RANK.Principal_HR_Officer;
 
   const [board, setBoard] = useState(null);
+  const showIfBlocking = useShowIfBlocking();
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [staging, setStaging] = useState([]);
@@ -201,7 +203,7 @@ export default function MeritListBoard({ vacancy, staffRole, reloadKey, onChange
       load();
       onChanged?.();
     } catch (err) {
-      setError(errorMessage(err, 'Something went wrong'));
+      if (!showIfBlocking(err)) setError(errorMessage(err, 'Something went wrong'));
       if (err.response?.status === 409) { setDirty(false); load(); }
     } finally {
       setBusy('');

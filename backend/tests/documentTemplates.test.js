@@ -29,7 +29,10 @@ test('HR\'s version replaces the default, sanitised, and reset brings the defaul
     where: { key: 'regretLetter' }, create: { key: 'regretLetter', body: '<p>Dear {{candidateName}}</p>', updatedById: 4 }
   }));
   prisma.documentTemplate.findUnique.mockResolvedValue({ key: 'regretLetter', body: '<p>Mine {{candidateName}}</p>', updatedAt: new Date() });
-  expect((await templates.render('regretLetter', { candidateName: 'Ann' })).html).toBe('<p>Mine Ann</p>');
+  // Printed on the letterhead, HR's text inside it.
+  const { html } = await templates.render('regretLetter', { candidateName: 'Ann' });
+  expect(html).toContain('<div class="lh-body"><p>Mine Ann</p></div>');
+  expect(html).toContain('UGANDA CIVIL AVIATION AUTHORITY');
   await templates.reset('regretLetter');
   expect(prisma.documentTemplate.deleteMany).toHaveBeenCalledWith({ where: { key: 'regretLetter' } });
   await expect(templates.get('nope')).rejects.toMatchObject({ status: 404 });
@@ -62,4 +65,25 @@ test('the appointing instrument waits for the acceptance; a regret letter for a 
   await expect(documents.appointmentInstrument(9)).rejects.toMatchObject({ status: 422 });
   prisma.application.findUnique.mockResolvedValue({ id: 3, status: 'Interviewed', candidate: {}, vacancy: {} });
   await expect(documents.regretLetter(3)).rejects.toMatchObject({ status: 422 });
+});
+
+describe('the letterhead', () => {
+  const { LEGACY_LETTERHEAD } = require('../src/config/documentTemplates');
+
+  test('printed documents get the logo, address, Our Ref and the contacts; emails do not', async () => {
+    prisma.documentTemplate.findUnique.mockResolvedValue(null);
+    const { html } = await templates.render('regretLetter', { candidateName: 'Ann', jobRef: 'UCAA/ADV/EXT/011/2025' });
+    expect(html).toContain('src="/brand/ucaa-logo.png"');
+    expect(html).toContain('Our Ref: UCAA/ADV/EXT/011/2025');
+    expect(html).toContain('P.O Box 5536, Kampala, Uganda');
+    expect(html).toContain('aviation@caa.co.ug');
+    expect(templates.onLetterhead('emailRegret', '<p>Hi</p>')).toBe('<p>Hi</p>');
+  });
+
+  test('a template HR saved with the old one-line letterhead does not print it twice', async () => {
+    prisma.documentTemplate.findUnique.mockResolvedValue({ key: 'regretLetter', body: `${LEGACY_LETTERHEAD}<p>Dear {{candidateName}}</p>` });
+    const { html } = await templates.render('regretLetter', { candidateName: 'Ann' });
+    expect(html).not.toContain('Passenger Terminal Building');
+    expect(html).toContain('<p>Dear Ann</p>');
+  });
 });

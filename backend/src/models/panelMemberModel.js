@@ -7,7 +7,8 @@ function toRow(interviewRoundId, p) {
     trade: p.trade ? String(p.trade).trim() : null,
     email: p.email ? String(p.email).trim() : null,
     staffUserId: Number.isInteger(p.staffUserId) ? p.staffUserId : null,
-    isChair: !!p.isChair
+    isChair: !!p.isChair,
+    isSecretary: !p.isChair && !!p.isSecretary
   };
 }
 
@@ -24,12 +25,15 @@ module.exports = {
   clearChair: (interviewRoundId) => prisma.panelMember.updateMany({
     where: { interviewRoundId, isChair: true }, data: { isChair: false }
   }),
+  clearSecretary: (interviewRoundId) => prisma.panelMember.updateMany({
+    where: { interviewRoundId, isSecretary: true }, data: { isSecretary: false }
+  }),
   remove: (id) => prisma.panelMember.delete({ where: { id } }),
   // Distinct panelists used on a vacancy before - the scheduler's "reuse
   // panel" suggestions.
   findUsedOnVacancy: (vacancyId) => prisma.panelMember.findMany({
     where: { interviewRound: { application: { vacancyId } } },
-    select: { name: true, trade: true, email: true, staffUserId: true, isChair: true },
+    select: { name: true, trade: true, email: true, staffUserId: true, isChair: true, isSecretary: true },
     orderBy: { id: 'desc' },
     take: 200
   }),

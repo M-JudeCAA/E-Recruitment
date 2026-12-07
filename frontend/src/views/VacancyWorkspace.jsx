@@ -277,7 +277,7 @@ export default function VacancyWorkspace() {
         {v.reviewStartedAt && (
           <ShortlistCommittee vacancy={v} staffRole={staff?.role} reloadKey={reloadKey} onChanged={() => changed()} onManagedChange={setCommitteeManaged} />
         )}
-        <Panel title="Interview shortlist" note="Who is interviewed, in what order. A Principal HR Officer approves it, then EXCO." padded>
+        <Panel title="Interview shortlist" note="Who is interviewed. A Principal HR Officer approves it, then EXCO." padded>
           <ShortlistPipelineBoard vacancy={v} applications={apps} staffRole={staff?.role} onUpdated={() => changed()} onGoToStage={(s) => setTab(s === 'shortlist' ? 'committee' : s)} committeeManaged={committeeManaged} />
         </Panel>
       </>

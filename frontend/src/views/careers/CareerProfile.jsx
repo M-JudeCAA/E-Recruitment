@@ -17,6 +17,7 @@ import { EmploymentForm, PersonalForm } from './forms';
 import CvImport from './CvImport';
 import { SITE, CareerShell, useCareer, profileGaps, employmentCheck, HrComment, formatDay } from './careers';
 import { safeHref } from '../../utils/profileValidation';
+import { experienceTotal } from '../../utils/experienceYears';
 
 // A link the candidate gave, opened in a new tab - only an http(s) address;
 // anything else (an older entry) is shown as plain text.
@@ -163,7 +164,7 @@ export default function CareerProfile() {
               'None on file. Only needed when a vacancy asks for them.', 'examGrades')}
           </>
         ), '+ Add', () => addEntry('education'))}
-        {section('Work experience', 'workExperience', null, (me.workExperience || []).length
+        {section('Work experience', 'workExperience', experienceTotal(me.workExperience) ? <Pill tone="info">{experienceTotal(me.workExperience)}</Pill> : null, (me.workExperience || []).length
           ? list(me.workExperience.map((w) => {
             // How many duties are on file, so the candidate sees they were captured too.
             const duties = (w.duties || []).filter(Boolean).length;

@@ -45,7 +45,7 @@ function panelDayUid(vacancyId, day, email) {
 // One round, as a file HR downloads to forward or put in a room calendar.
 function panelEvent(round, { cancelled = false } = {}) {
   const app = round.application;
-  const panel = (round.panelMembers || []).map((m) => `${m.name}${m.isChair ? ' (chair)' : ''}`);
+  const panel = (round.panelMembers || []).map((m) => `${m.name}${m.isChair ? ' (chair)' : m.isSecretary ? ' (secretary)' : ''}`);
   return {
     uid: interviewUid(round.id),
     start: round.scheduledDate,

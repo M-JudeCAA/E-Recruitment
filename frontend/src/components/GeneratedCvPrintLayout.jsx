@@ -1,4 +1,5 @@
 import React from 'react';
+import { experienceTotal } from '../utils/experienceYears';
 
 // A CV generated on demand for HR, straight from the same structured data
 // the candidate entered across the apply wizard (Profile step's education/
@@ -54,6 +55,7 @@ export default function GeneratedCvPrintLayout({ candidate, application, vacancy
       ))}
 
       <h2 style={sectionHeadingStyle}>WORK EXPERIENCE</h2>
+      {experienceTotal(c.workExperience) && <p style={{ margin: '0 0 6px', color: '#555' }}>{experienceTotal(c.workExperience)} (overlapping jobs counted once)</p>}
       {(c.workExperience || []).length === 0 && <p style={{ color: '#777' }}>None on file.</p>}
       {(c.workExperience || []).map((w) => (
         <div key={w.id} style={{ padding: '6px 0', borderBottom: `1px solid ${RULE_COLOR}` }}>

@@ -15,6 +15,7 @@ import { MenuButton, rankOf, ROLE_RANK } from './ui';
 import { AdvertEvidenceFields, appendEvidence } from './AdvertEvidence';
 import { DEFAULT_DEADLINE_TIME, deadlineFields, deadlineValue } from '../../utils/deadline';
 import { EMPLOYMENT_LABELS as EMPLOYMENT_CATEGORY_LABELS } from '../../utils/employmentCategories';
+import { useShowIfBlocking } from '../ErrorDialog';
 
 // Every action on one vacancy, for the header of its workspace page:
 // View advert, Edit, and a "⋯" menu (resubmit, return/reject for an
@@ -144,6 +145,7 @@ function VacancyForm({ vacancy, form, setForm, mode }) {
 
 export default function VacancyActions({ vacancy: v, staffRole, onChanged, primary }) {
   const confirm = useConfirm();
+  const showIfBlocking = useShowIfBlocking();
   const rank = rankOf(staffRole);
   const isApprover = rank >= ROLE_RANK.Principal_HR_Officer;
   const isManager = rank >= ROLE_RANK.Manager;
@@ -164,6 +166,8 @@ export default function VacancyActions({ vacancy: v, staffRole, onChanged, prima
       if (ok !== false) done(message);
     } catch (err) {
       // In a dialog the error shows there; from the menu it goes to the page.
+      // A refusal that blocks the action outright opens the error dialog instead.
+      if (showIfBlocking(err)) return;
       const text = errorText(err, fallback);
       if (dialog) setError(text); else onChanged?.(null, text);
     } finally {

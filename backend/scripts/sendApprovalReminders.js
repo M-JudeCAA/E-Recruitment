@@ -13,10 +13,13 @@
 //    new request is normally told about the moment it is made
 //    (approvalNotificationService); this makes sure nobody is left out.
 //
-// 2. The daily reminder - on working days from 08:00 (APP_TIMEZONE), once a
-//    day, everyone with approvals waiting a day or more gets one in-app
-//    notice and one email listing them. The guard is that day's
-//    PendingApprovalsDigest notification.
+// 2. The morning email - on working days from 08:00 (APP_TIMEZONE), once a
+//    day, everyone in HR gets one email with what concerns them: approvals
+//    waiting a day or more (also one in-app notice listing them), and the
+//    new applications per vacancy since the previous working day
+//    (services/applicationSummaryService.js - it replaced the email per
+//    application; vacancies they applied for left out). The guard is that
+//    day's PendingApprovalsDigest notification (in-app, or the email's row).
 require('dotenv').config();
 const prisma = require('../src/config/db');
 const inbox = require('../src/services/inboxService');
@@ -25,6 +28,8 @@ const { notify, subjectFor, absoluteLink, emailBody } = require('../src/services
 const { sendMail } = require('../src/utils/mailer');
 const { linkFor, inboxItem } = require('../src/utils/notificationLinks');
 const { escapeHtml, timeZone, localDay, dayBounds } = require('../src/utils/interviewFormat');
+const applicationSummary = require('../src/services/applicationSummaryService');
+const { vacancyIdsAppliedForByStaff } = require('../src/services/conflictOfInterestService');
 
 const HOUR = 60 * 60 * 1000;
 const REMIND_AFTER_MS = 20 * HOUR;
@@ -75,14 +80,29 @@ async function emailList(staff, items, { subject, intro }) {
   await sendMail({ to: staff.email, subject, html: emailBody('', '/hr/inbox', listHtml(intro, items), subject) });
 }
 
-async function forPerson(staff, now, remindNow, startOfToday) {
-  const approvals = await approvalsFor(staff, now);
-  if (!approvals.length) return { caughtUp: 0, reminded: 0 };
+// The applications part for one person: the vacancies they applied for left out.
+async function applicationsFor(staff, summary) {
+  if (!summary?.vacancies.length || !staff.email) return null;
+  const conflicted = new Set(await vacancyIdsAppliedForByStaff(staff.id));
+  const vacancies = summary.vacancies.filter((v) => !conflicted.has(v.vacancyId));
+  return vacancies.length ? { ...summary, vacancies } : null;
+}
 
-  const told = new Set(((await prisma.notification.findMany({
+function morningSubject(waiting, applications) {
+  const apps = applications ? applicationSummary.plural(applicationSummary.totalNew(applications.vacancies), 'new application') : '';
+  if (!waiting.length) return `e-Recruitment: ${apps}`;
+  const approvals = waiting.length === 1 ? 'An approval is waiting for you' : `${waiting.length} approvals are waiting for you`;
+  return apps ? `e-Recruitment: ${waiting.length === 1 ? '1 approval' : `${waiting.length} approvals`} waiting, ${apps}` : approvals;
+}
+
+async function forPerson(staff, now, remindNow, startOfToday, summary) {
+  const approvals = await approvalsFor(staff, now);
+  if (!approvals.length && !(remindNow && summary?.vacancies.length)) return { caughtUp: 0, reminded: 0, summarised: false };
+
+  const told = new Set((approvals.length ? (await prisma.notification.findMany({
     where: { recipientId: staff.id, OR: approvals.map((a) => ({ taskType: a.notice.taskType, taskId: a.notice.taskId })) },
     select: { taskType: true, taskId: true }
-  })) || []).map(keyOf));
+  })) || [] : []).map(keyOf));
 
   // 1. Catching up.
   const fresh = approvals.filter((a) => !told.has(keyOf(a.notice)));
@@ -96,28 +116,38 @@ async function forPerson(staff, now, remindNow, startOfToday) {
     });
   }
 
-  // 2. The daily reminder of what has waited a day or more.
-  let reminded = 0;
+  // 2. The morning email: what has waited a day or more, and the new
+  // applications - one email.
+  let reminded = 0; let summarised = false;
   if (remindNow) {
     const freshKeys = new Set(fresh.map((a) => keyOf(a.notice)));
     const waiting = approvals.filter((a) => !freshKeys.has(keyOf(a.notice)) && a.since && now - new Date(a.since) >= REMIND_AFTER_MS);
-    const alreadyToday = waiting.length && await prisma.notification.findFirst({
-      where: { recipientId: staff.id, taskType: 'PendingApprovalsDigest', channel: 'InApp', sentAt: { gte: startOfToday } }, select: { id: true }
+    const applications = await applicationsFor(staff, summary);
+    const alreadyToday = (waiting.length || applications) && await prisma.notification.findFirst({
+      where: { recipientId: staff.id, taskType: 'PendingApprovalsDigest', sentAt: { gte: startOfToday } }, select: { id: true }
     });
-    if (waiting.length && !alreadyToday) {
-      const text = waiting.length === 1
+    if ((waiting.length || applications) && !alreadyToday) {
+      const approvalsText = waiting.length === 1
         ? `Still waiting for your approval - ${line(waiting[0])}.`
-        : `${waiting.length} approvals are still waiting for you: ${waiting.map(line).join('; ')}.`;
-      await notificationModel.create({ recipientId: staff.id, channel: 'InApp', taskType: 'PendingApprovalsDigest', taskId: 0, message: text, link: '/hr/inbox' });
-      await emailList(staff, waiting, {
-        subject: waiting.length === 1 ? 'An approval is waiting for you' : `${waiting.length} approvals are waiting for you`,
-        intro: waiting.length === 1 ? 'This is still waiting for your approval:' : 'These are still waiting for your approval:'
-      });
-      if (staff.email) await notificationModel.create({ recipientId: staff.id, channel: 'Email', taskType: 'PendingApprovalsDigest', taskId: 0, message: text, link: '/hr/inbox' });
+        : waiting.length ? `${waiting.length} approvals are still waiting for you: ${waiting.map(line).join('; ')}.` : '';
+      if (waiting.length) {
+        await notificationModel.create({ recipientId: staff.id, channel: 'InApp', taskType: 'PendingApprovalsDigest', taskId: 0, message: approvalsText, link: '/hr/inbox' });
+      }
+      if (staff.email) {
+        const sections = [
+          waiting.length ? listHtml(waiting.length === 1 ? 'This is still waiting for your approval:' : 'These are still waiting for your approval:', waiting) : '',
+          applications ? applicationSummary.html(applications, now) : ''
+        ].filter(Boolean).join('<br>');
+        const subject = morningSubject(waiting, applications);
+        await sendMail({ to: staff.email, subject, html: emailBody('', '/hr/inbox', sections, subject) });
+        const appsText = applications ? `${applicationSummary.plural(applicationSummary.totalNew(applications.vacancies), 'new application')} on ${applications.vacancies.length} vacanc${applications.vacancies.length === 1 ? 'y' : 'ies'}.` : '';
+        await notificationModel.create({ recipientId: staff.id, channel: 'Email', taskType: 'PendingApprovalsDigest', taskId: 0, message: [approvalsText, appsText].filter(Boolean).join(' '), link: '/hr/inbox' });
+      }
       reminded = waiting.length;
+      summarised = Boolean(applications);
     }
   }
-  return { caughtUp: fresh.length, reminded };
+  return { caughtUp: fresh.length, reminded, summarised };
 }
 
 async function run(now = new Date()) {
@@ -127,19 +157,25 @@ async function run(now = new Date()) {
   });
   const remindNow = reminderTime(now);
   const startOfToday = dayBounds(localDay(now)).start;
-  let caughtUp = 0; let reminded = 0; let people = 0;
+  // Worked out once; a failure leaves the approvals part to go out alone.
+  let summary = null;
+  if (remindNow) {
+    summary = await applicationSummary.newApplications(now).catch((err) => { console.error('Applications summary failed:', err); return null; });
+  }
+  let caughtUp = 0; let reminded = 0; let people = 0; let summarised = 0;
   for (const s of staff) {
     try {
-      const result = await forPerson(s, now, remindNow, startOfToday);
+      const result = await forPerson(s, now, remindNow, startOfToday, summary);
       caughtUp += result.caughtUp;
       reminded += result.reminded;
-      if (result.caughtUp || result.reminded) people += 1;
+      if (result.summarised) summarised += 1;
+      if (result.caughtUp || result.reminded || result.summarised) people += 1;
     } catch (err) {
       // One person's failure doesn't stop everyone else's notices.
       console.error(`Approval reminders for staff ${s.id} failed:`, err);
     }
   }
-  return `Approval reminders: ${people} staff member(s) told - ${caughtUp} approval(s) they hadn't been told about, ${reminded} in daily reminders.`;
+  return `Approval reminders: ${people} staff member(s) told - ${caughtUp} approval(s) they hadn't been told about, ${reminded} in daily reminders; ${summarised} sent the applications summary.`;
 }
 
 module.exports = { run, reminderTime };

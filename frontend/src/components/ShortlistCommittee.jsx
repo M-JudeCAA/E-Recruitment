@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Users, Crown, Trash2, Plus, Send, Link2, ChevronDown, ChevronUp, Gavel, Lock, ListChecks, ShieldCheck, Undo2 } from 'lucide-react';
+import { Users, Crown, Trash2, Plus, Send, Link2, ChevronDown, ChevronUp, Gavel, Lock, ListChecks, ShieldCheck, Undo2, PenLine } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import staffClient from '../models/staffApiClient';
 import Card from './Card';
@@ -9,6 +9,7 @@ import StatusBadge from './StatusBadge';
 import Pagination, { usePagination } from './Pagination';
 import LoadingState from './LoadingState';
 import { useConfirm } from './ConfirmDialog';
+import { useReportError } from './ErrorDialog';
 import ReasonDialog from './ReasonDialog';
 import { inputStyle, sectionLabel, hintText, chipStyle } from './interviews/formStyles';
 import { BAND_LABELS, STAGE_LABELS, ratingLabel } from '../utils/shortlistCommittee';
@@ -71,7 +72,7 @@ function CriteriaEditor({ criteria, onSave, saving }) {
   );
 }
 
-function MembersEditor({ members, editable, onAdd, onRemove, onMakeChair, onReissue, busy }) {
+function MembersEditor({ members, editable, onAdd, onRemove, onMakeChair, onSetSecretary, onReissue, busy }) {
   const blank = { name: '', email: '', isChair: false, external: false, externalReason: '' };
   const [form, setForm] = useState(blank);
   return (
@@ -79,13 +80,14 @@ function MembersEditor({ members, editable, onAdd, onRemove, onMakeChair, onReis
       <span style={sectionLabel}>Committee</span>
       <p style={{ ...hintText, marginTop: 0 }}>
         Anyone at UCAA, HR included - but not an applicant for this vacancy. Someone from outside UCAA only as a special case,
-        with the reason. One member chairs: at moderation the chair rules on the items the committee disagreed on. The chair can
-        be changed until the exercise closes.
+        with the reason. One member chairs: at moderation the chair rules on the items the committee disagreed on. One member can
+        be the secretary, who rates like everyone else and is named on the reports. Both can be changed until the exercise closes.
       </p>
       {members.map((m) => (
         <div key={m.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '6px 0', borderTop: '1px solid var(--color-border)', flexWrap: 'wrap' }}>
           <span style={{ flex: '1 1 200px', minWidth: 0 }}>
             <strong>{m.name}</strong> {m.isChair && <span style={{ ...hintText, color: 'var(--color-gold-dark)' }}><Crown size={12} /> chair</span>}
+            {m.isSecretary && <span style={{ ...hintText, color: 'var(--color-primary)' }}><PenLine size={12} /> secretary</span>}
             <span style={{ display: 'block', ...hintText }}>{m.email}</span>
             {m.externalReason && <span style={{ display: 'block', ...hintText }}><strong>From outside UCAA:</strong> {m.externalReason}</span>}
           </span>
@@ -96,6 +98,11 @@ function MembersEditor({ members, editable, onAdd, onRemove, onMakeChair, onReis
             </span>
           )}
           {!m.isChair && onMakeChair && <button type="button" style={chipStyle(false)} onClick={() => onMakeChair(m)} disabled={busy}><Crown size={12} /> Make chair</button>}
+          {!m.isChair && onSetSecretary && (
+            <button type="button" style={chipStyle(false)} onClick={() => onSetSecretary(m, !m.isSecretary)} disabled={busy}>
+              <PenLine size={12} /> {m.isSecretary ? 'Not secretary' : 'Make secretary'}
+            </button>
+          )}
           {onReissue && <button type="button" style={chipStyle(false)} onClick={() => onReissue(m)} disabled={busy}><Link2 size={12} /> New link</button>}
           {editable && <button type="button" style={{ ...chipStyle(false), color: 'var(--color-danger)' }} onClick={() => onRemove(m)} disabled={busy}><Trash2 size={12} /> Remove</button>}
         </div>
@@ -251,7 +258,8 @@ function NominationPanel({ exercise, canEdit, isDhra, busy, onSubmit, onApprove,
       <div style={{ ...hintText, marginTop: 4 }}>
         {exercise.nominationSubmittedAt && `Submitted ${when(exercise.nominationSubmittedAt)}${exercise.nominationSubmittedBy ? ` by ${exercise.nominationSubmittedBy.name}` : ''}. `}
         {exercise.nominationDecidedAt && `${s === 'Returned' ? 'Returned' : 'Approved'} ${when(exercise.nominationDecidedAt)}${exercise.nominationDecidedBy ? ` by ${exercise.nominationDecidedBy.name}` : ''}.`}
-        {s === 'Submitted' && (isDhra ? ' You can change the members below before approving - every change is recorded.' : ' Members can\'t be changed while it is with the DHRA.')}
+        {s === 'Submitted' && exercise.nominationSubmittedByYou && ' You submitted it, so another Director approves or returns it - it is in their Inbox.'}
+        {s === 'Submitted' && !exercise.nominationSubmittedByYou && (isDhra ? ' You can change the members below before approving - every change is recorded.' : ' Members can\'t be changed while it is with the DHRA.')}
         {s === 'Approved' && ' Changing the members now sends the committee back for approval.'}
       </div>
       {s === 'Returned' && exercise.nominationReturnReason && (
@@ -261,7 +269,7 @@ function NominationPanel({ exercise, canEdit, isDhra, busy, onSubmit, onApprove,
         {canEdit && ['Draft', 'Returned'].includes(s) && (
           <Button onClick={onSubmit} loading={busy}><Send size={14} /> Submit to the DHRA for approval</Button>
         )}
-        {isDhra && s === 'Submitted' && (
+        {isDhra && s === 'Submitted' && !exercise.nominationSubmittedByYou && (
           <>
             <Button onClick={onApprove} loading={busy}><ShieldCheck size={14} /> Approve committee</Button>
             <Button variant="ghost" onClick={onReturn} disabled={busy}><Undo2 size={14} /> Return to HR</Button>
@@ -293,6 +301,7 @@ function UnverifiedApplicants({ people }) {
 
 export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onManagedChange, reloadKey }) {
   const confirm = useConfirm();
+  const reportError = useReportError();
   const canEdit = (ROLE_RANK[staffRole] || 0) >= ROLE_RANK.Senior_HR_Officer;
   const isDhra = (ROLE_RANK[staffRole] || 0) >= ROLE_RANK.Director;
   const [returning, setReturning] = useState(false);
@@ -318,7 +327,7 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
       onChanged?.();
       return res?.data || true;
     } catch (err) {
-      setError(errorOf(err, 'That did not work - please try again'));
+      setError(reportError(err, 'That did not work - please try again'));
       return null;
     } finally {
       setBusy(false);
@@ -365,6 +374,8 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
     }
   };
   const makeChair = (m) => run(() => staffClient.patch(`${base}/members/${m.id}`, { isChair: true }), `${m.name} now chairs the committee.`);
+  const setSecretary = (m, on) => run(() => staffClient.patch(`${base}/members/${m.id}`, { isSecretary: on }),
+    on ? `${m.name} is now the committee's secretary.` : `${m.name} is no longer the secretary.`);
   const reissue = async (m) => {
     if (!(await confirm(`Send ${m.name} a new link? Their current link stops working.`, { title: 'New link', confirmLabel: 'Send new link' }))) return;
     const result = await run(() => staffClient.post(`${base}/members/${m.id}/link`), (d) => (d.emailed ? `New link emailed to ${m.name}.` : `Couldn't email ${m.name} - share the link below.`));
@@ -387,6 +398,15 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
     if (!(await confirm('Approve this shortlisting committee? HR can then open rating and the members get their links.', { title: 'Approve committee', confirmLabel: 'Approve' }))) return;
     run(() => staffClient.post(`${base}/nomination/approve`), 'Committee approved.');
   };
+  // The committee's joint review deadline (UAT, 3 Dec 2026), after each
+  // member's own rating deadline; editable until the exercise closes.
+  const moderationDeadlineField = (
+    <label style={hintText}>Joint committee review ends (optional)
+      <input type="datetime-local" defaultValue={toLocalInput(exercise.moderationDeadline)} style={{ ...inputStyle, display: 'block' }} disabled={!canEdit}
+        onBlur={(e) => toLocalInput(exercise.moderationDeadline) !== e.target.value
+          && run(() => staffClient.patch(base, { moderationDeadline: e.target.value ? new Date(e.target.value).toISOString() : null }))} />
+    </label>
+  );
   const accessEnd = (
     <label style={hintText}>Members' access ends (optional - it always ends when the exercise closes)
       <input type="datetime-local" defaultValue={toLocalInput(exercise.accessExpiresAt)} style={{ ...inputStyle, display: 'block' }} disabled={!canEdit}
@@ -406,7 +426,7 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
         if (await confirm(`${err.response.data.error}. Close rating anyway?`, { title: 'Members still rating', confirmLabel: 'Close rating', danger: true })) startModeration(true);
         return;
       }
-      setError(errorOf(err, 'Could not close rating'));
+      setError(reportError(err, 'Could not close rating'));
     } finally {
       setBusy(false);
     }
@@ -462,10 +482,11 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
                 <input type="number" min="0" max="50" defaultValue={exercise.calibrationCount} style={{ ...inputStyle, display: 'block', width: 90 }}
                   onBlur={(e) => Number(e.target.value) !== exercise.calibrationCount && run(() => staffClient.patch(base, { calibrationCount: Number(e.target.value) }))} />
               </label>
-              <label style={hintText}>Rating deadline (optional)
+              <label style={hintText}>Each member's ratings due (optional)
                 <input type="datetime-local" defaultValue={toLocalInput(exercise.ratingDeadline)} style={{ ...inputStyle, display: 'block' }}
                   onBlur={(e) => run(() => staffClient.patch(base, { ratingDeadline: e.target.value ? new Date(e.target.value).toISOString() : null }))} />
               </label>
+              {moderationDeadlineField}
               <span style={{ ...hintText, flex: '1 1 220px' }}>
                 With more members than raters per applicant, each applicant goes to a sub-panel, after a calibration set everyone rates (drawn at random when rating opens).
               </span>
@@ -475,7 +496,7 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
             const membersEditable = exercise.nominationStatus === 'Submitted' ? isDhra : canEdit;
             return (
               <MembersEditor members={exercise.members} editable={membersEditable} busy={busy}
-                onAdd={addMember} onRemove={removeMember} onMakeChair={membersEditable ? makeChair : null} />
+                onAdd={addMember} onRemove={removeMember} onMakeChair={membersEditable ? makeChair : null} onSetSecretary={membersEditable ? setSecretary : null} />
             );
           })()}
           <NominationPanel exercise={exercise} canEdit={canEdit} isDhra={isDhra} busy={busy}
@@ -501,12 +522,13 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
         <>
           <p style={{ ...hintText, fontSize: 13 }}>
             Members are rating through their private links, blind to each other. You'll see the ranking once rating closes.
-            {exercise.ratingDeadline && ` Deadline: ${new Date(exercise.ratingDeadline).toLocaleString()}.`}
+            {exercise.ratingDeadline && ` Ratings due: ${new Date(exercise.ratingDeadline).toLocaleString()}.`}
+            {exercise.moderationDeadline && ` Joint review ends: ${new Date(exercise.moderationDeadline).toLocaleString()}.`}
           </p>
           <MembersEditor members={exercise.members} editable={false} busy={busy}
-            onMakeChair={canEdit ? makeChair : null} onReissue={canEdit ? reissue : null} />
+            onMakeChair={canEdit ? makeChair : null} onSetSecretary={canEdit ? setSecretary : null} onReissue={canEdit ? reissue : null} />
           {canEdit && <CoverageList coverage={exercise.coverage} onAdd={addRater} busy={busy} />}
-          {canEdit && <div style={{ margin: '12px 0' }}>{accessEnd}</div>}
+          {canEdit && <div style={{ margin: '12px 0', display: 'flex', gap: 12, flexWrap: 'wrap' }}>{moderationDeadlineField}{accessEnd}</div>}
           {canEdit && (
             <Button onClick={() => startModeration(false)} loading={busy}>
               <Lock size={16} /> Close rating and start moderation
@@ -525,7 +547,8 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
                   : 'Nothing is in dispute. Close the exercise to make the ranking final.'}
               </p>
               <MembersEditor members={exercise.members} editable={false} busy={busy}
-                onMakeChair={canEdit ? makeChair : null} onReissue={canEdit ? reissue : null} />
+                onMakeChair={canEdit ? makeChair : null} onSetSecretary={canEdit ? setSecretary : null} onReissue={canEdit ? reissue : null} />
+              {canEdit && <div style={{ marginBottom: 12 }}>{moderationDeadlineField}</div>}
             </>
           )}
           <ResultsTable exercise={exercise} canEdit={canEdit} onActingChair={setActingChair} busy={busy} />

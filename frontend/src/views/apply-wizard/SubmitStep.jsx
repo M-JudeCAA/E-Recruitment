@@ -3,6 +3,7 @@ import { Check, Clock, Send } from 'lucide-react';
 import client from '../../models/apiClient';
 import { SOURCES, rememberedSource } from '../../utils/applicationSources';
 import { useConfirm } from '../../components/ConfirmDialog';
+import { useReportError } from '../../components/ErrorDialog';
 
 // No fabricated reference number - applications don't have their own
 // tracking reference distinct from the vacancy's real jobRef, so the
@@ -45,6 +46,7 @@ function IneligibleNotice({ reasons, onCancelDraft, busy }) {
 // and onUnqueued(application) report the change.
 export default function SubmitStep({ vacancy, applicationId, status, eligibility, goToStep, onSubmitted, onWithdrawn, queuedAt = null, onQueued, onUnqueued }) {
   const confirm = useConfirm();
+  const reportError = useReportError();
   const [error, setError] = useState('');
   const [refusal, setRefusal] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -66,7 +68,7 @@ export default function SubmitStep({ vacancy, applicationId, status, eligibility
       onSubmitted();
     } catch (err) {
       if (err.response?.data?.code === 'NOT_ELIGIBLE') setRefusal(err.response.data.reasons || []);
-      else setError(err.response?.data?.error || 'Submission failed');
+      else setError(reportError(err, 'Submission failed'));
     } finally {
       setBusy(false);
     }
@@ -82,7 +84,7 @@ export default function SubmitStep({ vacancy, applicationId, status, eligibility
       else onQueued?.(data.application);
     } catch (err) {
       if (err.response?.data?.code === 'NOT_ELIGIBLE') setRefusal(err.response.data.reasons || []);
-      else setError(err.response?.data?.error || 'That did not go through');
+      else setError(reportError(err, 'That did not go through'));
     } finally {
       setBusy(false);
     }

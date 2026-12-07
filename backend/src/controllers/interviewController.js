@@ -113,7 +113,9 @@ function parsePanelist(p) {
     trade: formatAs('title', cleanText(p.trade, 191)),
     email,
     staffUserId: parseId(p.staffUserId),
-    isChair: !!p.isChair
+    isChair: !!p.isChair,
+    // The panel secretary (UAT, 3 Dec 2026) - never also the chair.
+    isSecretary: !p.isChair && !!p.isSecretary
   };
 }
 
@@ -123,6 +125,7 @@ function parsePanel(list) {
   const panel = list.filter((p) => cleanText(p?.name)).map(parsePanelist);
   if (panel.length > MAX_PANEL_SIZE) throw new AppError(`A panel can have at most ${MAX_PANEL_SIZE} members`, 400);
   if (panel.filter((p) => p.isChair).length > 1) throw new AppError('Only one panelist can chair the panel', 400);
+  if (panel.filter((p) => p.isSecretary).length > 1) throw new AppError('Only one panelist can be the secretary', 400);
   for (let i = 0; i < panel.length; i += 1) {
     for (let j = i + 1; j < panel.length; j += 1) {
       if (scheduling.samePerson(panel[i], panel[j])) throw new AppError(`${panel[i].name} is on the panel twice`, 400);
@@ -431,7 +434,7 @@ async function schedulingContext(req, res) {
 
   const previousPanelists = [];
   for (const p of usedPanelists) {
-    if (!previousPanelists.some((q) => scheduling.samePerson(p, q))) previousPanelists.push({ ...p, isChair: false });
+    if (!previousPanelists.some((q) => scheduling.samePerson(p, q))) previousPanelists.push({ ...p, isChair: false, isSecretary: false });
   }
   const latest = rounds.find((r) => r.status !== 'Cancelled') || null;
 
@@ -765,6 +768,7 @@ async function addPanelMember(req, res) {
   }
 
   if (panelist.isChair) await panelMemberModel.clearChair(round.id);
+  if (panelist.isSecretary) await panelMemberModel.clearSecretary(round.id);
   const panelMember = await panelMemberModel.create({ interviewRoundId: round.id, ...panelist });
   await audit(round.id, 'Panelist added', req.user.id, { name: panelMember.name, email: panelMember.email });
   if (req.body.notify !== false && panelMember.email) {
@@ -791,6 +795,11 @@ async function updatePanelMember(req, res) {
 
   const data = {};
   if ('isChair' in req.body) data.isChair = !!req.body.isChair;
+  if ('isSecretary' in req.body) data.isSecretary = !!req.body.isSecretary;
+  if (data.isChair) data.isSecretary = false;
+  else if (data.isSecretary && panelMember.isChair && !('isChair' in req.body)) {
+    return res.status(422).json({ error: 'The chair cannot also be the secretary - choose another panelist' });
+  }
   const identityFields = ['name', 'trade', 'email'].filter((k) => k in req.body);
   if (identityFields.length) {
     const cleaned = parsePanelist({ ...panelMember, ...req.body });
@@ -803,6 +812,7 @@ async function updatePanelMember(req, res) {
     await assertPanelNotApplicants(before?.application?.vacancy?.id, [{ ...panelMember, ...data }]);
   }
   if (data.isChair) await panelMemberModel.clearChair(panelMember.interviewRoundId);
+  if (data.isSecretary) await panelMemberModel.clearSecretary(panelMember.interviewRoundId);
   const updated = await panelMemberModel.update(panelMember.id, data);
   if ('email' in data && (data.email || '') !== (panelMember.email || '')) {
     const after = await interviewModel.findDetailed(panelMember.interviewRoundId);

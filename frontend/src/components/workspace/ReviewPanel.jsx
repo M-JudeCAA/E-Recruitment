@@ -12,6 +12,7 @@ import { approveVacancy } from '../../utils/approveVacancy';
 import { approveOrg, rejectOrg, ORG_WORD } from '../../utils/orgApproval';
 import { SidePanel, KeyValues, Pill, formatDay } from './ui';
 import { formatDeadline } from '../../utils/deadline';
+import { useReportError } from '../ErrorDialog';
 
 // The Inbox's "Review" side panel: one approval, its facts, and the decision
 // buttons at the bottom - so an approver never has to leave the list. One
@@ -27,6 +28,7 @@ import { formatDeadline } from '../../utils/deadline';
 export default function ReviewPanel({ item, staffRole, onClose, onDone, gone = null }) {
   const { review } = item;
   const confirm = useConfirm();
+  const reportError = useReportError();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -54,7 +56,7 @@ export default function ReviewPanel({ item, staffRole, onClose, onDone, gone = n
       const ok = await fn();
       if (ok !== false) onDone(message);
     } catch (err) {
-      setError(err.response?.data?.error || 'That did not go through');
+      setError(reportError(err, 'That did not go through'));
     } finally {
       setBusy(false);
     }
@@ -143,7 +145,7 @@ export default function ReviewPanel({ item, staffRole, onClose, onDone, gone = n
             {data.members.map((m) => (
               <tr key={m.id || m.email || m.name}>
                 <td><span className="t">{m.name}</span>{m.externalReason && <div className="s">From outside UCAA: {m.externalReason}</div>}</td>
-                <td className="r">{m.isChair && <Pill tone="brand">Chair</Pill>}</td>
+                <td className="r">{m.isChair && <Pill tone="brand">Chair</Pill>}{m.isSecretary && <Pill tone="info">Secretary</Pill>}</td>
               </tr>
             ))}
           </tbody></table>
