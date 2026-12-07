@@ -1,6 +1,7 @@
 const {
   prisma, resetDatabase, createStaff, createOrg, staffToken, api, expectStatus, createVacancyFromRequisition
 } = require('./helpers');
+const verification = require('../src/services/committeeVerificationService');
 
 // The shortlisting committee's nomination goes to the DHRA (a Director)
 // before rating can open (FR-ATS-046); members' access ends on a set date
@@ -90,7 +91,11 @@ test("members' links stop working once their access end has passed", async () =>
   await prisma.application.create({ data: { candidate: { create: { fullName: 'A Candidate', email: 'cand@example.com', candidateType: 'External' } }, vacancy: { connect: { id: vacancy.id } }, status: 'UnderReview', submittedDate: new Date() } });
   expectStatus(await api(tokens.shro).post(`${base}/open`, {}), 200);
   const member = await prisma.shortlistMember.findFirst({ where: { isChair: true } });
-  expectStatus(await api().get(`/api/shortlist-panel/${member.token}`), 200);
+  // The link alone opens nothing (two-step sign-in); a signed-in session does.
+  expect(expectStatus(await api().get(`/api/shortlist-panel/${member.token}`), 401).body.code).toBe('VERIFICATION_REQUIRED');
+  const cookie = `${verification.COOKIE}=${verification.sessionValue(member)}`;
+  expectStatus(await api().get(`/api/shortlist-panel/${member.token}`).set('Cookie', cookie), 200);
   await prisma.shortlistExercise.update({ where: { vacancyId: vacancy.id }, data: { accessExpiresAt: new Date(Date.now() - 1000) } });
-  expectStatus(await api().get(`/api/shortlist-panel/${member.token}`), 410);
+  // Past the access end, even a signed-in member is turned away.
+  expectStatus(await api().get(`/api/shortlist-panel/${member.token}`).set('Cookie', cookie), 410);
 });

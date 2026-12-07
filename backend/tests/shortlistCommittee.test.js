@@ -1,6 +1,11 @@
 jest.mock('../src/config/db', () => require('./__mocks__/db'));
 jest.mock('../src/utils/mailer', () => ({ sendMail: jest.fn() }));
 jest.mock('../src/realtime/dashboardSocket', () => ({ broadcastDashboardEvent: jest.fn() }));
+// The member's two-step sign-in has its own suite (committeeVerification.test.js);
+// here every link is already signed in.
+jest.mock('../src/services/committeeVerificationService', () => ({
+  ...jest.requireActual('../src/services/committeeVerificationService'), isVerified: jest.fn(() => true)
+}));
 
 const prisma = require('../src/config/db');
 const { sendMail } = require('../src/utils/mailer');

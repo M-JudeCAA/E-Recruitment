@@ -10,6 +10,8 @@ import Pagination, { usePagination } from './Pagination';
 import LoadingState from './LoadingState';
 import { useConfirm } from './ConfirmDialog';
 import { useReportError } from './ErrorDialog';
+import DirectoryPersonField from './DirectoryPersonField';
+import { searchDirectory } from '../models/directorySearch';
 import ReasonDialog from './ReasonDialog';
 import { inputStyle, sectionLabel, hintText, chipStyle } from './interviews/formStyles';
 import { BAND_LABELS, CONSENSUS_LABELS, QUALIFIED_BANDS, STAGE_LABELS, PASS_MARK, ratingLabel, sheetPoints, formatPoints } from '../utils/shortlistCommittee';
@@ -102,9 +104,56 @@ function CriteriaEditor({ criteria, onSave, saving }) {
   );
 }
 
-function MembersEditor({ members, editable, onAdd, onRemove, onMakeChair, onSetSecretary, onReissue, busy }) {
-  const blank = { name: '', email: '', isChair: false, external: false, externalReason: '' };
+// Adding a member (UAT, 3 Dec 2026): the name field suggests UCAA staff
+// from the Microsoft directory as HR types, and picking one fills in their
+// name and UCAA email. Anyone else is typed in - name and email - and an
+// address outside UCAA's domains needs the reason (a rare special case).
+export function AddMemberForm({ onAdd, busy, internalDomains = [] }) {
+  const blank = { name: '', email: '', isChair: false, externalReason: '', picked: false };
   const [form, setForm] = useState(blank);
+  const [directoryDown, setDirectoryDown] = useState(false);
+  const domain = form.email.includes('@') ? form.email.split('@').pop().trim().toLowerCase() : '';
+  const external = Boolean(domain) && internalDomains.length > 0 && !internalDomains.includes(domain);
+  const submit = (e) => {
+    e.preventDefault();
+    const { picked, ...body } = form;
+    onAdd({ ...body, externalReason: external ? body.externalReason : undefined }).then((ok) => ok && setForm(blank));
+  };
+  return (
+    <form onSubmit={submit} style={{ marginTop: 12, padding: '12px 12px 4px', border: '1px dashed var(--color-border)', borderRadius: 'var(--radius-sm)' }}>
+      <span style={sectionLabel}>Add a member</span>
+      <DirectoryPersonField label="Name" required value={form.name} picked={form.picked}
+        search={searchDirectory} unavailable={directoryDown} onUnavailable={() => setDirectoryDown(true)}
+        hint={directoryDown
+          ? 'The UCAA directory can\'t be searched here - type the name and email.'
+          : 'Start typing to pick someone from UCAA - their email fills in. For someone from outside UCAA, type their name and email.'}
+        onType={(name) => setForm((f) => ({ ...f, name, ...(f.picked ? { email: '', picked: false } : {}) }))}
+        onPick={(person) => setForm((f) => ({ ...f, name: person.name, email: person.email, picked: true, externalReason: '' }))} />
+      <label style={{ display: 'block', marginBottom: 12, maxWidth: 640 }}>
+        <span style={{ display: 'block', fontSize: 14, color: 'var(--color-text-muted)', marginBottom: 6 }}>Email<span style={{ color: 'var(--color-primary)', marginLeft: 4 }}>*</span></span>
+        <input aria-label="Email" type="email" value={form.email} disabled={form.picked} required
+          onChange={(e) => setForm({ ...form, email: e.target.value })} style={{ ...inputStyle, width: '100%', boxSizing: 'border-box' }} />
+        <span style={{ display: 'block', ...hintText, marginTop: 4 }}>
+          {form.picked ? 'From the UCAA directory - type a different name to change it. They sign in with their Microsoft account.'
+            : external ? 'This address is outside UCAA - say why someone from outside is needed. They sign in with a code emailed to them.' : ''}
+        </span>
+      </label>
+      {external && (
+        <input aria-label="Why someone from outside UCAA is needed" placeholder="Why someone from outside UCAA is needed (special case)"
+          value={form.externalReason} onChange={(e) => setForm({ ...form, externalReason: e.target.value })}
+          style={{ ...inputStyle, width: '100%', maxWidth: 640, boxSizing: 'border-box', marginBottom: 12 }} />
+      )}
+      <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
+        <label style={{ ...hintText, display: 'flex', gap: 4, alignItems: 'center' }}>
+          <input type="checkbox" checked={form.isChair} onChange={(e) => setForm({ ...form, isChair: e.target.checked })} /> Chair
+        </label>
+        <Button type="submit" variant="secondary" disabled={busy || !form.name.trim() || !form.email.trim()}><Plus size={14} /> Add member</Button>
+      </div>
+    </form>
+  );
+}
+
+function MembersEditor({ members, editable, onAdd, onRemove, onMakeChair, onSetSecretary, onReissue, busy, internalDomains }) {
   return (
     <div style={{ marginBottom: 16 }}>
       <span style={sectionLabel}>Committee</span>
@@ -137,28 +186,7 @@ function MembersEditor({ members, editable, onAdd, onRemove, onMakeChair, onSetS
           {editable && <button type="button" style={{ ...chipStyle(false), color: 'var(--color-danger)' }} onClick={() => onRemove(m)} disabled={busy}><Trash2 size={12} /> Remove</button>}
         </div>
       ))}
-      {editable && (
-        <form onSubmit={(e) => {
-          e.preventDefault();
-          const { external, ...body } = form;
-          onAdd(external ? body : { ...body, externalReason: undefined }).then((ok) => ok && setForm(blank));
-        }}
-          style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
-          <input aria-label="Name" placeholder="Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} style={{ ...inputStyle, flex: '1 1 160px' }} />
-          <input aria-label="Email" placeholder="Email" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} style={{ ...inputStyle, flex: '1 1 200px' }} />
-          <label style={{ ...hintText, display: 'flex', gap: 4, alignItems: 'center' }}>
-            <input type="checkbox" checked={form.isChair} onChange={(e) => setForm({ ...form, isChair: e.target.checked })} /> Chair
-          </label>
-          <label style={{ ...hintText, display: 'flex', gap: 4, alignItems: 'center' }}>
-            <input type="checkbox" checked={form.external} onChange={(e) => setForm({ ...form, external: e.target.checked })} /> From outside UCAA
-          </label>
-          {form.external && (
-            <input aria-label="Why someone from outside UCAA is needed" placeholder="Why someone from outside UCAA is needed (special case)"
-              value={form.externalReason} onChange={(e) => setForm({ ...form, externalReason: e.target.value })} style={{ ...inputStyle, flex: '1 1 100%' }} />
-          )}
-          <Button type="submit" variant="secondary" disabled={busy}><Plus size={14} /> Add member</Button>
-        </form>
-      )}
+      {editable && <AddMemberForm onAdd={onAdd} busy={busy} internalDomains={internalDomains} />}
     </div>
   );
 }
@@ -551,7 +579,7 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
           {(() => {
             const membersEditable = exercise.nominationStatus === 'Submitted' ? isDhra : canEdit;
             return (
-              <MembersEditor members={exercise.members} editable={membersEditable} busy={busy}
+              <MembersEditor members={exercise.members} editable={membersEditable} busy={busy} internalDomains={data.internalDomains}
                 onAdd={addMember} onRemove={removeMember} onMakeChair={membersEditable ? makeChair : null} onSetSecretary={membersEditable ? setSecretary : null} />
             );
           })()}

@@ -14,7 +14,7 @@ import DataTable from '../components/DataTable';
 import Skeleton from '../components/Skeleton';
 import { useConfirm } from '../components/ConfirmDialog';
 import DirectoryPersonField from '../components/DirectoryPersonField';
-import { isEntraConfigured, searchStaffDirectory } from '../models/entraAuth';
+import { searchDirectory } from '../models/directorySearch';
 import { STAFF_DEPARTMENTS, HR_DEPARTMENT } from '../utils/staffDepartments';
 
 // The five HR roles - matches ROLE_RANK in backend/src/middleware/auth.js.
@@ -23,20 +23,6 @@ const roleLabel = (role) => (role ? role.replace(/_/g, ' ') : 'No HR role');
 const emptyForm = { name: '', email: '', role: 'HR_Officer', department: 'HR', isSystemAdmin: false, entraObjectId: null };
 const RECENT_DAYS = 7;
 
-// UCAA staff matching a name or email: Graph in the browser with the
-// administrator's own Microsoft session, else the API's directory
-// connection. Rejects with `unavailable` when neither can search.
-async function searchDirectory(q) {
-  if (isEntraConfigured('staff')) {
-    try { return await searchStaffDirectory(q); } catch { /* try the API */ }
-  }
-  try {
-    return (await staffClient.get('/api/directory/people', { params: { q } })).data;
-  } catch (err) {
-    throw Object.assign(new Error(err.response?.data?.error || 'The UCAA directory could not be searched'),
-      { unavailable: err.response?.data?.code === 'DIRECTORY_NOT_CONFIGURED' });
-  }
-}
 
 const checkboxRow = { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 22, fontSize: 14 };
 const inlineSelect = { padding: 4, border: '1px solid var(--color-border)', borderRadius: 'var(--radius)', fontSize: 12 };

@@ -1225,6 +1225,15 @@ model ShortlistMember {
   // rare special case and needs the reason HR gave when adding them.
   externalReason String?               @db.Text
   token          String                @unique
+  // Two-step sign-in (UAT, 3 Dec 2026): the link alone no longer opens the
+  // page - a one-time code emailed to the member does, for a browser
+  // session (services/committeeVerificationService.js). Only a hash of the
+  // code is kept.
+  codeHash       String?
+  codeExpiresAt  DateTime?
+  codeAttempts   Int                   @default(0)
+  codeSentAt     DateTime?
+  verifiedAt     DateTime?
   submittedAt    DateTime?
   createdAt      DateTime              @default(now())
   assignments    ShortlistAssignment[]

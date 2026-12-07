@@ -78,7 +78,9 @@ app.use(require('helmet')({
 }));
 // Content-Disposition is exposed so the SPA (another origin) can save a CSV
 // export under the filename the server gave it (CsvDownloadButton.jsx).
-app.use(cors({ origin: allowedOrigins, exposedHeaders: ['Content-Disposition'] }));
+// Credentials: the committee page's sign-in cookie (committeeVerificationService),
+// sent by that page alone, and only to the listed origins.
+app.use(cors({ origin: allowedOrigins, credentials: true, exposedHeaders: ['Content-Disposition'] }));
 app.use(express.json());
 // Who is asking and from where, for every audit row written while a request
 // runs (after express.json, which would lose the context), and the activity

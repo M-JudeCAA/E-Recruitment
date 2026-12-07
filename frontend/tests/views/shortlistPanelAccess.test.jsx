@@ -2,9 +2,13 @@ import React from 'react';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-vi.mock('../../src/models/apiClient', () => ({ default: { get: vi.fn(), put: vi.fn(), post: vi.fn() } }));
+vi.mock('../../src/models/panelClient', () => ({
+  default: { get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() },
+  COMMITTEE_SIGN_IN_EVENT: 'erecruit:committee-sign-in'
+}));
+vi.mock('../../src/models/entraAuth', () => ({ signInWithMicrosoft: vi.fn(async () => 'id-token') }));
 // eslint-disable-next-line import/first
-import client from '../../src/models/apiClient';
+import client from '../../src/models/panelClient';
 // eslint-disable-next-line import/first
 import { ConfirmProvider } from '../../src/components/ConfirmDialog';
 // eslint-disable-next-line import/first
@@ -94,5 +98,67 @@ describe('the committee member\'s list of applicants', () => {
 
     await user.click(screen.getByRole('button', { name: /All applicants/ }));
     expect(rows()).toHaveLength(9); // the filter is kept
+  });
+});
+
+describe('the two-step sign-in', () => {
+  const needCode = () => Promise.reject({ response: { status: 401, data: { code: 'VERIFICATION_REQUIRED', name: 'Grace', email: 'g***@caa.co.ug', vacancy: CTX.vacancy, codeSent: false } } });
+
+  test('the link alone shows the code screen; the emailed code opens the page', async () => {
+    const user = userEvent.setup();
+    let signedIn = false;
+    client.get.mockImplementation((url) => (signedIn ? Promise.resolve({ data: url.match(/applicants\/\d+$/) ? detail(101) : CTX }) : needCode()));
+    client.post.mockImplementation((url) => {
+      if (url.endsWith('/code')) return Promise.resolve({ data: { message: 'We have emailed a code to g***@caa.co.ug.', minutes: 1 } });
+      if (url.endsWith('/verify')) { signedIn = true; return Promise.resolve({ data: { message: 'Signed in.' } }); }
+      return Promise.reject(new Error('unexpected'));
+    });
+    renderPage();
+
+    expect(await screen.findByText(/Confirm it's you/)).toBeInTheDocument();
+    expect(screen.getByText('g***@caa.co.ug')).toBeInTheDocument();
+    expect(screen.queryByText(name(1))).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Email me a code' }));
+    expect(client.post).toHaveBeenCalledWith('/api/shortlist-panel/tok/code');
+    await user.type(screen.getByLabelText('Code from the email'), '123456');
+    await user.click(screen.getByRole('button', { name: 'Open the page' }));
+    expect(client.post).toHaveBeenCalledWith('/api/shortlist-panel/tok/verify', { code: '123456' });
+    expect(await screen.findByText(name(1))).toBeInTheDocument();
+  });
+
+  test('a wrong code says so and stays on the code screen', async () => {
+    const user = userEvent.setup();
+    client.get.mockImplementation(needCode);
+    client.post.mockImplementation((url) => (url.endsWith('/verify')
+      ? Promise.reject({ response: { status: 400, data: { error: 'That code is not right - 2 attempts left', code: 'CODE_WRONG' } } })
+      : Promise.resolve({ data: { message: 'Sent.', minutes: 1 } })));
+    renderPage();
+    await user.click(await screen.findByRole('button', { name: 'Email me a code' }));
+    await user.type(screen.getByLabelText('Code from the email'), '000000');
+    await user.click(screen.getByRole('button', { name: 'Open the page' }));
+    expect(await screen.findByText('That code is not right - 2 attempts left')).toBeInTheDocument();
+  });
+});
+
+describe('a member with a UCAA address', () => {
+  test('signs in with Microsoft instead of a code', async () => {
+    const user = userEvent.setup();
+    let signedIn = false;
+    client.get.mockImplementation(() => (signedIn
+      ? Promise.resolve({ data: CTX })
+      : Promise.reject({ response: { status: 401, data: {
+        code: 'VERIFICATION_REQUIRED', method: 'microsoft', signInUrl: `${window.location.origin}/shortlist-panel/tok`,
+        name: 'Grace', email: 'g***@caa.co.ug', vacancy: CTX.vacancy
+      } } })));
+    client.post.mockImplementation((url, body) => {
+      if (url.endsWith('/entra') && body.idToken === 'id-token') { signedIn = true; return Promise.resolve({ data: { message: 'Signed in.' } }); }
+      return Promise.reject(new Error('unexpected'));
+    });
+    renderPage();
+    expect(await screen.findByText(/Sign in with your UCAA account/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Email me a code' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Sign in with Microsoft' }));
+    expect(await screen.findByText(name(1))).toBeInTheDocument();
   });
 });
