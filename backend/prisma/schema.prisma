@@ -1128,6 +1128,8 @@ model PanelMember {
   // interviewController. Panelists score on paper, outside the system - see
   // InterviewRound.score.
   isChair          Boolean        @default(false)
+  // The panel secretary - a label like isChair, at most one per round.
+  isSecretary      Boolean        @default(false)
 }
 
 enum ShortlistExerciseStatus {
@@ -1175,7 +1177,11 @@ model ShortlistExercise {
   // applicant's disputed items in the chair's place, when the chair declared
   // a conflict of interest for that applicant.
   actingChairs            Json?
+  // Two deadlines (UAT, 3 Dec 2026): each member's own ratings, then the
+  // committee's joint review (moderation). Both shown to members; neither
+  // closes anything by itself - HR closes rating and the exercise.
   ratingDeadline          DateTime?
+  moderationDeadline      DateTime?
   nominationStatus        CommitteeNominationStatus @default(Draft)
   nominationSubmittedAt   DateTime?
   nominationSubmittedById Int?
@@ -1208,6 +1214,9 @@ model ShortlistMember {
   name           String
   email          String
   isChair        Boolean               @default(false)
+  // The committee's secretary (UAT, 3 Dec 2026): assigned like the chair, at
+  // most one, rates like every member; named on the reports.
+  isSecretary    Boolean               @default(false)
   // A member from outside UCAA (an email not on INTERNAL_EMAIL_DOMAIN) is a
   // rare special case and needs the reason HR gave when adding them.
   externalReason String?               @db.Text

@@ -53,7 +53,8 @@ async function audit(vacancyId, action, performedById, payload) {
 // Sends a member their private link. Never throws - HR gets the link back
 // to pass on by hand if the email fails.
 async function emailMember(member, vacancy, exercise, kind, { candidateName } = {}) {
-  const role = member.isChair ? 'as chair of the shortlisting committee' : 'as a member of the shortlisting committee';
+  const role = member.isChair ? 'as chair of the shortlisting committee'
+    : member.isSecretary ? 'as secretary of the shortlisting committee' : 'as a member of the shortlisting committee';
   const lead = kind === 'moderation'
     ? '<p>Rating has closed. As chair, please use your link to settle the items the committee disagreed on.</p>'
     : kind === 'acting'
@@ -150,7 +151,7 @@ function memberProgress(exercise, assignments) {
     const mine = assignments.filter((a) => a.memberId === m.id);
     const done = mine.filter((a) => a.conflictAt || criterionIds.every((id) => a.ratings.some((r) => r.criterionId === id)));
     return {
-      id: m.id, name: m.name, email: m.email, isChair: m.isChair, submittedAt: m.submittedAt, externalReason: m.externalReason,
+      id: m.id, name: m.name, email: m.email, isChair: m.isChair, isSecretary: m.isSecretary, submittedAt: m.submittedAt, externalReason: m.externalReason,
       assigned: mine.length, completed: done.length, conflicts: mine.filter((a) => a.conflictAt).length
     };
   });
@@ -226,6 +227,9 @@ async function get(req, res) {
       ...rest,
       nominationSubmittedBy: people.find((p) => p.id === exercise.nominationSubmittedById) || null,
       nominationDecidedBy: people.find((p) => p.id === exercise.nominationDecidedById) || null,
+      // The submitter can't decide it (decideNomination) - the page says so
+      // instead of offering Approve and refusing it.
+      nominationSubmittedByYou: Boolean(exercise.nominationSubmittedById) && exercise.nominationSubmittedById === req.user.id,
       members: memberProgress(exercise, assignments),
       decisions,
       proposedCount: await model.countByStatus(vacancyId, ['ShortlistProposed']),
@@ -271,9 +275,11 @@ async function loadExercise(req, res, allowed) {
   return exercise;
 }
 
-// PATCH - the sheet and panel sizes (Setup), or the rating deadline (Setup/Rating).
+// PATCH - the sheet and panel sizes (Setup), the rating deadline
+// (Setup/Rating), the joint review deadline and access end (until closed).
 async function update(req, res) {
-  const exercise = await loadExercise(req, res, 'accessExpiresAt' in req.body ? ['Setup', 'Rating', 'Moderation'] : ['Setup', 'Rating']);
+  const untilClosed = 'accessExpiresAt' in req.body || 'moderationDeadline' in req.body;
+  const exercise = await loadExercise(req, res, untilClosed ? ['Setup', 'Rating', 'Moderation'] : ['Setup', 'Rating']);
   if (!exercise) return;
   const data = {};
   try {
@@ -295,6 +301,13 @@ async function update(req, res) {
       const d = req.body.ratingDeadline ? new Date(req.body.ratingDeadline) : null;
       if (d && Number.isNaN(d.getTime())) return res.status(400).json({ error: 'Invalid rating deadline' });
       data.ratingDeadline = d;
+    }
+    if ('moderationDeadline' in req.body) {
+      const d = req.body.moderationDeadline ? new Date(req.body.moderationDeadline) : null;
+      if (d && Number.isNaN(d.getTime())) return res.status(400).json({ error: 'Invalid joint review deadline' });
+      const ratingBy = 'ratingDeadline' in data ? data.ratingDeadline : exercise.ratingDeadline;
+      if (d && ratingBy && d <= new Date(ratingBy)) return res.status(400).json({ error: 'The joint review deadline must come after the rating deadline' });
+      data.moderationDeadline = d;
     }
     if ('accessExpiresAt' in req.body) {
       const d = req.body.accessExpiresAt ? new Date(req.body.accessExpiresAt) : null;
@@ -396,11 +409,22 @@ async function updateMember(req, res) {
   if (req.body.isChair === true) {
     await model.clearChair(exercise.id);
     data.isChair = true;
+    data.isSecretary = false; // one person isn't both
+  }
+  // The secretary (UAT, 3 Dec 2026): set like the chair, at most one, never
+  // the chair; false takes the role away.
+  if (typeof req.body.isSecretary === 'boolean' && !data.isChair) {
+    if (req.body.isSecretary && member.isChair) return res.status(422).json({ error: 'The chair cannot also be the secretary - choose another member' });
+    if (req.body.isSecretary) await model.clearSecretary(exercise.id);
+    if (req.body.isSecretary !== member.isSecretary) data.isSecretary = req.body.isSecretary;
   }
   await model.updateMember(member.id, data);
   if (data.isChair) await audit(exercise.vacancyId, 'Shortlisting committee chair changed', req.user.id, { memberId: member.id, name: member.name });
+  if ('isSecretary' in data && !data.isChair) {
+    await audit(exercise.vacancyId, data.isSecretary ? 'Shortlisting committee secretary named' : 'Shortlisting committee secretary removed', req.user.id, { memberId: member.id, name: member.name });
+  }
   if (Object.keys(data).length) {
-    await afterMemberChange(req, exercise, editor, data.email || data.name ? 'replaced or edited a committee member' : 'changed the chair',
+    await afterMemberChange(req, exercise, editor, data.email || data.name ? 'replaced or edited a committee member' : data.isChair ? 'changed the chair' : 'changed the secretary',
       { memberId: member.id, before: { name: member.name, email: member.email }, after: { name: data.name ?? member.name, email: data.email ?? member.email } });
   }
   return get(req, res);
@@ -669,7 +693,7 @@ async function submitNomination(req, res) {
   });
   if (moved.count === 0) return res.status(409).json({ error: 'The nomination changed meanwhile - reload and try again' });
   const vacancy = await vacancyModel.findById(exercise.vacancyId);
-  await audit(exercise.vacancyId, 'Committee nomination submitted to the DHRA', req.user.id, { members: exercise.members.map((m) => ({ name: m.name, email: m.email, isChair: m.isChair })) });
+  await audit(exercise.vacancyId, 'Committee nomination submitted to the DHRA', req.user.id, { members: exercise.members.map((m) => ({ name: m.name, email: m.email, isChair: m.isChair, isSecretary: m.isSecretary })) });
   // The DHRA (Directors, and anyone acting for one) - never the submitter.
   await approvalNotices.notifyApprovers('committee', {
     taskId: exercise.id,
@@ -707,7 +731,7 @@ async function decideNomination(req, res, outcome) {
   const vacancy = await vacancyModel.findById(exercise.vacancyId);
   await audit(exercise.vacancyId, outcome === 'Approved' ? 'Committee nomination approved by the DHRA' : 'Committee nomination returned by the DHRA', req.user.id, {
     reason: reason || undefined, actingAsId: req.actingAsDelegateFor || null,
-    members: exercise.members.map((m) => ({ name: m.name, email: m.email, isChair: m.isChair }))
+    members: exercise.members.map((m) => ({ name: m.name, email: m.email, isChair: m.isChair, isSecretary: m.isSecretary }))
   });
   if (exercise.nominationSubmittedById) {
     await notify(exercise.nominationSubmittedById, 'CommitteeNominationDecided', exercise.id, outcome === 'Approved'
@@ -729,7 +753,7 @@ async function pendingNominations(req, res) {
     where: { nominationStatus: 'Submitted', ...(excluded.length ? { vacancyId: { notIn: excluded } } : {}) },
     include: {
       vacancy: { select: { id: true, jobRef: true, title: true, department: { select: { name: true } } } },
-      members: { select: { id: true, name: true, email: true, isChair: true, externalReason: true }, orderBy: [{ isChair: 'desc' }, { id: 'asc' }] }
+      members: { select: { id: true, name: true, email: true, isChair: true, isSecretary: true, externalReason: true }, orderBy: [{ isChair: 'desc' }, { id: 'asc' }] }
     },
     orderBy: { nominationSubmittedAt: 'asc' }
   });

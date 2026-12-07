@@ -8,7 +8,10 @@
 // or list) and is inserted as it is. Every placeholder a template can use is
 // listed with it, and only those are filled.
 
-const LETTERHEAD = '<p style="text-align: center"><strong>UGANDA CIVIL AVIATION AUTHORITY</strong><br>'
+// The one-line letterhead the templates began with, before the printed
+// letterhead (config/letterhead.js) was put round every document - taken out
+// of templates HR saved with it, so it is not printed twice.
+const LEGACY_LETTERHEAD = '<p style="text-align: center"><strong>UGANDA CIVIL AVIATION AUTHORITY</strong><br>'
   + 'Passenger Terminal Building, Entebbe International Airport<br>P.O. Box 5536, Kampala, Uganda</p>';
 
 const SIGNATURE = '<p>Yours sincerely,</p><p><br><br>______________________________<br>'
@@ -51,8 +54,7 @@ const DEFAULTS = {
     name: 'Offer of employment',
     description: 'The letter offering the job, printed or saved as PDF once the offer is approved. The candidate can download it too.',
     placeholders: OFFER,
-    body: `${LETTERHEAD}
-<p>{{date}}</p>
+    body: `<p>{{date}}</p>
 <p>{{candidateName}}<br>{{candidateAddress}}</p>
 <p><strong>RE: OFFER OF EMPLOYMENT AS {{jobTitle}} ({{jobRef}})</strong></p>
 <p>Dear {{candidateName}},</p>
@@ -77,8 +79,7 @@ ${SIGNATURE}`
     name: 'Appointing instrument',
     description: 'The letter of appointment, once the candidate has accepted the offer.',
     placeholders: [...OFFER, { key: 'acceptedDate', label: 'Date the offer was accepted' }],
-    body: `${LETTERHEAD}
-<p>{{date}}</p>
+    body: `<p>{{date}}</p>
 <p>{{candidateName}}<br>{{candidateAddress}}</p>
 <p><strong>RE: APPOINTMENT AS {{jobTitle}} ({{jobRef}})</strong></p>
 <p>Dear {{candidateName}},</p>
@@ -104,8 +105,7 @@ ${SIGNATURE}
       { key: 'venue', label: 'Venue, meeting link or phone' },
       { key: 'instructions', label: 'Instructions for the candidate' }
     ],
-    body: `${LETTERHEAD}
-<p>{{date}}</p>
+    body: `<p>{{date}}</p>
 <p>{{candidateName}}<br>{{candidateAddress}}</p>
 <p><strong>RE: INVITATION TO INTERVIEW FOR THE POSITION OF {{jobTitle}} ({{jobRef}})</strong></p>
 <p>Dear {{candidateName}},</p>
@@ -120,8 +120,7 @@ ${SIGNATURE}`
     name: 'Regret letter',
     description: 'The letter telling a candidate their application was not successful.',
     placeholders: CANDIDATE,
-    body: `${LETTERHEAD}
-<p>{{date}}</p>
+    body: `<p>{{date}}</p>
 <p>{{candidateName}}<br>{{candidateAddress}}</p>
 <p><strong>RE: YOUR APPLICATION FOR THE POSITION OF {{jobTitle}} ({{jobRef}})</strong></p>
 <p>Dear {{candidateName}},</p>
@@ -144,8 +143,7 @@ ${SIGNATURE}`
       { key: 'salaryScale', label: 'Salary scale' },
       { key: 'shortlistTable', label: 'The shortlist (a table)', block: true }
     ],
-    body: `${LETTERHEAD}
-<p style="text-align: center"><strong>INTERVIEW SHORTLIST SUBMITTED FOR EXCO APPROVAL</strong></p>
+    body: `<p style="text-align: center"><strong>INTERVIEW SHORTLIST SUBMITTED FOR EXCO APPROVAL</strong></p>
 <p><strong>{{jobTitle}}</strong> ({{jobRef}}) - {{department}}<br>Positions: {{positionsRequired}} &middot; Duty station: {{dutyStation}} &middot; Salary scale: {{salaryScale}}</p>
 {{shortlistTable}}
 <p>EXCO minute: ______________________ &nbsp; Date: ______________</p>
@@ -196,4 +194,4 @@ ${SIGNATURE}`
   }
 };
 
-module.exports = { DEFAULTS };
+module.exports = { DEFAULTS, LEGACY_LETTERHEAD };

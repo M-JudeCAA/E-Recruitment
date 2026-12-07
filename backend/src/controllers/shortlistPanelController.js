@@ -4,6 +4,8 @@ const { computeRanking } = require('./shortlistCommitteeController');
 const { sendUploadedFile, sendPreview, downloadOptions } = require('./fileController');
 const accessLog = require('../services/accessLogService');
 const { broadcastDashboardEvent } = require('../realtime/dashboardSocket');
+const vacancyModel = require('../models/vacancyModel');
+const { toPublicVacancy } = require('../utils/publicVacancy');
 
 // Public - a shortlisting committee member's private link (no account, no
 // JWT; committee members are never HR staff). A member sees only the
@@ -50,9 +52,11 @@ async function view(req, res) {
   const body = {
     name: member.name,
     isChair: member.isChair,
+    isSecretary: member.isSecretary,
     stage: exercise.status,
     vacancy: exercise.vacancy,
     ratingDeadline: exercise.ratingDeadline,
+    moderationDeadline: exercise.moderationDeadline,
     submittedAt: member.submittedAt,
     criteria: exercise.criteria,
     applicants: assignments.map((a) => ({
@@ -64,25 +68,27 @@ async function view(req, res) {
       complete: completeFor(exercise.criteria, a)
     }))
   };
-  if (exercise.status === 'Moderation') {
-    const disputes = await disputesFor(exercise, member);
-    if (member.isChair || disputes.length) body.disputes = disputes;
-  }
+  // Every member follows the moderation (UAT, 3 Dec 2026: their link
+  // stays useful after they submit); only the chair or an acting chair rules.
+  if (exercise.status === 'Moderation') body.disputes = await disputesFor(exercise, member);
   res.json(body);
 }
 
 // The moderation list for this member: every applicant with an essential
-// criterion the committee couldn't settle (and the rulings so far). The
-// chair sees them all; an acting chair sees the applicants they were named
-// for. canRule says whether this member may rule on that applicant.
+// criterion the committee couldn't settle (and the rulings so far), with
+// each member's rating on it. Every member sees them, except applicants a
+// member (not the chair) stood down from. canRule says whether this member
+// rules on that applicant: the chair, or the acting chair HR named;
+// `role` says which ('chair' | 'acting' | 'member').
 async function disputesFor(exercise, member) {
   const { rows } = await computeRanking(exercise);
   const essential = exercise.criteria.filter((c) => c.kind === 'Essential');
   return rows
     .filter((r) => r.band === 'Disputed' || r.criteria.some((c) => c.decidedByChair))
-    .filter((r) => member.isChair || r.actingChair?.memberId === member.id)
+    .filter((r) => member.isChair || !r.raters.some((x) => x.memberId === member.id && x.conflict))
     .map((r) => ({
       applicationId: r.applicationId,
+      role: r.actingChair?.memberId === member.id ? 'acting' : member.isChair ? 'chair' : 'member',
       candidateName: r.candidateName,
       chairConflicted: r.chairConflicted,
       actingChair: r.actingChair ? r.actingChair.name : null,
@@ -272,4 +278,16 @@ async function filePreview(req, res) {
   await sendPreview(res, req.params.filename);
 }
 
-module.exports = { view, applicant, saveRatings, declareConflict, submit, decide, file, filePreview };
+// GET advert - the vacancy as advertised, shown beside the applicant while
+// rating (UAT, 3 Dec 2026). The public advert only: toPublicVacancy strips
+// the requisition and every HR-only column.
+async function advert(req, res) {
+  const member = await loadMember(req, res);
+  if (!member) return;
+  const vacancy = await vacancyModel.findByIdWithDetails(member.exercise.vacancyId);
+  if (!vacancy) return res.status(404).json({ error: 'Vacancy not found' });
+  const { position, ...advertised } = vacancy; // the position row carries headcount - not for the committee
+  res.json(toPublicVacancy(advertised));
+}
+
+module.exports = { view, applicant, advert, saveRatings, declareConflict, submit, decide, file, filePreview };

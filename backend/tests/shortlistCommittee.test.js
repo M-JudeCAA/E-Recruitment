@@ -464,3 +464,98 @@ describe('a member\'s link', () => {
     expect(res.status).toHaveBeenCalledWith(410);
   });
 });
+
+describe('UAT, 3 Dec 2026: what members see, the secretary and the deadlines', () => {
+  const moderation = (overrides = {}) => ({ ...exercise({ status: 'Moderation', ...overrides }), vacancy: { id: 3, jobRef: 'UCAA/1', title: 'ATC', positionsRequired: 1 } });
+  const ownList = [{ applicationId: 100, calibration: false, conflictAt: null, ratings: [], application: { id: 100, candidate: { fullName: 'Candidate 100' } } }];
+  beforeEach(() => {
+    // Applicant 100 disputed: Met, Partly, Not met.
+    prisma.shortlistAssignment.findMany.mockResolvedValue(assignmentsFor({ 100: [[2, 3], [1, 3], [0, 3]] }));
+    prisma.application.findMany.mockResolvedValue(appsFor([100]));
+  });
+
+  test('every member follows the moderation, with each rating, but only the chair rules', async () => {
+    prisma.shortlistMember.findUnique.mockResolvedValue({ ...MEMBERS[1], exercise: moderation() });
+    prisma.shortlistAssignment.findMany.mockResolvedValueOnce(ownList);
+    const res = mockRes();
+    await panel.view({ params: { token: 't2' } }, res);
+    const [dispute] = res.json.mock.calls[0][0].disputes;
+    expect(dispute).toMatchObject({ applicationId: 100, canRule: false, role: 'member' });
+    expect(dispute.items[0].ratings.map((r) => r.name)).toEqual(['Chair Person', 'Member Two', 'Member Three']);
+  });
+
+  test('a member who stood down from an applicant does not see its moderation', async () => {
+    prisma.shortlistAssignment.findMany.mockResolvedValue(assignmentsFor({ 100: [[2, 3], [1, 3], [0, 3]] })
+      .map((a) => (a.memberId === 2 ? { ...a, conflictAt: new Date(), ratings: [] } : a)));
+    prisma.shortlistMember.findUnique.mockResolvedValue({ ...MEMBERS[1], exercise: moderation() });
+    prisma.shortlistAssignment.findMany.mockResolvedValueOnce(ownList);
+    const res = mockRes();
+    await panel.view({ params: { token: 't2' } }, res);
+    expect(res.json.mock.calls[0][0].disputes).toEqual([]);
+  });
+
+  test('the advert, as advertised - no requisition, no headcount', async () => {
+    prisma.shortlistMember.findUnique.mockResolvedValue({ ...MEMBERS[1], exercise: moderation() });
+    prisma.vacancy.findUnique.mockResolvedValue({ ...VACANCY, jobPurpose: '<p>Purpose</p>', requisitionDocumentUrl: 'requisition-x.pdf', position: { headcount: 4 }, department: { name: 'ATS' } });
+    const res = mockRes();
+    await panel.advert({ params: { token: 't2' } }, res);
+    const body = res.json.mock.calls[0][0];
+    expect(body).toMatchObject({ jobPurpose: '<p>Purpose</p>', department: { name: 'ATS' } });
+    expect(body.requisitionDocumentUrl).toBeUndefined();
+    expect(body.position).toBeUndefined();
+  });
+
+  test('the members see both deadlines', async () => {
+    const ratingDeadline = new Date('2026-12-10T14:00:00Z');
+    const moderationDeadline = new Date('2026-12-12T14:00:00Z');
+    prisma.shortlistMember.findUnique.mockResolvedValue({ ...MEMBERS[1], isSecretary: true, exercise: moderation({ ratingDeadline, moderationDeadline }) });
+    prisma.shortlistAssignment.findMany.mockResolvedValueOnce(ownList);
+    const res = mockRes();
+    await panel.view({ params: { token: 't2' } }, res);
+    expect(res.json.mock.calls[0][0]).toMatchObject({ ratingDeadline, moderationDeadline, isSecretary: true });
+  });
+
+  test('the joint review deadline comes after the rating deadline', async () => {
+    prisma.shortlistExercise.findUnique.mockResolvedValue(exercise({ ratingDeadline: new Date('2026-12-10T14:00:00Z') }));
+    const res = mockRes();
+    await hr.update({ user: { id: 50, role: 'Senior_HR_Officer' }, params, body: { moderationDeadline: '2026-12-09T14:00:00Z' } }, res);
+    expect(res.status).toHaveBeenCalledWith(400);
+
+    const ok = mockRes();
+    await hr.update({ user: { id: 50, role: 'Senior_HR_Officer' }, params, body: { moderationDeadline: '2026-12-12T14:00:00Z' } }, ok);
+    expect(prisma.shortlistExercise.update).toHaveBeenCalledWith(expect.objectContaining({ data: { moderationDeadline: new Date('2026-12-12T14:00:00Z') } }));
+  });
+
+  describe('the secretary', () => {
+    const hro = { id: 50, role: 'Senior_HR_Officer' };
+    const call = async (memberId, body) => {
+      const res = mockRes();
+      await hr.updateMember({ user: hro, params: { ...params, memberId: String(memberId) }, body, method: 'PATCH', originalUrl: '/x' }, res);
+      return res;
+    };
+
+    test('is named like the chair - one at a time, audited', async () => {
+      await call(2, { isSecretary: true });
+      expect(prisma.shortlistMember.updateMany).toHaveBeenCalledWith({ where: { exerciseId: 7, isSecretary: true }, data: { isSecretary: false } });
+      expect(prisma.shortlistMember.update).toHaveBeenCalledWith({ where: { id: 2 }, data: { isSecretary: true } });
+      expect(prisma.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'Shortlisting committee secretary named' }) });
+    });
+
+    test('is never the chair', async () => {
+      const res = await call(1, { isSecretary: true });
+      expect(res.status).toHaveBeenCalledWith(422);
+      expect(prisma.shortlistMember.update).not.toHaveBeenCalled();
+    });
+  });
+
+  test('the submitter is told another Director decides, instead of being offered Approve', async () => {
+    prisma.shortlistExercise.findUnique.mockResolvedValue(exercise({ nominationStatus: 'Submitted', nominationSubmittedById: 60 }));
+    prisma.staffUser.findMany.mockResolvedValue([]);
+    const mine = mockRes();
+    await hr.get({ user: { id: 60, role: 'Director' }, params }, mine);
+    expect(mine.json.mock.calls[0][0].exercise.nominationSubmittedByYou).toBe(true);
+    const theirs = mockRes();
+    await hr.get({ user: { id: 61, role: 'Director' }, params }, theirs);
+    expect(theirs.json.mock.calls[0][0].exercise.nominationSubmittedByYou).toBe(false);
+  });
+});

@@ -41,6 +41,7 @@ module.exports = {
   deleteMember: (id) => prisma.shortlistMember.delete({ where: { id } }),
   // One chair per exercise - clearing the others before setting a new one.
   clearChair: (exerciseId) => prisma.shortlistMember.updateMany({ where: { exerciseId, isChair: true }, data: { isChair: false } }),
+  clearSecretary: (exerciseId) => prisma.shortlistMember.updateMany({ where: { exerciseId, isSecretary: true }, data: { isSecretary: false } }),
   markSubmitted: (id, at) => prisma.shortlistMember.updateMany({ where: { id, submittedAt: null }, data: { submittedAt: at } }),
 
   // --- assignments and ratings ---

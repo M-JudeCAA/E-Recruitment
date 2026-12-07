@@ -555,7 +555,7 @@ describe('panel management', () => {
     const res = mockRes();
     await interviewController.updatePanelMember({ params: { panelMemberId: '4' }, body: { isChair: true }, user: { id: 9 } }, res);
     expect(prisma.panelMember.updateMany).toHaveBeenCalledWith({ where: { interviewRoundId: 1, isChair: true }, data: { isChair: false } });
-    expect(prisma.panelMember.update).toHaveBeenCalledWith({ where: { id: 4 }, data: { isChair: true } });
+    expect(prisma.panelMember.update).toHaveBeenCalledWith({ where: { id: 4 }, data: { isChair: true, isSecretary: false } });
   });
 });
 

@@ -156,7 +156,7 @@ const SAMPLE = {
 };
 
 function preview(key, body) {
-  return { title: templates.DEFAULTS[key]?.name, html: templates.fill(key, body, SAMPLE), unknown: templates.unknownPlaceholders(key, body) };
+  return { title: templates.DEFAULTS[key]?.name, html: templates.onLetterhead(key, templates.fill(key, body, SAMPLE), SAMPLE), unknown: templates.unknownPlaceholders(key, body) };
 }
 
 module.exports = { offerLetter, appointmentInstrument, interviewInvitation, regretLetter, excoShortlist, preview };

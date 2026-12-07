@@ -102,7 +102,7 @@ export default function InterviewRoundPanel({ roundId, onClose, onChanged }) {
   const [conflicts, setConflicts] = useState(null);
   const [recommendation, setRecommendation] = useState('Shortlist');
   const [notes, setNotes] = useState('');
-  const [newPanelist, setNewPanelist] = useState({ name: '', trade: '', email: '', isChair: false });
+  const [newPanelist, setNewPanelist] = useState({ name: '', trade: '', email: '', isChair: false, isSecretary: false });
   const [details, setDetails] = useState(null);
 
   const open = (v, t = null) => {
@@ -114,7 +114,7 @@ export default function InterviewRoundPanel({ roundId, onClose, onChanged }) {
     if (v === 'reschedule') {
       setNewDate(toLocalInput(round.scheduledDate)); setNewDuration(round.durationMinutes || 60); setNotifyPanel(true);
     }
-    if (v === 'addPanelist') setNewPanelist({ name: '', trade: '', email: '', isChair: false });
+    if (v === 'addPanelist') setNewPanelist({ name: '', trade: '', email: '', isChair: false, isSecretary: false });
   };
 
   useEffect(() => {
@@ -325,7 +325,10 @@ export default function InterviewRoundPanel({ roundId, onClose, onChanged }) {
         <TextField label="Email (optional)" type="email" value={newPanelist.email} onChange={(e) => setNewPanelist({ ...newPanelist, email: e.target.value })}
           hint="They get the calendar invite straight away" />
         <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 14 }}>
-          <input type="checkbox" checked={newPanelist.isChair} onChange={(e) => setNewPanelist({ ...newPanelist, isChair: e.target.checked })} /> Chair the panel
+          <input type="checkbox" checked={newPanelist.isChair} onChange={(e) => setNewPanelist({ ...newPanelist, isChair: e.target.checked, isSecretary: e.target.checked ? false : newPanelist.isSecretary })} /> Chair the panel
+        </label>
+        <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 14 }}>
+          <input type="checkbox" checked={newPanelist.isSecretary} onChange={(e) => setNewPanelist({ ...newPanelist, isSecretary: e.target.checked, isChair: e.target.checked ? false : newPanelist.isChair })} /> Panel secretary
         </label>
       </>
     );
@@ -380,6 +383,7 @@ export default function InterviewRoundPanel({ roundId, onClose, onChanged }) {
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontWeight: 600, display: 'flex', gap: 6, alignItems: 'center' }}>
                   {m.isChair && <Crown size={14} color="var(--color-gold-dark)" aria-label="Chair" />}
+                  {m.isSecretary && <PenLine size={14} color="var(--color-primary)" aria-label="Secretary" />}
                   {m.name}{m.trade && <span style={{ ...hintText, fontWeight: 400 }}>· {m.trade}</span>}
                 </div>
                 <div style={{ ...hintText, display: 'flex', gap: 4, alignItems: 'center' }}>
@@ -391,6 +395,11 @@ export default function InterviewRoundPanel({ roundId, onClose, onChanged }) {
                   {!m.isChair && (
                     <button type="button" style={chipStyle(false)} onClick={() => act(`chair-${m.id}`, () => staffClient.patch(`/api/interviews/panel-members/${m.id}`, { isChair: true }), `${m.name} now chairs the panel.`)}>
                       <Crown size={12} /> Make chair
+                    </button>
+                  )}
+                  {!m.isChair && (
+                    <button type="button" style={chipStyle(false)} onClick={() => act(`secretary-${m.id}`, () => staffClient.patch(`/api/interviews/panel-members/${m.id}`, { isSecretary: !m.isSecretary }), m.isSecretary ? `${m.name} is no longer the panel secretary.` : `${m.name} is now the panel secretary.`)}>
+                      <PenLine size={12} /> {m.isSecretary ? 'Not secretary' : 'Make secretary'}
                     </button>
                   )}
                   <button type="button" style={{ ...chipStyle(false), color: 'var(--color-danger)' }}

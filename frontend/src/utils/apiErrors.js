@@ -1,0 +1,59 @@
+// How a refusal from the API is shown (UAT, 3 Dec 2026). Most errors stay
+// inline, where the action was (components/Alert brings them into view). A
+// refusal that stops the action outright - the person can't do this, or the
+// record changed under them - is shown in a dialog instead, so it can't be
+// missed, saying why and what to do next.
+
+// code -> { title, next }: next is the "what now" line under the message.
+export const BLOCKING_ERRORS = {
+  SELF_APPROVAL: {
+    title: 'Someone else must approve this',
+    next: 'You raised or submitted this item, so another approver has to decide it. It is in their Inbox.'
+  },
+  SELF_VERIFICATION: {
+    title: 'Someone else must check this',
+    next: 'Your own employment details are checked by another member of HR.'
+  },
+  APPLICANT_CONFLICT: {
+    title: 'You applied for this vacancy',
+    next: 'Staff who applied for a vacancy can\'t work on it. Its work stays with the rest of HR.'
+  },
+  VACANCY_CHANGED: { title: 'The vacancy changed', next: 'Someone changed it after you opened it. Reload, look at it again, then decide.' },
+  OFFER_CHANGED: { title: 'The offer changed', next: 'The terms were revised after you opened it. Reload, look at them again, then decide.' },
+  MERIT_LIST_CHANGED: { title: 'The merit list changed', next: 'Someone changed it after you opened it. Reload, look at it again, then decide.' },
+  CHECK_CHANGED: { title: 'This check changed', next: 'The candidate or someone in HR changed it meanwhile. Reload and look again.' },
+  NOMINATION_NOT_APPROVED: { title: 'The committee isn\'t approved yet', next: 'The DHRA approves the committee before rating can open.' },
+  EXCO_APPROVAL_REQUIRED: { title: 'EXCO hasn\'t approved the shortlist', next: 'Attach EXCO\'s signed shortlist on the Interviews step first.' },
+  OFFER_NOT_CHECKED: { title: 'The offer hasn\'t been checked', next: 'A Manager checks the offer before a Director approves it.' },
+  REOPEN_NEEDS_MANAGER: { title: 'A Manager must re-open this', next: null },
+  ACCEPTED_OFFER_NEEDS_MANAGER: { title: 'A Manager must withdraw an accepted offer', next: null },
+  HEADCOUNT_EXCEPTION_NEEDS_DIRECTOR: { title: 'A Director must approve this', next: null },
+  SIGNED_COPY_NEEDS_SENIOR: { title: 'A Senior HR Officer must do this', next: null },
+  EMPLOYMENT_NOT_VERIFIED: { title: 'Your employment isn\'t verified yet', next: 'HR checks your UCAA employment details first. You can choose "Submit when verified" instead.' },
+  EVIDENCE_REQUIRED: { title: 'Evidence is missing', next: 'Upload these on the Documents step, then submit again.' },
+  REFEREES_INVALID: { title: 'Check your referees', next: 'Correct these on the Referees step, then submit again.' }
+};
+
+// { message, code, items } from an axios error. items: the list some
+// refusals carry (missing evidence, referee problems, eligibility reasons).
+export function apiError(err, fallback = 'That did not work - please try again') {
+  const data = err?.response?.data || {};
+  const raw = data.missing || data.problems || data.reasons || null;
+  const items = Array.isArray(raw)
+    ? raw.map((i) => (typeof i === 'string' ? i : i?.label || i?.message || i?.error || '')).filter(Boolean)
+    : [];
+  return { message: data.error || fallback, code: data.code || null, items };
+}
+
+export function blockingError(err) {
+  const error = apiError(err);
+  if (!error.code || !BLOCKING_ERRORS[error.code]) return null;
+  // Some messages spell the list out too ("... required. Referee 1: ...",
+  // "Please upload the evidence for: a; b") - the dialog lists it once.
+  let { message } = error;
+  if (error.items.length) {
+    const at = message.indexOf(error.items[0]);
+    if (at > 0) message = message.slice(0, at).replace(/[\s:]+$/, '') || message;
+  }
+  return { ...BLOCKING_ERRORS[error.code], ...error, message };
+}

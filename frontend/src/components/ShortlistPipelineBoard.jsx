@@ -14,6 +14,7 @@ import StatusBadge from './StatusBadge';
 import ApplicationReviewCard from './ApplicationReviewCard';
 import { safeJsonParse } from '../utils/safeJsonParse';
 import { useEmploymentCheckRequired } from '../models/siteStatus';
+import { useReportError } from './ErrorDialog';
 
 // ===========================================================================
 // Step one of selection: the interview shortlist - WHO gets interviewed, in
@@ -367,6 +368,7 @@ export default function ShortlistPipelineBoard({ vacancy, applications, staffRol
   const [decidedOpen, setDecidedOpen] = useState(false);
   const [proposing, setProposing] = useState(false);
   const [approving, setApproving] = useState(false);
+  const reportError = useReportError();
   const [error, setError] = useState('');
 
   const showToast = (message, undoFn) => {
@@ -488,7 +490,7 @@ export default function ShortlistPipelineBoard({ vacancy, applications, staffRol
         setStaleWhileEditing(false);
         onUpdated();
       } else {
-        setError(err.response?.data?.error || 'Could not propose this shortlist');
+        setError(reportError(err, 'Could not propose this shortlist'));
       }
     } finally {
       setProposing(false);
@@ -501,7 +503,7 @@ export default function ShortlistPipelineBoard({ vacancy, applications, staffRol
       await staffClient.post(`/api/applications/vacancies/${vacancy.id}/approve-shortlist`);
       onUpdated();
     } catch (err) {
-      setError(err.response?.data?.error || 'Could not approve shortlist');
+      setError(reportError(err, 'Could not approve shortlist'));
     } finally {
       setApproving(false);
     }
@@ -617,7 +619,7 @@ export default function ShortlistPipelineBoard({ vacancy, applications, staffRol
         >
           <p style={{ fontSize: 11, color: 'var(--color-text-muted)', padding: '0 4px', margin: '0 0 8px' }}>
             {vacancy.positionsRequired} position{vacancy.positionsRequired === 1 ? '' : 's'} - around {suggestedSize} interviews leaves room for reserves.
-            Order is the interview order; who gets the job is decided on the merit list.
+            The order doesn't decide who is interviewed first - book the times in any order. Who gets the job is decided on the merit list.
           </p>
           {shortlistApps.length === 0 && <p style={{ fontSize: 12, color: 'var(--color-text-muted)', padding: '0 4px' }}>Drag candidates here to invite them to interview.</p>}
           {shortlistApps.map((a, i) => (

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { ChevronLeft, ChevronRight, CheckCircle2, Circle, Paperclip, Crown, Gavel, Search } from 'lucide-react';
+import { ChevronLeft, ChevronRight, CheckCircle2, Circle, Paperclip, Crown, Gavel, Search, FileText } from 'lucide-react';
 import client from '../models/apiClient';
 import PageHeader from '../components/PageHeader';
 import Card from '../components/Card';
@@ -14,6 +14,9 @@ import { ESSENTIAL_OPTIONS, DESIRABLE_LABELS, ratingLabel } from '../utils/short
 import DocumentLink from '../components/DocumentLink';
 import Pagination, { usePagination } from '../components/Pagination';
 import { Chips } from '../components/workspace/ui';
+import { experienceTotal } from '../utils/experienceYears';
+import VacancyAdvert from '../components/VacancyAdvert';
+import { orgLabel } from '../utils/orgNames';
 
 // Public page - a shortlisting committee member's private link (no account;
 // committee members are never HR staff). They rate each applicant assigned
@@ -55,7 +58,7 @@ function Profile({ applicant }) {
       <h3 style={{ marginTop: 0 }}>{c.fullName}</h3>
       <p style={muted}>{c.candidateType} applicant{c.location ? ` · ${c.location}` : ''}{c.flyingHours != null ? ` · ${c.flyingHours} flying hours` : ''}</p>
       {section('Education', (c.education || []).map((e) => `${e.qualificationLevel || e.qualificationLevelText || ''} in ${e.fieldOfStudy} - ${e.institution}${e.yearCompleted ? ` (${e.yearCompleted})` : ''}${e.cgpa ? `, CGPA ${e.cgpa}` : ''}`))}
-      {section('Work experience', (c.workExperience || []).map((w) => `${w.jobTitle}, ${w.employer} (${yearOf(w.startDate)} - ${w.endDate ? yearOf(w.endDate) : 'present'})`))}
+      {section(`Work experience${experienceTotal(c.workExperience) ? ` - ${experienceTotal(c.workExperience)}` : ''}`, (c.workExperience || []).map((w) => `${w.jobTitle}, ${w.employer} (${yearOf(w.startDate)} - ${w.endDate ? yearOf(w.endDate) : 'present'})`))}
       {section('Exam grades', (c.examGrades || []).map((g) => `${g.level === 'OLevel' ? 'O-Level' : 'A-Level'} ${g.subject}: ${g.grade}`))}
       {section('Certificates and licences', (c.certificates || []).map((x) => `${x.name} - ${x.issuingOrganization}`))}
       {section('Eligibility answers', (applicant.eligibilityAnswers || []).map((q) => `${q.text}: ${typeof q.answer === 'boolean' ? (q.answer ? 'Yes' : 'No') : q.answer}`))}
@@ -199,14 +202,15 @@ function Disputes({ token, disputes, onChanged }) {
   return (
     <>
       <p style={muted}>
-        The committee couldn't agree on these essential criteria. Record the committee's ruling on each, with the reason - the
-        ranking updates as you go. HR closes the exercise once none are left.
+        {disputes.some((d) => d.canRule)
+          ? "The committee couldn't agree on these essential criteria. Record the committee's ruling on each, with the reason - the ranking updates as you go. HR closes the exercise once none are left."
+          : "The committee couldn't agree on these essential criteria. Each member's rating is shown; the chair records the committee's ruling on each, and the rulings appear here as they are made."}
       </p>
       <Alert type="error" message={error} />
       {disputes.map((d) => (
         <Card key={d.applicationId}>
           <h3 style={{ marginTop: 0 }}>{d.candidateName}</h3>
-          {!d.canRule && (
+          {!d.canRule && d.role === 'chair' && (
             <Alert type="info" message={d.actingChair
               ? `You stood down from this applicant, so ${d.actingChair} is ruling on it in your place.`
               : 'You stood down from this applicant - HR will name an acting chair to rule on it.'} />
@@ -250,6 +254,23 @@ function Disputes({ token, disputes, onChanged }) {
   );
 }
 
+// The advert, beside the applicant while rating (UAT, 3 Dec 2026: compare
+// the applicant with what was advertised). Loaded once, on first use.
+function AdvertPane({ advert, error }) {
+  if (error) return <Alert type="error" message={error} />;
+  if (!advert) return <Skeleton width="100%" height={240} radius={6} />;
+  return (
+    <Card>
+      <h3 style={{ marginTop: 0 }}>The advert</h3>
+      <VacancyAdvert {...advert} hideTitle howToApply={<React.Fragment />}
+        reportsToName={advert.reportsToPosition?.name}
+        departmentLabel={orgLabel(advert.department, ', ') || null} />
+    </Card>
+  );
+}
+
+const ADVERT_KEY = 'committee.advertShown';
+
 export default function ShortlistPanelAccess() {
   const { token } = useParams();
   const confirm = useConfirm();
@@ -265,6 +286,22 @@ export default function ShortlistPanelAccess() {
   // The applicants prev/next walk: the list as filtered when one was opened,
   // so rating someone out of "To rate" doesn't lose your place.
   const [navIds, setNavIds] = useState([]);
+  const [advert, setAdvert] = useState(null);
+  const [advertError, setAdvertError] = useState('');
+  const [showAdvert, setShowAdvert] = useState(() => {
+    try { return localStorage.getItem(ADVERT_KEY) !== 'no'; } catch { return true; }
+  });
+  const toggleAdvert = () => setShowAdvert((v) => {
+    try { localStorage.setItem(ADVERT_KEY, v ? 'no' : 'yes'); } catch { /* storage unavailable */ }
+    return !v;
+  });
+  const wantAdvert = tab === 'advert' || (openId && showAdvert);
+  useEffect(() => {
+    if (!wantAdvert || advert || advertError || !ctx) return;
+    client.get(`/api/shortlist-panel/${token}/advert`)
+      .then((res) => setAdvert(res.data))
+      .catch((err) => setAdvertError(err.response?.data?.error || 'Could not load the advert'));
+  }, [wantAdvert, advert, advertError, ctx, token]);
 
   const load = useCallback(() => client.get(`/api/shortlist-panel/${token}`)
     .then((res) => { setCtx(res.data); setError(''); })
@@ -288,7 +325,8 @@ export default function ShortlistPanelAccess() {
   }, [list, filter, query]);
   const pager = usePagination(shown, { resetKey: `${filter}|${query}` });
 
-  const wrap = (children) => <div style={{ maxWidth: 1000, margin: '0 auto' }}>{children}</div>;
+  const wide = Boolean(openId && showAdvert && tab !== 'disputes' && tab !== 'advert');
+  const wrap = (children) => <div style={{ maxWidth: wide ? 1440 : 1000, margin: '0 auto' }}>{children}</div>;
   if (error && !ctx) return wrap(<><PageHeader title="Shortlisting" /><Alert type="error" message={error} /></>);
   if (!ctx) return wrap(<><Skeleton width={260} height={22} style={{ marginBottom: 12 }} /><Skeleton width="100%" height={200} radius={6} /></>);
 
@@ -322,32 +360,39 @@ export default function ShortlistPanelAccess() {
     <>
       <PageHeader
         title={`Shortlisting - ${ctx.vacancy.jobRef} ${ctx.vacancy.title}`}
-        subtitle={`Hi ${ctx.name}${ctx.isChair ? ', you chair this committee' : ''}. Rate each applicant against the job's requirements - the other members can't see your ratings.`}
+        subtitle={`Hi ${ctx.name}${ctx.isChair ? ', you chair this committee' : ctx.isSecretary ? ', you are the committee secretary' : ''}. Rate each applicant against the job's requirements - the other members can't see your ratings.`}
       />
       <Alert type="error" message={error} />
       <Alert type="success" message={message} />
-      {ctx.stage === 'Rating' && !ctx.submittedAt && ctx.ratingDeadline && (
-        <Alert type="info" message={`Ratings are due by ${new Date(ctx.ratingDeadline).toLocaleString()}.`} />
+      {(ctx.ratingDeadline || ctx.moderationDeadline) && ctx.stage !== 'Closed' && (
+        <Alert type="info" message={[
+          ctx.ratingDeadline && `Your own ratings are due by ${new Date(ctx.ratingDeadline).toLocaleString()}.`,
+          ctx.moderationDeadline && `The committee's joint review (settling what members disagreed on) ends by ${new Date(ctx.moderationDeadline).toLocaleString()}.`
+        ].filter(Boolean).join(' ')} />
       )}
       {ctx.submittedAt && <Alert type="success" message="You have submitted your ratings. Thank you." />}
       {ctx.stage === 'Moderation' && !ctx.isChair && (
-        <Alert type="info" message={ctx.disputes
+        <Alert type="info" message={(ctx.disputes || []).some((d) => d.canRule)
           ? 'Rating has closed. HR has asked you to rule, in the chair\'s place, on an applicant the chair stood down from - see "Disputed items".'
-          : 'Rating has closed. The chair is settling the items the committee disagreed on.'} />
+          : 'Rating has closed. The chair is settling the items the committee disagreed on - follow the rulings under "Disputed items".'} />
       )}
 
-      {ctx.disputes && ctx.stage === 'Moderation' && (
-        <div role="tablist" style={{ display: 'flex', gap: 4, borderBottom: '1px solid var(--color-border)', marginBottom: 12 }}>
-          {[['applicants', 'My ratings'], ['disputes', `Disputed items (${(ctx.disputes || []).filter((d) => d.items.some((i) => !i.decision)).length})`]].map(([k, label]) => (
-            <button key={k} role="tab" aria-selected={tab === k} type="button" onClick={() => setTab(k)} style={{
-              background: 'none', border: 'none', padding: '8px 12px', cursor: 'pointer', fontFamily: 'inherit', fontSize: 14, fontWeight: 600,
-              borderBottom: `2px solid ${tab === k ? 'var(--color-primary)' : 'transparent'}`, color: tab === k ? 'var(--color-primary-dark)' : 'var(--color-text-muted)'
-            }}>{k === 'disputes' && <Crown size={13} />} {label}</button>
-          ))}
-        </div>
-      )}
+      <div role="tablist" style={{ display: 'flex', gap: 4, borderBottom: '1px solid var(--color-border)', marginBottom: 12 }}>
+        {[
+          ['applicants', 'My ratings'],
+          ['advert', 'The advert'],
+          ...(ctx.disputes && ctx.stage === 'Moderation' ? [['disputes', `Disputed items (${ctx.disputes.filter((d) => d.items.some((i) => !i.decision)).length})`]] : [])
+        ].map(([k, label]) => (
+          <button key={k} role="tab" aria-selected={tab === k} type="button" onClick={() => setTab(k)} style={{
+            background: 'none', border: 'none', padding: '8px 12px', cursor: 'pointer', fontFamily: 'inherit', fontSize: 14, fontWeight: 600,
+            borderBottom: `2px solid ${tab === k ? 'var(--color-primary)' : 'transparent'}`, color: tab === k ? 'var(--color-primary-dark)' : 'var(--color-text-muted)'
+          }}>{k === 'disputes' && <Crown size={13} />}{k === 'advert' && <FileText size={13} />} {label}</button>
+        ))}
+      </div>
 
-      {tab === 'disputes' && ctx.disputes && ctx.stage === 'Moderation' ? (
+      {tab === 'advert' ? (
+        <AdvertPane advert={advert} error={advertError} />
+      ) : tab === 'disputes' && ctx.disputes && ctx.stage === 'Moderation' ? (
         <Disputes token={token} disputes={ctx.disputes || []} onChanged={load} />
       ) : openId ? (
         <>
@@ -355,12 +400,14 @@ export default function ShortlistPanelAccess() {
             <Button variant="ghost" onClick={() => openApplicant(null)}><ChevronLeft size={14} /> All applicants</Button>
             <span style={muted}>Applicant {index + 1} of {navIds.length}{navIds.length < list.length ? ` (filtered from ${list.length})` : ''}</span>
             <div style={{ display: 'flex', gap: 6 }}>
+              <Button variant="ghost" aria-pressed={showAdvert} onClick={toggleAdvert}><FileText size={14} /> {showAdvert ? 'Hide the advert' : 'Show the advert alongside'}</Button>
               <Button variant="ghost" aria-label="Previous applicant" disabled={index <= 0} onClick={() => openApplicant(navIds[index - 1])}><ChevronLeft size={14} /></Button>
               <Button variant="ghost" aria-label="Next applicant" disabled={index < 0 || index >= navIds.length - 1} onClick={() => openApplicant(navIds[index + 1])}><ChevronRight size={14} /></Button>
             </div>
           </div>
           {!applicant ? <Skeleton width="100%" height={240} radius={6} /> : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4" style={{ alignItems: 'start' }}>
+            <div className={`grid grid-cols-1 md:grid-cols-2 ${showAdvert ? 'xl:grid-cols-3' : ''} gap-4`} style={{ alignItems: 'start' }}>
+              {showAdvert && <AdvertPane advert={advert} error={advertError} />}
               <Profile token={token} applicant={applicant} />
               <RatingSheet token={token} applicant={applicant} onSaved={load}
                 onNext={() => (index >= 0 && index < navIds.length - 1 ? openApplicant(navIds[index + 1]) : openApplicant(null))} />
