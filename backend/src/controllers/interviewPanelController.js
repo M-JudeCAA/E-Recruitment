@@ -1,0 +1,685 @@
+const crypto = require('crypto');
+const fs = require('fs');
+const prisma = require('../config/db');
+const model = require('../models/interviewPanelModel');
+const vacancyModel = require('../models/vacancyModel');
+const rules = require('../services/interviewPanelService');
+const auditService = require('../services/auditService');
+const verification = require('../services/committeeVerificationService');
+const approvalNotices = require('../services/approvalNotificationService');
+const conflictOfInterest = require('../services/conflictOfInterestService');
+const delegationModel = require('../models/delegationModel');
+const { notify } = require('../services/notificationService');
+const { notifyCandidate } = require('../services/candidateNotificationService');
+const { CLEARED_MERIT } = require('../services/meritListService');
+const { sendMail } = require('../utils/mailer');
+const { frontendUrl, internalFrontendUrl } = require('../config/frontendUrl');
+const { externalSiteOpen } = require('../config/externalSite');
+const { validateEmail } = require('../utils/validators');
+const { internalDomains } = require('../services/entraAuthService');
+const { escapeHtml, formatWhen } = require('../utils/interviewFormat');
+const { sendError } = require('../utils/errorResponse');
+const { broadcastDashboardEvent } = require('../realtime/dashboardSocket');
+const { ROLE_RANK } = require('../middleware/auth');
+const { fileUrl } = require('../middleware/upload');
+const { removeUploads } = require('../utils/uploadFiles');
+
+// HR's side of a vacancy's interview panel (UAT, 8 Dec 2026 - scoring in
+// the system instead of on paper; the rules are in interviewPanelService).
+// HR builds the score sheet and names the panel; the DHRA approves the
+// panel; HR opens scoring, and the panelists score each candidate through
+// their private links (interviewPanelistController) - from the moment the
+// candidate is there, with no wait for the booked time. HR enters each
+// candidate's competency assessment score, closes the panel (which writes
+// the results onto the interview rounds, as recording them from a paper
+// sheet used to), prints the interview report and attaches it once EXCO has
+// signed it - the merit list waits for that.
+
+const FINALIZABLE_STATUSES = ['InterviewScheduled', 'Interviewed'];
+const MIN_REASON = 10;
+
+function parseVacancyId(req, res) {
+  const id = Number(req.params.vacancyId);
+  if (!Number.isInteger(id) || id <= 0) { res.status(400).json({ error: 'Invalid vacancy id' }); return null; }
+  return id;
+}
+
+// On Internal Careers for a panelist who signs in with Microsoft (its
+// sign-in page is registered there) and for everyone while the public site
+// is closed; otherwise the public site.
+function linkFor(panelist) {
+  const internal = !externalSiteOpen() || verification.methodFor(panelist) === 'microsoft';
+  return `${internal ? internalFrontendUrl : frontendUrl}/interview-panel/${panelist.token}`;
+}
+
+const newToken = () => crypto.randomBytes(32).toString('hex');
+
+async function audit(vacancyId, action, performedById, payload) {
+  await prisma.auditLog.create({ data: { entityType: 'Vacancy', entityId: vacancyId, action, performedById, payload } });
+}
+
+// Sends a panelist their private link. Never throws.
+async function emailPanelist(panelist, vacancy, panel) {
+  const role = panelist.isChair ? 'as chair of the interview panel' : panelist.isSecretary ? 'as secretary of the interview panel' : 'as a member of the interview panel';
+  try {
+    const info = await sendMail({
+      from: 'public',
+      to: panelist.email,
+      subject: `Interview panel - ${vacancy.jobRef} ${vacancy.title}`,
+      html: `<p>Dear ${escapeHtml(panelist.name)},</p>
+<p>You have been appointed ${role} for <strong>${escapeHtml(vacancy.jobRef)} ${escapeHtml(vacancy.title)}</strong>.
+Please score each candidate on the score sheet through your private link, during or straight after their interview.
+Your marks stay private until every panelist has scored that candidate.${panel.accessExpiresAt ? ` The link works until ${escapeHtml(formatWhen(panel.accessExpiresAt))}.` : ''}</p>
+<p>Your private link (please don't share it): <a href="${linkFor(panelist)}">${linkFor(panelist)}</a></p>
+<p>UCAA Human Resources</p>`
+    });
+    return info !== null;
+  } catch (err) {
+    console.error(`Could not email interview panelist ${panelist.email}:`, err.message);
+    return false;
+  }
+}
+
+// --- results ---
+
+/** Every round the panel scores, with its result (interviewPanelService.resultFor), ranked. */
+async function computeResults(panel) {
+  const rounds = await model.findRounds(panel.id);
+  const byId = new Map(panel.panelists.map((p) => [p.id, p]));
+  const rows = rounds.map((r) => {
+    const scores = r.panelScores.filter((s) => byId.has(s.panelistId)).map((s) => ({
+      scoreId: s.id,
+      panelistId: s.panelistId,
+      name: byId.get(s.panelistId).name,
+      submitted: Boolean(s.submittedAt),
+      conflict: Boolean(s.conflictAt),
+      conflictReason: s.conflictReason,
+      marks: s.marks || {},
+      comments: s.comments || {},
+      comment: s.comment,
+      changes: (s.changes || []).map((c) => ({ criterionId: c.criterionId, from: c.fromValue, to: c.toValue, reason: c.reason, name: c.panelistName, at: c.changedAt }))
+    }));
+    const result = rules.resultFor(panel.criteria, panel.competencyWeight, r, scores, panel.panelists.length);
+    return {
+      roundId: r.id,
+      applicationId: r.applicationId,
+      candidateId: r.application.candidateId,
+      candidateName: r.application.candidate.fullName,
+      candidateType: r.application.candidate.candidateType,
+      applicationStatus: r.application.status,
+      roundNumber: r.roundNumber,
+      scheduledDate: r.scheduledDate,
+      roundStatus: r.status,
+      competencySheetUrl: r.competencySheetUrl,
+      competencySheetName: r.competencySheetName,
+      panelReviewNote: r.panelReviewNote,
+      panelReviewedAt: r.panelReviewedAt,
+      panelReviewedBy: r.panelReviewedBy,
+      recordedScore: r.score,
+      recommendation: r.recommendation,
+      ...result
+    };
+  });
+  return rules.rank(rows);
+}
+
+// What stops the panel closing, worked out from the results.
+function closeBlockers(panel, rows) {
+  const live = rows.filter((r) => r.roundStatus === 'Scheduled');
+  const notScored = live.filter((r) => r.counted === 0).map((r) => r.candidateName);
+  const tooFew = live.filter((r) => r.counted > 0 && r.insufficient).map((r) => r.candidateName);
+  const review = live.filter((r) => r.needsReview).map((r) => r.candidateName);
+  const competency = panel.competencyWeight > 0 ? live.filter((r) => !r.insufficient && r.competency == null).map((r) => r.candidateName) : [];
+  const drafts = live.flatMap((r) => r.scores.filter((s) => !s.submitted && !s.conflict).map((s) => `${s.name} (${r.candidateName})`));
+  return { notScored, tooFew, review, competency, drafts };
+}
+
+// HR sees each panelist's marks once that candidate's panel is done (every
+// panelist submitted) - as the panelists do - and everything once closed.
+function toHrRow(panel, r) {
+  const visible = panel.status === 'Closed' || r.panelDone;
+  return {
+    roundId: r.roundId, applicationId: r.applicationId, candidateName: r.candidateName, candidateType: r.candidateType,
+    applicationStatus: r.applicationStatus, roundNumber: r.roundNumber, scheduledDate: r.scheduledDate, roundStatus: r.roundStatus,
+    submitted: r.scores.filter((s) => s.submitted && !s.conflict).map((s) => s.name),
+    stoodDown: r.scores.filter((s) => s.conflict).map((s) => ({ name: s.name, reason: s.conflictReason })),
+    counted: r.counted, panelDone: r.panelDone,
+    scores: visible ? r.scores.filter((s) => s.submitted && !s.conflict).map((s) => ({ name: s.name, total: s.total, marks: s.marks, comment: s.comment, changes: s.changes })) : null,
+    oral: visible ? r.oral : null, spread: visible ? r.spread : null, flagged: visible && r.flagged, needsReview: r.needsReview,
+    panelReviewNote: r.panelReviewNote, panelReviewedBy: r.panelReviewedBy, panelReviewedAt: r.panelReviewedAt,
+    competency: r.competency, competencySheetUrl: r.competencySheetUrl, competencySheetName: r.competencySheetName,
+    final: visible ? r.final : null, outcome: visible ? r.outcome : null, rank: visible ? r.rank ?? null : null,
+    recommendation: r.recommendation
+  };
+}
+
+// --- the nomination (as for the shortlisting committee) ---
+
+async function isDhra(req) {
+  if ((ROLE_RANK[req.user.role] || 0) >= ROLE_RANK.Director) return true;
+  const delegation = await delegationModel.findActiveForDelegate(req.user.id, new Date());
+  if (delegation && (ROLE_RANK[delegation.delegator.role] || 0) >= ROLE_RANK.Director) {
+    await delegationModel.logUsage(delegation.id, `${req.method} ${req.originalUrl}`);
+    req.actingAsDelegateFor = delegation.delegatorId;
+    return true;
+  }
+  return false;
+}
+
+async function memberEditor(req, res, panel) {
+  if (panel.status !== 'Setup') return 'hr';
+  if (panel.nominationStatus === 'Submitted') {
+    if (await isDhra(req)) return 'dhra';
+    res.status(409).json({ error: 'The interview panel is with the DHRA for approval - only the DHRA can change it now', code: 'NOMINATION_PENDING' });
+    return null;
+  }
+  return 'hr';
+}
+
+async function afterMemberChange(req, panel, editor, action, details) {
+  if (panel.status !== 'Setup') return;
+  if (editor === 'dhra') {
+    await audit(panel.vacancyId, `DHRA ${action}`, req.user.id, { ...details, actingAsId: req.actingAsDelegateFor || null });
+  } else if (panel.nominationStatus === 'Approved') {
+    await model.update(panel.id, { nominationStatus: 'Draft', nominationDecidedAt: null, nominationDecidedById: null });
+    await audit(panel.vacancyId, 'Interview panel nomination reopened by a change to the panel', req.user.id, { action, ...details });
+  }
+}
+
+// --- handlers ---
+
+async function loadPanel(req, res, allowed) {
+  const vacancyId = parseVacancyId(req, res);
+  if (!vacancyId) return null;
+  const panel = await model.findByVacancy(vacancyId);
+  if (!panel) { res.status(404).json({ error: 'This vacancy has no interview panel' }); return null; }
+  if (allowed && !allowed.includes(panel.status)) {
+    res.status(422).json({ error: panel.status === 'Closed' ? 'The interview panel has closed' : `Not possible while the panel is at "${panel.status}"` });
+    return null;
+  }
+  return panel;
+}
+
+// GET - the panel as HR sees it.
+async function get(req, res) {
+  const vacancyId = parseVacancyId(req, res);
+  if (!vacancyId) return;
+  const vacancy = await vacancyModel.findById(vacancyId);
+  if (!vacancy) return res.status(404).json({ error: 'Vacancy not found' });
+  const base = {
+    vacancy: { id: vacancy.id, jobRef: vacancy.jobRef, title: vacancy.title, positionsRequired: vacancy.positionsRequired },
+    internalDomains: internalDomains(),
+    passMark: rules.PASS_MARK,
+    reviewGap: rules.REVIEW_GAP,
+    minPanelists: rules.MIN_PANELISTS
+  };
+  let panel = await model.findByVacancy(vacancyId);
+  if (!panel) return res.json({ ...base, panel: null, defaultCriteria: rules.defaultCriteria(), defaultCompetencyWeight: rules.DEFAULT_COMPETENCY_WEIGHT });
+  // A round booked while the panel is open is scored by it.
+  if (panel.status !== 'Closed') await model.attachRounds(panel.id, vacancyId);
+
+  const rows = await computeResults(panel);
+  const peopleIds = [panel.nominationSubmittedById, panel.nominationDecidedById, panel.excoUploadedById].filter(Boolean);
+  const people = peopleIds.length ? await prisma.staffUser.findMany({ where: { id: { in: peopleIds } }, select: { id: true, name: true } }) : [];
+  const nameOf = (id) => people.find((p) => p.id === id) || null;
+  const { panelists, ...rest } = panel;
+  panel = {
+    ...rest,
+    nominationSubmittedBy: nameOf(panel.nominationSubmittedById),
+    nominationDecidedBy: nameOf(panel.nominationDecidedById),
+    excoUploadedBy: nameOf(panel.excoUploadedById),
+    nominationSubmittedByYou: Boolean(panel.nominationSubmittedById) && panel.nominationSubmittedById === req.user.id,
+    totalMarks: rules.TOTAL_MARKS,
+    panelists: panelists.map((p) => ({
+      id: p.id, name: p.name, email: p.email, title: p.title, isChair: p.isChair, isSecretary: p.isSecretary, externalReason: p.externalReason,
+      verifiedAt: p.verifiedAt,
+      scored: rows.filter((r) => r.scores.some((s) => s.panelistId === p.id && s.submitted)).length
+    })),
+    rounds: rows.map((r) => toHrRow(panel, r)),
+    blockers: panel.status === 'Scoring' ? closeBlockers(panel, rows) : null
+  };
+  res.json({ ...base, panel });
+}
+
+// POST - sets the panel up with the default score sheet.
+async function create(req, res) {
+  const vacancyId = parseVacancyId(req, res);
+  if (!vacancyId) return;
+  const vacancy = await vacancyModel.findById(vacancyId);
+  if (!vacancy) return res.status(404).json({ error: 'Vacancy not found' });
+  if (['PendingApproval', 'Returned', 'Rejected', 'Closed'].includes(vacancy.status)) {
+    return res.status(422).json({ error: 'An interview panel is set up for an approved vacancy that is still recruiting' });
+  }
+  try {
+    await model.create({ vacancyId, criteria: rules.defaultCriteria(), competencyWeight: rules.DEFAULT_COMPETENCY_WEIGHT, createdById: req.user.id });
+  } catch (err) {
+    if (err.code === 'P2002') return res.status(409).json({ error: 'This vacancy already has an interview panel' });
+    throw err;
+  }
+  await audit(vacancyId, 'Interview panel set up', req.user.id, {});
+  broadcastDashboardEvent('InterviewPanelUpdated', { vacancyId });
+  return get(req, res);
+}
+
+// PATCH - the score sheet and the competency weight (Setup), the access end
+// (until closed).
+async function update(req, res) {
+  const panel = await loadPanel(req, res, ['Setup', 'Scoring']);
+  if (!panel) return;
+  const data = {};
+  try {
+    if ('criteria' in req.body || 'competencyWeight' in req.body) {
+      if (panel.status !== 'Setup') return res.status(422).json({ error: 'The score sheet is locked once scoring opens' });
+      if ('criteria' in req.body) data.criteria = rules.normalizeCriteria(req.body.criteria);
+      if ('competencyWeight' in req.body) data.competencyWeight = rules.checkWeight(req.body.competencyWeight);
+    }
+    if ('accessExpiresAt' in req.body) {
+      const d = req.body.accessExpiresAt ? new Date(req.body.accessExpiresAt) : null;
+      if (d && Number.isNaN(d.getTime())) return res.status(400).json({ error: 'Invalid access end date' });
+      if (d && d <= new Date()) return res.status(400).json({ error: 'The access end must be in the future' });
+      data.accessExpiresAt = d;
+    }
+  } catch (err) {
+    return sendError(res, err, 400);
+  }
+  await model.update(panel.id, data);
+  if ('criteria' in data || 'competencyWeight' in data) {
+    await audit(panel.vacancyId, 'Interview score sheet edited', req.user.id, { criteria: data.criteria, competencyWeight: data.competencyWeight });
+  }
+  return get(req, res);
+}
+
+const isInternalEmail = (email) => internalDomains().includes(email.split('@')[1]);
+
+// Who may sit on the panel: anyone at UCAA; someone from outside with the
+// reason; never an applicant for the vacancy.
+async function panelistRules(panel, email, externalReasonInput) {
+  const applicant = await prisma.application.findFirst({
+    where: { vacancyId: panel.vacancyId, status: { not: 'Draft' }, candidate: { email } }, select: { id: true }
+  });
+  if (applicant) return { status: 422, code: 'PANELIST_IS_APPLICANT', error: 'This person has applied for this vacancy, so they cannot sit on its interview panel' };
+  if (isInternalEmail(email)) return { externalReason: null };
+  const reason = typeof externalReasonInput === 'string' ? externalReasonInput.trim().slice(0, 2000) : '';
+  if (reason.length < MIN_REASON) {
+    return {
+      status: 422, code: 'EXTERNAL_REASON_REQUIRED',
+      error: 'This is not a UCAA address. A panelist from outside UCAA is a special case - give the reason they are needed.'
+    };
+  }
+  return { externalReason: reason };
+}
+
+const cleanTitle = (value) => (typeof value === 'string' ? value.trim().slice(0, 190) || null : null);
+
+// POST panelists
+async function addPanelist(req, res) {
+  const panel = await loadPanel(req, res, ['Setup']);
+  if (!panel) return;
+  const editor = await memberEditor(req, res, panel);
+  if (!editor) return;
+  const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+  const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  if (name.length < 2) return res.status(400).json({ error: 'Enter the panelist\'s name' });
+  if (!validateEmail(email)) return res.status(400).json({ error: 'Enter a valid email - the panelist\'s private link is sent there' });
+  if (panel.panelists.some((p) => p.email.toLowerCase() === email)) return res.status(409).json({ error: 'This person is already on the panel' });
+  const check = await panelistRules(panel, email, req.body.externalReason);
+  if (check.error) return res.status(check.status).json({ error: check.error, code: check.code });
+  if (req.body.isChair) await model.clearChair(panel.id);
+  await model.createPanelist({
+    panelId: panel.id, name, email, title: cleanTitle(req.body.title), isChair: Boolean(req.body.isChair), token: newToken(), externalReason: check.externalReason
+  });
+  if (check.externalReason) await audit(panel.vacancyId, 'External interview panelist added', req.user.id, { name, email, reason: check.externalReason });
+  await afterMemberChange(req, panel, editor, 'added an interview panelist', { name, email, isChair: Boolean(req.body.isChair) });
+  return get(req, res);
+}
+
+async function loadPanelist(req, res, allowed) {
+  const panel = await loadPanel(req, res, allowed);
+  if (!panel) return {};
+  const panelist = panel.panelists.find((p) => p.id === Number(req.params.panelistId));
+  if (!panelist) { res.status(404).json({ error: 'Panelist not found' }); return {}; }
+  return { panel, panelist };
+}
+
+// PATCH panelist - name, email and title in Setup; chair and secretary until closed.
+async function updatePanelist(req, res) {
+  const { panel, panelist } = await loadPanelist(req, res, ['Setup', 'Scoring']);
+  if (!panelist) return;
+  const editor = await memberEditor(req, res, panel);
+  if (!editor) return;
+  const data = {};
+  if ('name' in req.body || 'email' in req.body || 'title' in req.body) {
+    if (panel.status !== 'Setup') return res.status(422).json({ error: 'Panelists can only be edited before scoring opens' });
+    if ('name' in req.body) {
+      const name = String(req.body.name || '').trim();
+      if (name.length < 2) return res.status(400).json({ error: 'Enter the panelist\'s name' });
+      data.name = name;
+    }
+    if ('title' in req.body) data.title = cleanTitle(req.body.title);
+    if ('email' in req.body) {
+      const email = String(req.body.email || '').trim().toLowerCase();
+      if (!validateEmail(email)) return res.status(400).json({ error: 'Enter a valid email' });
+      if (panel.panelists.some((p) => p.id !== panelist.id && p.email.toLowerCase() === email)) return res.status(409).json({ error: 'This person is already on the panel' });
+      const check = await panelistRules(panel, email, req.body.externalReason ?? panelist.externalReason);
+      if (check.error) return res.status(check.status).json({ error: check.error, code: check.code });
+      data.email = email;
+      data.externalReason = check.externalReason;
+    }
+  }
+  if (req.body.isChair === true) {
+    await model.clearChair(panel.id);
+    data.isChair = true;
+    data.isSecretary = false;
+  }
+  if (typeof req.body.isSecretary === 'boolean' && !data.isChair) {
+    if (req.body.isSecretary && panelist.isChair) return res.status(422).json({ error: 'The chair cannot also be the secretary - choose another panelist' });
+    if (req.body.isSecretary) await model.clearSecretary(panel.id);
+    if (req.body.isSecretary !== panelist.isSecretary) data.isSecretary = req.body.isSecretary;
+  }
+  await model.updatePanelist(panelist.id, data);
+  if (Object.keys(data).length) {
+    await afterMemberChange(req, panel, editor, data.email || data.name ? 'replaced or edited an interview panelist' : data.isChair ? 'changed the panel chair' : 'changed the panel secretary',
+      { panelistId: panelist.id, before: { name: panelist.name, email: panelist.email }, after: { name: data.name ?? panelist.name, email: data.email ?? panelist.email } });
+  }
+  return get(req, res);
+}
+
+async function removePanelist(req, res) {
+  const { panel, panelist } = await loadPanelist(req, res, ['Setup']);
+  if (!panelist) return;
+  const editor = await memberEditor(req, res, panel);
+  if (!editor) return;
+  await model.deletePanelist(panelist.id);
+  await afterMemberChange(req, panel, editor, 'removed an interview panelist', { panelistId: panelist.id, name: panelist.name, email: panelist.email });
+  return get(req, res);
+}
+
+// POST panelist link - a fresh link (the old one stops working), emailed and returned.
+async function reissueLink(req, res) {
+  const { panel, panelist } = await loadPanelist(req, res, ['Scoring']);
+  if (!panelist) return;
+  const updated = await model.updatePanelist(panelist.id, { token: newToken() });
+  const vacancy = await vacancyModel.findById(panel.vacancyId);
+  const emailed = await emailPanelist(updated, vacancy, panel);
+  res.status(201).json({ url: linkFor(updated), emailed });
+}
+
+// Checks shared by submitting the nomination and approving it.
+function nominationProblem(panel) {
+  if (panel.panelists.length < rules.MIN_PANELISTS) return `The panel needs at least ${rules.MIN_PANELISTS} panelists`;
+  if (panel.panelists.filter((p) => p.isChair).length !== 1) return 'Choose a chair';
+  return null;
+}
+
+// POST nomination/submit - HR sends the panel to the DHRA.
+async function submitNomination(req, res) {
+  const panel = await loadPanel(req, res, ['Setup']);
+  if (!panel) return;
+  if (!['Draft', 'Returned'].includes(panel.nominationStatus)) {
+    return res.status(409).json({ error: panel.nominationStatus === 'Approved' ? 'The DHRA has already approved this panel' : 'The panel is already with the DHRA' });
+  }
+  const problem = nominationProblem(panel);
+  if (problem) return res.status(422).json({ error: problem });
+  const moved = await model.move(panel.id, { nominationStatus: panel.nominationStatus }, {
+    nominationStatus: 'Submitted', nominationSubmittedAt: new Date(), nominationSubmittedById: req.user.id, nominationReturnReason: null, nominationDecidedAt: null, nominationDecidedById: null
+  });
+  if (moved.count === 0) return res.status(409).json({ error: 'The nomination changed meanwhile - reload and try again' });
+  const vacancy = await vacancyModel.findById(panel.vacancyId);
+  await audit(panel.vacancyId, 'Interview panel submitted to the DHRA', req.user.id, { panelists: panel.panelists.map((p) => ({ name: p.name, email: p.email, isChair: p.isChair, isSecretary: p.isSecretary })) });
+  await approvalNotices.notifyApprovers('interviewPanel', {
+    taskId: panel.id,
+    vacancyId: panel.vacancyId,
+    excludeIds: [req.user.id],
+    message: `${req.user.name || 'HR'} submitted the interview panel for ${vacancy.jobRef} ${vacancy.title} (${panel.panelists.length} panelists) for your approval.`
+  });
+  broadcastDashboardEvent('InterviewPanelUpdated', { vacancyId: panel.vacancyId });
+  return get(req, res);
+}
+
+async function decideNomination(req, res, outcome) {
+  const panel = await loadPanel(req, res, ['Setup']);
+  if (!panel) return;
+  if (panel.nominationStatus !== 'Submitted') return res.status(409).json({ error: 'There is no interview panel waiting for approval' });
+  if (panel.nominationSubmittedById === req.user.id
+    || (req.actingAsDelegateFor && panel.nominationSubmittedById === req.actingAsDelegateFor)) {
+    return res.status(403).json({ error: 'You submitted this panel - another Director must decide it', code: 'SELF_APPROVAL' });
+  }
+  const reason = typeof req.body.reason === 'string' ? req.body.reason.trim().slice(0, 2000) : '';
+  if (outcome === 'Returned' && reason.length < MIN_REASON) return res.status(400).json({ error: 'Say why the panel is returned (10 characters or more)' });
+  if (outcome === 'Approved') {
+    const problem = nominationProblem(panel);
+    if (problem) return res.status(422).json({ error: problem });
+  }
+  const moved = await model.move(panel.id, { nominationStatus: 'Submitted' }, {
+    nominationStatus: outcome, nominationDecidedAt: new Date(), nominationDecidedById: req.user.id, nominationReturnReason: outcome === 'Returned' ? reason : null
+  });
+  if (moved.count === 0) return res.status(409).json({ error: 'Someone else has already decided this panel' });
+  const vacancy = await vacancyModel.findById(panel.vacancyId);
+  await audit(panel.vacancyId, outcome === 'Approved' ? 'Interview panel approved by the DHRA' : 'Interview panel returned by the DHRA', req.user.id, {
+    reason: reason || undefined, actingAsId: req.actingAsDelegateFor || null,
+    panelists: panel.panelists.map((p) => ({ name: p.name, email: p.email, isChair: p.isChair, isSecretary: p.isSecretary }))
+  });
+  if (panel.nominationSubmittedById) {
+    await notify(panel.nominationSubmittedById, 'InterviewPanelDecided', panel.id, outcome === 'Approved'
+      ? `The DHRA approved the interview panel for ${vacancy.jobRef} ${vacancy.title}. You can open scoring.`
+      : `The DHRA returned the interview panel for ${vacancy.jobRef} ${vacancy.title}: ${reason}`).catch(() => {});
+  }
+  broadcastDashboardEvent('InterviewPanelUpdated', { vacancyId: panel.vacancyId });
+  return get(req, res);
+}
+
+const approveNomination = (req, res) => decideNomination(req, res, 'Approved');
+const returnNomination = (req, res) => decideNomination(req, res, 'Returned');
+
+// GET nominations/pending - every interview panel waiting for the DHRA.
+async function pendingNominations(req, res) {
+  const excluded = await conflictOfInterest.conflictedVacancyIds(req);
+  const rows = await prisma.interviewPanel.findMany({
+    where: { nominationStatus: 'Submitted', ...(excluded.length ? { vacancyId: { notIn: excluded } } : {}) },
+    include: {
+      vacancy: { select: { id: true, jobRef: true, title: true, department: { select: { name: true } } } },
+      panelists: { select: { id: true, name: true, email: true, title: true, isChair: true, isSecretary: true, externalReason: true }, orderBy: [{ isChair: 'desc' }, { id: 'asc' }] }
+    },
+    orderBy: { nominationSubmittedAt: 'asc' }
+  });
+  const submitters = await prisma.staffUser.findMany({ where: { id: { in: rows.map((r) => r.nominationSubmittedById).filter(Boolean) } }, select: { id: true, name: true } });
+  res.json(rows.map((r) => ({
+    panelId: r.id, vacancy: r.vacancy, panelists: r.panelists, submittedAt: r.nominationSubmittedAt,
+    submittedBy: submitters.find((p) => p.id === r.nominationSubmittedById) || null
+  })));
+}
+
+// POST open - locks the score sheet, takes on the booked interviews and
+// sends the panelists their links.
+async function openScoring(req, res) {
+  const panel = await loadPanel(req, res, ['Setup']);
+  if (!panel) return;
+  const problem = nominationProblem(panel);
+  if (problem) return res.status(422).json({ error: problem });
+  try {
+    rules.normalizeCriteria(panel.criteria);
+  } catch (err) {
+    return sendError(res, err, 422);
+  }
+  if (panel.nominationStatus !== 'Approved') {
+    return res.status(422).json({ error: 'The DHRA must approve the interview panel before scoring opens', code: 'NOMINATION_NOT_APPROVED' });
+  }
+  const applicant = await conflictOfInterest.applicantAmong(panel.vacancyId, panel.panelists);
+  if (applicant) {
+    return res.status(422).json({ error: `${applicant.name} has applied for this vacancy since being nominated - take them off the panel first`, code: 'PANELIST_IS_APPLICANT' });
+  }
+  const moved = await model.move(panel.id, { status: 'Setup' }, { status: 'Scoring', scoringOpenedAt: new Date(), scoringOpenedById: req.user.id });
+  if (moved.count === 0) return res.status(409).json({ error: 'Scoring has already been opened' });
+  // Viewing the panel already attaches booked rounds, so report them all.
+  await model.attachRounds(panel.id, panel.vacancyId);
+  const interviews = await model.countRounds(panel.id);
+  const vacancy = await vacancyModel.findById(panel.vacancyId);
+  const links = [];
+  for (const p of panel.panelists) {
+    const emailed = await emailPanelist(p, vacancy, panel);
+    links.push({ panelistId: p.id, name: p.name, emailed, url: emailed ? undefined : linkFor(p) });
+  }
+  await audit(panel.vacancyId, 'Interview panel scoring opened', req.user.id, { panelists: panel.panelists.length, interviews });
+  broadcastDashboardEvent('InterviewPanelUpdated', { vacancyId: panel.vacancyId });
+  res.json({ interviews, links });
+}
+
+function discard(file) {
+  if (file?.path) fs.promises.rm(file.path, { force: true }).catch(() => {});
+}
+
+// PUT rounds/:roundId/competency (multipart: score, sheet) - the candidate's
+// competency assessment score, with the signed result sheet (required the
+// first time; a new one replaces it).
+async function recordCompetency(req, res) {
+  const panel = await loadPanel(req, res, ['Scoring']).catch((err) => { discard(req.file); throw err; });
+  if (!panel) { discard(req.file); return; }
+  try {
+    if (!panel.competencyWeight) return res.status(422).json({ error: 'This vacancy has no competency assessment - the oral interview counts in full' });
+    const round = await model.findRound(panel.id, Number(req.params.roundId));
+    if (!round || round.status !== 'Scheduled') return res.status(404).json({ error: 'That interview is not scored by this panel' });
+    const raw = String(req.body.score ?? '').trim();
+    const score = Number(raw);
+    if (raw === '' || !Number.isFinite(score) || score < 0 || score > 100) return res.status(400).json({ error: 'The competency score must be a number from 0 to 100' });
+    if (!req.file && !round.competencySheetUrl) return res.status(400).json({ error: 'Attach the signed competency assessment result sheet', code: 'SHEET_REQUIRED' });
+    const data = {
+      competencyScore: Math.round(score * 10) / 10, competencyRecordedAt: new Date(), competencyRecordedById: req.user.id,
+      ...(req.file ? { competencySheetUrl: fileUrl(req.file), competencySheetName: String(req.file.originalname || 'competency-sheet').slice(0, 190) } : {})
+    };
+    await model.updateRound(round.id, data);
+    if (req.file && round.competencySheetUrl) await removeUploads(round.competencySheetUrl);
+    await auditService.record({
+      entityType: 'InterviewRound', entityId: round.id, action: round.competencyScore == null ? 'Competency assessment score recorded' : 'Competency assessment score corrected',
+      actor: auditService.actorFrom(req), before: { competencyScore: round.competencyScore }, after: { competencyScore: data.competencyScore }, fields: ['competencyScore']
+    });
+    broadcastDashboardEvent('InterviewPanelUpdated', { vacancyId: panel.vacancyId });
+    return get(req, res);
+  } catch (err) {
+    discard(req.file);
+    throw err;
+  }
+}
+
+// POST close { force } - writes every result onto its interview round, as
+// recording results from a paper sheet did: the round Completed with the
+// final score and verdict, the application Interviewed (70 or more) or
+// Rejected - the candidate told. All or nothing.
+async function close(req, res) {
+  const panel = await loadPanel(req, res, ['Scoring']);
+  if (!panel) return;
+  await model.attachRounds(panel.id, panel.vacancyId);
+  const rows = await computeResults(panel);
+  const b = closeBlockers(panel, rows);
+  const problems = [
+    b.notScored.length && `not scored yet - score them, or mark the interview as a no-show or cancel it: ${b.notScored.join(', ')}`,
+    b.tooFew.length && `scored by fewer than ${rules.MIN_SCORES} panelists: ${b.tooFew.join(', ')}`,
+    b.review.length && `panelists' totals more than ${rules.REVIEW_GAP} marks apart, waiting for the chair to confirm: ${b.review.join(', ')}`,
+    b.competency.length && `no competency assessment score: ${b.competency.join(', ')}`
+  ].filter(Boolean);
+  if (problems.length) return res.status(422).json({ error: `The panel can't close yet. ${problems.join('. ')}.`, code: 'PANEL_NOT_READY', blockers: b });
+  if (b.drafts.length && req.body?.force !== true) {
+    return res.status(409).json({
+      error: `Some marks were saved but never submitted, so they won't count: ${b.drafts.join(', ')}`,
+      code: 'SCORES_NOT_SUBMITTED', drafts: b.drafts
+    });
+  }
+  const live = rows.filter((r) => r.roundStatus === 'Scheduled').sort((x, y) => x.applicationId - y.applicationId || x.roundNumber - y.roundNumber);
+  const now = new Date();
+  const rejected = [];
+  try {
+    await prisma.$transaction(async (tx) => {
+      const moved = await tx.interviewPanel.updateMany({ where: { id: panel.id, status: 'Scoring' }, data: { status: 'Closed', closedAt: now, closedById: req.user.id } });
+      if (moved.count === 0) throw Object.assign(new Error('The panel has already been closed'), { status: 409 });
+      for (const r of live) {
+        const recommendation = rules.verdictFor(r.final);
+        const done = await tx.interviewRound.updateMany({
+          where: { id: r.roundId, status: 'Scheduled' },
+          data: { status: 'Completed', completedAt: now, score: r.final, oralScore: r.oral, recommendation, conductedById: req.user.id, resultsRecordedAt: now }
+        });
+        if (done.count === 0) throw Object.assign(new Error(`${r.candidateName}'s interview was changed meanwhile - reload and try again`), { status: 409 });
+        // The latest round that went ahead speaks for the candidate (as in
+        // interviewController.recordResults).
+        const later = await tx.interviewRound.findFirst({
+          where: { applicationId: r.applicationId, roundNumber: { gt: r.roundNumber }, status: { notIn: ['Cancelled', 'NoShow'] } }, select: { id: true }
+        });
+        if (later) continue;
+        const application = await tx.application.findUnique({ where: { id: r.applicationId }, select: { status: true } });
+        if (!FINALIZABLE_STATUSES.includes(application?.status)) {
+          throw Object.assign(new Error(`${r.candidateName}'s application is at "${application?.status}" and can no longer take interview results`), { status: 409 });
+        }
+        const data = recommendation === 'Reject'
+          ? {
+            status: 'Rejected', rejectedAt: now, rejectedById: req.user.id,
+            rejectionReason: 'Not recommended following the interview panel\'s assessment.',
+            statusBeforeRejection: application.status, rank: null, listStatus: null, ...CLEARED_MERIT, rankVersion: { increment: 1 }
+          }
+          : { status: 'Interviewed' };
+        await tx.application.update({ where: { id: r.applicationId }, data });
+        if (recommendation === 'Reject') rejected.push(r);
+      }
+    }, { timeout: 30000, maxWait: 5000 });
+  } catch (err) {
+    if (err.status === 409) return res.status(409).json({ error: err.message });
+    throw err;
+  }
+  const vacancy = await vacancyModel.findById(panel.vacancyId);
+  for (const r of rejected) {
+    await notifyCandidate(r.candidateId, 'ApplicationRejected', `We're sorry to let you know your application for "${vacancy.title}" was not successful this time.`)
+      .catch((err) => console.error(`Rejection notice to candidate ${r.candidateId} failed:`, err));
+  }
+  const actor = auditService.actorFrom(req);
+  await auditService.recordMany(live.map((r) => ({
+    entityType: 'Application', entityId: r.applicationId, actor,
+    action: rules.verdictFor(r.final) === 'Reject' ? 'Application rejected (interview panel)' : 'Interview results recorded by the interview panel: Shortlist',
+    after: { score: r.final, oralScore: r.oral, competencyScore: r.competency, recommendation: rules.verdictFor(r.final) },
+    fields: ['score', 'oralScore', 'competencyScore', 'recommendation'], details: { interviewRoundId: r.roundId }
+  })));
+  await audit(panel.vacancyId, 'Interview panel closed', req.user.id, {
+    results: live.map((r) => ({ applicationId: r.applicationId, roundId: r.roundId, oral: r.oral, competency: r.competency, final: r.final, rank: r.rank ?? null })),
+    notCounted: b.drafts
+  });
+  broadcastDashboardEvent('InterviewPanelUpdated', { vacancyId: panel.vacancyId });
+  broadcastDashboardEvent('InterviewRecommendation', { vacancyId: panel.vacancyId });
+  return get(req, res);
+}
+
+// POST exco-approval (multipart: document, excoReference, approvedOn) - the
+// interview report as EXCO signed it. The merit list waits for it.
+async function attachExco(req, res) {
+  const panel = await loadPanel(req, res).catch((err) => { discard(req.file); throw err; });
+  if (!panel) { discard(req.file); return; }
+  try {
+    if (panel.status !== 'Closed') return res.status(422).json({ error: 'Close the interview panel and print its report first' });
+    if (panel.excoDocumentUrl) return res.status(409).json({ error: 'EXCO\'s approval of the interview report is already attached' });
+    if (!req.file) return res.status(400).json({ error: 'Attach the interview report as EXCO signed it', code: 'DOCUMENT_REQUIRED' });
+    if (!req.file.size) return res.status(422).json({ error: 'The file is empty - scan the signed report again' });
+    const excoReference = typeof req.body.excoReference === 'string' ? req.body.excoReference.trim().slice(0, 191) || null : null;
+    let approvedOn = null;
+    if (req.body.approvedOn) {
+      approvedOn = new Date(req.body.approvedOn);
+      if (Number.isNaN(approvedOn.getTime()) || approvedOn > new Date()) return res.status(400).json({ error: 'The date EXCO approved it must be a real date, not in the future' });
+    }
+    const hash = crypto.createHash('sha256').update(await fs.promises.readFile(req.file.path)).digest('hex');
+    const moved = await model.move(panel.id, { excoDocumentUrl: null }, {
+      excoDocumentUrl: fileUrl(req.file), excoDocumentName: String(req.file.originalname || 'Interview report').slice(0, 190), excoDocumentHash: hash,
+      excoReference, excoApprovedOn: approvedOn, excoUploadedAt: new Date(), excoUploadedById: req.user.id
+    });
+    if (moved.count === 0) { discard(req.file); return res.status(409).json({ error: 'Someone else attached it meanwhile' }); }
+    await auditService.record({
+      entityType: 'Vacancy', entityId: panel.vacancyId, action: 'EXCO approval of the interview report attached', actor: auditService.actorFrom(req),
+      after: { excoReference, documentName: req.file.originalname }, fields: ['excoReference', 'documentName']
+    });
+    broadcastDashboardEvent('InterviewPanelUpdated', { vacancyId: panel.vacancyId });
+    res.status(201);
+    return get(req, res);
+  } catch (err) {
+    discard(req.file);
+    throw err;
+  }
+}
+
+module.exports = {
+  get, create, update, addPanelist, updatePanelist, removePanelist, reissueLink,
+  submitNomination, approveNomination, returnNomination, pendingNominations,
+  openScoring, recordCompetency, close, attachExco, computeResults, linkFor
+};

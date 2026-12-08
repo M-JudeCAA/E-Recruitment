@@ -891,6 +891,12 @@ async function recordResults(req, res) {
     if (!correcting && !req.file) throw new AppError('Attach the signed score sheet', 400);
 
     const application = await applicationModel.findById(round.applicationId, { offer: true, vacancy: true });
+    // Interviews the vacancy's interview panel scores in the system (8 Dec
+    // 2026) get their results when the panel closes - never from a paper sheet.
+    const panel = await prisma.interviewPanel.findUnique({ where: { vacancyId: application.vacancyId }, select: { status: true } });
+    if (round.panelId || (panel && panel.status !== 'Closed')) {
+      throw new AppError('This interview is scored by the interview panel in the system - its results are written when HR closes the panel', 409, 'SCORED_BY_PANEL');
+    }
     if (correcting) {
       // A rejection isn't undone or made by a correction: the candidate was
       // told. A verdict entered as "Reject" by mistake is put right by

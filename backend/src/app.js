@@ -22,6 +22,8 @@ const candidateRoutes = require('./routes/candidates');
 const fileRoutes = require('./routes/files');
 const shortlistCommitteeRoutes = require('./routes/shortlistCommittee');
 const shortlistPanelRoutes = require('./routes/shortlistPanel');
+const interviewPanelRoutes = require('./routes/interviewPanels');
+const interviewPanelistRoutes = require('./routes/interviewPanelist');
 const departmentRoutes = require('./routes/departments');
 const positionRoutes = require('./routes/positions');
 const orgImportRoutes = require('./routes/orgImport');
@@ -126,6 +128,9 @@ app.use('/api/files', fileRoutes);
 app.use('/api/shortlist-committee', shortlistCommitteeRoutes);
 // Public - a shortlisting committee member's private link.
 app.use('/api/shortlist-panel', shortlistPanelRoutes);
+app.use('/api/interview-panels', interviewPanelRoutes);
+// Public - an interview panelist's private link.
+app.use('/api/interview-panel', interviewPanelistRoutes);
 app.use('/api/departments', departmentRoutes);
 app.use('/api/positions', positionRoutes);
 app.use('/api/org-import', orgImportRoutes);

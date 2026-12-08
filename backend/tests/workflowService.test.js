@@ -197,11 +197,32 @@ describe('handleOfferDeclined', () => {
     const result = await workflow.handleOfferDeclined(10);
 
     expect(prisma.application.findFirst).toHaveBeenCalledWith({
-      where: { vacancyId: 1, meritStatus: 'Approved', meritListStatus: 'Reserve', status: 'Interviewed', offer: null },
+      where: { vacancyId: 1, meritStatus: 'Approved', meritListStatus: 'Reserve', status: 'Interviewed', offer: null, meritApprovedAt: { gt: expect.any(Date) } },
       orderBy: { meritRank: 'asc' }
     });
     expect(prisma.application.update).toHaveBeenCalledWith({ where: { id: 31 }, data: { meritListStatus: 'Primary' } });
     expect(result.promoted.id).toBe(31);
+  });
+
+  // The reserve list is kept six months from the merit list's approval
+  // (the reservePoolMonths setting); after that nobody is promoted from it.
+  test('promotes only from a reserve list approved within the retention period', async () => {
+    prisma.offer.updateMany.mockResolvedValue({ count: 1 });
+    prisma.offer.findUnique.mockResolvedValue({ id: 10, application: { vacancyId: 1, candidateId: 7 } });
+    prisma.application.count.mockResolvedValue(4);
+    prisma.application.findFirst.mockResolvedValue(null);
+    prisma.vacancy.findUnique.mockResolvedValue({ id: 1, positionsRequired: 2, status: 'PartiallyFilled' });
+    prisma.offer.count.mockResolvedValue(1);
+    prisma.setting.findUnique.mockResolvedValue({ key: 'reservePoolMonths', value: 3 });
+
+    const result = await workflow.handleOfferDeclined(10);
+
+    const since = prisma.application.findFirst.mock.calls[0][0].where.meritApprovedAt.gt;
+    const threeMonthsAgo = new Date();
+    threeMonthsAgo.setUTCMonth(threeMonthsAgo.getUTCMonth() - 3);
+    expect(Math.abs(since - threeMonthsAgo)).toBeLessThan(3 * 86400000);
+    expect(prisma.application.update).not.toHaveBeenCalled();
+    expect(result.promoted).toBeNull();
   });
 
   // Vacancies whose offers predate the merit list keep the old

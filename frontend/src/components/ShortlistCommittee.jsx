@@ -108,8 +108,11 @@ function CriteriaEditor({ criteria, onSave, saving }) {
 // from the Microsoft directory as HR types, and picking one fills in their
 // name and UCAA email. Anyone else is typed in - name and email - and an
 // address outside UCAA's domains needs the reason (a rare special case).
-export function AddMemberForm({ onAdd, busy, internalDomains = [] }) {
-  const blank = { name: '', email: '', isChair: false, externalReason: '', picked: false };
+// Also the interview panel's (InterviewPanel.jsx): noun names who is added,
+// withTitle asks for their job title (from the directory when picked) - the
+// interview report lists it.
+export function AddMemberForm({ onAdd, busy, internalDomains = [], noun = 'member', withTitle = false }) {
+  const blank = { name: '', email: '', isChair: false, externalReason: '', picked: false, ...(withTitle ? { title: '' } : {}) };
   const [form, setForm] = useState(blank);
   const [directoryDown, setDirectoryDown] = useState(false);
   const domain = form.email.includes('@') ? form.email.split('@').pop().trim().toLowerCase() : '';
@@ -121,14 +124,14 @@ export function AddMemberForm({ onAdd, busy, internalDomains = [] }) {
   };
   return (
     <form onSubmit={submit} style={{ marginTop: 12, padding: '12px 12px 4px', border: '1px dashed var(--color-border)', borderRadius: 'var(--radius-sm)' }}>
-      <span style={sectionLabel}>Add a member</span>
+      <span style={sectionLabel}>Add a {noun}</span>
       <DirectoryPersonField label="Name" required value={form.name} picked={form.picked}
         search={searchDirectory} unavailable={directoryDown} onUnavailable={() => setDirectoryDown(true)}
         hint={directoryDown
           ? 'The UCAA directory can\'t be searched here - type the name and email.'
           : 'Start typing to pick someone from UCAA - their email fills in. For someone from outside UCAA, type their name and email.'}
         onType={(name) => setForm((f) => ({ ...f, name, ...(f.picked ? { email: '', picked: false } : {}) }))}
-        onPick={(person) => setForm((f) => ({ ...f, name: person.name, email: person.email, picked: true, externalReason: '' }))} />
+        onPick={(person) => setForm((f) => ({ ...f, name: person.name, email: person.email, picked: true, externalReason: '', ...(withTitle ? { title: person.jobTitle || f.title || '' } : {}) }))} />
       <label style={{ display: 'block', marginBottom: 12, maxWidth: 640 }}>
         <span style={{ display: 'block', fontSize: 14, color: 'var(--color-text-muted)', marginBottom: 6 }}>Email<span style={{ color: 'var(--color-primary)', marginLeft: 4 }}>*</span></span>
         <input aria-label="Email" type="email" value={form.email} disabled={form.picked} required
@@ -138,6 +141,12 @@ export function AddMemberForm({ onAdd, busy, internalDomains = [] }) {
             : external ? 'This address is outside UCAA - say why someone from outside is needed. They sign in with a code emailed to them.' : ''}
         </span>
       </label>
+      {withTitle && (
+        <label style={{ display: 'block', marginBottom: 12, maxWidth: 640 }}>
+          <span style={{ display: 'block', fontSize: 14, color: 'var(--color-text-muted)', marginBottom: 6 }}>Job title</span>
+          <input aria-label="Job title" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} style={{ ...inputStyle, width: '100%', boxSizing: 'border-box' }} />
+        </label>
+      )}
       {external && (
         <input aria-label="Why someone from outside UCAA is needed" placeholder="Why someone from outside UCAA is needed (special case)"
           value={form.externalReason} onChange={(e) => setForm({ ...form, externalReason: e.target.value })}
@@ -147,7 +156,7 @@ export function AddMemberForm({ onAdd, busy, internalDomains = [] }) {
         <label style={{ ...hintText, display: 'flex', gap: 4, alignItems: 'center' }}>
           <input type="checkbox" checked={form.isChair} onChange={(e) => setForm({ ...form, isChair: e.target.checked })} /> Chair
         </label>
-        <Button type="submit" variant="secondary" disabled={busy || !form.name.trim() || !form.email.trim()}><Plus size={14} /> Add member</Button>
+        <Button type="submit" variant="secondary" disabled={busy || !form.name.trim() || !form.email.trim()}><Plus size={14} /> Add {noun}</Button>
       </div>
     </form>
   );

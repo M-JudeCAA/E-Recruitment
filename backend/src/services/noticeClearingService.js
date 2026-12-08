@@ -52,6 +52,8 @@ const RESOLVERS = {
   OfferReturned: byStatus('offer', 'Returned'),
   CommitteeNominationSubmitted: async (taskIds, now) => doneUnless(taskIds,
     ids(await prisma.shortlistExercise.findMany({ where: { id: { in: taskIds }, nominationStatus: 'Submitted' }, select: { id: true } })), now),
+  InterviewPanelSubmitted: async (taskIds, now) => doneUnless(taskIds,
+    ids(await prisma.interviewPanel.findMany({ where: { id: { in: taskIds }, nominationStatus: 'Submitted' }, select: { id: true } })), now),
   DirectorateApproval: byStatus('directorate', 'Pending'),
   DepartmentApproval: byStatus('department', 'Pending'),
   PositionApproval: byStatus('position', 'Pending'),

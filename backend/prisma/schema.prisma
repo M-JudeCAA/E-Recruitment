@@ -481,6 +481,7 @@ model Vacancy {
   applications           Application[]
   hires                  Hire[]
   shortlistExercise      ShortlistExercise?
+  interviewPanel         InterviewPanel?
   excoShortlistApprovals ExcoShortlistApproval[]
   advertEvidence         VacancyAdvertEvidence[]
   signedCopyChanges      RequisitionSignedCopyChange[]
@@ -757,13 +758,13 @@ model Candidate {
   // candidate (who should land on the full /profile/complete page) from a
   // returning one (who gets a closable modal prompt instead), without a
   // separate "is this their first login" flag to keep in sync.
-  lastLoginAt        DateTime?
+  lastLoginAt                 DateTime?
   // Set once, the first time getMissingProfileFields() finds nothing
   // missing - never cleared afterward, even if the profile later becomes
   // incomplete again. Exists purely to fire the "profile completed"
   // notification exactly once; completeness itself is always computed
   // fresh (see backend/src/utils/profileCompleteness.js), never cached.
-  profileCompletedAt DateTime?
+  profileCompletedAt          DateTime?
   // Whether notices (candidateNotificationService) are also emailed. Off,
   // they stay in-app only; account emails (confirming the address, password
   // reset, erasure done) always go. Changed on My profile or from the
@@ -774,10 +775,10 @@ model Candidate {
   // purge or an erasure request (services/candidatePurgeService.js). The
   // row stays, anonymised, so their applications still count in the
   // recruitment history.
-  purgedAt           DateTime?
+  purgedAt                    DateTime?
   // Goes up when the password is reset: every session issued before (its
   // JWT carries the number as `tv`) stops working at once (middleware/auth.js).
-  tokenVersion       Int       @default(0)
+  tokenVersion                Int       @default(0)
 
   workExperience     WorkExperience[]
   education          Education[]
@@ -1125,8 +1126,9 @@ model PanelMember {
   staffUser        StaffUser?     @relation("PanelStaffLink", fields: [staffUserId], references: [id])
   // The panel chair - a label only (who leads the interview, whom HR
   // contacts about the panel's view). At most one per round, enforced in
-  // interviewController. Panelists score on paper, outside the system - see
-  // InterviewRound.score.
+  // interviewController. Where the vacancy has an InterviewPanel, its
+  // panelists score in the system; these rows are who is invited to the
+  // calendar meeting.
   isChair          Boolean        @default(false)
   // The panel secretary - a label like isChair, at most one per round.
   isSecretary      Boolean        @default(false)
@@ -1244,14 +1246,14 @@ model ShortlistMember {
 // Which applicants a member rates. A member who declares a conflict of
 // interest for an applicant (conflictAt) doesn't rate them.
 model ShortlistAssignment {
-  id             Int               @id @default(autoincrement())
+  id             Int                     @id @default(autoincrement())
   memberId       Int
-  member         ShortlistMember   @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  member         ShortlistMember         @relation(fields: [memberId], references: [id], onDelete: Cascade)
   applicationId  Int
-  application    Application       @relation(fields: [applicationId], references: [id])
-  calibration    Boolean           @default(false)
+  application    Application             @relation(fields: [applicationId], references: [id])
+  calibration    Boolean                 @default(false)
   conflictAt     DateTime?
-  conflictReason String?           @db.Text
+  conflictReason String?                 @db.Text
   ratings        ShortlistRating[]
   ratingChanges  ShortlistRatingChange[]
 
@@ -1328,61 +1330,197 @@ enum InterviewCandidateResponse {
 }
 
 model InterviewRound {
-  id                    Int                        @id @default(autoincrement())
-  applicationId         Int
-  application           Application                @relation(fields: [applicationId], references: [id])
-  roundNumber           Int
+  id                     Int                        @id @default(autoincrement())
+  applicationId          Int
+  application            Application                @relation(fields: [applicationId], references: [id])
+  roundNumber            Int
   // Start date AND time (it used to be a date only). Null means "to be
   // confirmed" - still allowed, but such a round can't be checked for
   // clashes and gets no reminder.
-  scheduledDate         DateTime?
-  durationMinutes       Int? // null is treated as 60 by the clash check
-  mode                  String? // In-person / Virtual / Phone
-  location              String? // room/venue, for In-person
-  meetingLink           String?                    @db.Text
+  scheduledDate          DateTime?
+  durationMinutes        Int? // null is treated as 60 by the clash check
+  mode                   String? // In-person / Virtual / Phone
+  location               String? // room/venue, for In-person
+  meetingLink            String?                    @db.Text
   // Shown to the candidate (what to bring, who to ask for at reception).
-  instructions          String?                    @db.Text
+  instructions           String?                    @db.Text
   // Staff-only - never sent to the candidate (see utils/candidateInterview.js).
-  internalNotes         String?                    @db.Text
+  internalNotes          String?                    @db.Text
   // Rounds created together by one bulk-scheduling run share this key, so
   // the Interview Hub can show them as one session.
-  sessionKey            String?
-  status                InterviewRoundStatus       @default(Scheduled)
-  candidateResponse     InterviewCandidateResponse @default(Pending)
-  candidateResponseNote String?                    @db.Text
-  candidateRespondedAt  DateTime?
-  rescheduleCount       Int                        @default(0)
-  cancelledAt           DateTime?
-  cancelledById         Int?
-  cancelledBy           StaffUser?                 @relation("InterviewCancelledBy", fields: [cancelledById], references: [id])
-  cancellationReason    String?                    @db.Text
-  completedAt           DateTime?
+  sessionKey             String?
+  status                 InterviewRoundStatus       @default(Scheduled)
+  candidateResponse      InterviewCandidateResponse @default(Pending)
+  candidateResponseNote  String?                    @db.Text
+  candidateRespondedAt   DateTime?
+  rescheduleCount        Int                        @default(0)
+  cancelledAt            DateTime?
+  cancelledById          Int?
+  cancelledBy            StaffUser?                 @relation("InterviewCancelledBy", fields: [cancelledById], references: [id])
+  cancellationReason     String?                    @db.Text
+  completedAt            DateTime?
   // One-time-fire guards for scripts/sendInterviewReminders.js (same idiom
   // as Vacancy.deadlineNotifiedAt); reminderSentAt is cleared on reschedule.
-  reminderSentAt        DateTime?
+  reminderSentAt         DateTime?
   // The person who scheduled the round has been reminded that its results
   // are still not recorded (scripts/sendInterviewReminders.js).
-  resultsReminderSentAt DateTime?
+  resultsReminderSentAt  DateTime?
   // The panel scores on paper, outside the system. Afterwards HR records
   // what the panel decided (interviewController.recordResults): its overall
   // score out of 100, its verdict and the signed score sheet as evidence.
   // A reviewer checks them against the sheet at the merit list.
-  score                 Float? // 0-100, the panel's overall score from the signed sheet
-  recommendation        String? // Shortlist / Hold / Reject - the panel's verdict
-  resultNotes           String?                    @db.Text // staff-only
-  scoreSheetUrl         String? // served through /api/files, staff-only
-  scoreSheetName        String?
-  resultsRecordedAt     DateTime?
-  conductedById         Int? // who recorded the results
-  conductedBy           StaffUser?                 @relation("InterviewConductedBy", fields: [conductedById], references: [id])
-  scheduledById         Int?
-  scheduledBy           StaffUser?                 @relation("InterviewScheduledBy", fields: [scheduledById], references: [id])
-  createdAt             DateTime                   @default(now())
-  updatedAt             DateTime                   @default(now()) @updatedAt
-  panelMembers          PanelMember[]
+  score                  Float? // 0-100, the panel's overall score from the signed sheet
+  recommendation         String? // Shortlist / Hold / Reject - the panel's verdict
+  resultNotes            String?                    @db.Text // staff-only
+  scoreSheetUrl          String? // served through /api/files, staff-only
+  scoreSheetName         String?
+  resultsRecordedAt      DateTime?
+  conductedById          Int? // who recorded the results
+  conductedBy            StaffUser?                 @relation("InterviewConductedBy", fields: [conductedById], references: [id])
+  scheduledById          Int?
+  scheduledBy            StaffUser?                 @relation("InterviewScheduledBy", fields: [scheduledById], references: [id])
+  // Scored in the system by the vacancy's interview panel (InterviewPanel,
+  // 8 Dec 2026) instead of on paper: set when the round is booked while the
+  // panel is open, or when scoring opens. Closing the panel writes score
+  // (the final score), recommendation and status from the panelists' marks
+  // - HR no longer records them (interviewController.recordResults refuses).
+  panelId                Int?
+  panel                  InterviewPanel?            @relation(fields: [panelId], references: [id])
+  oralScore              Float? // the panelists' average total, 0-100
+  // The competency assessment, until that stage is in the system: HR enters
+  // the score (0-100) with the signed result sheet as evidence.
+  competencyScore        Float?
+  competencySheetUrl     String?
+  competencySheetName    String?
+  competencyRecordedAt   DateTime?
+  competencyRecordedById Int?
+  // Panelists' totals more than REVIEW_GAP apart: the chair confirms the
+  // result after the panel has discussed it (interviewPanelService).
+  panelReviewNote        String?                    @db.Text
+  panelReviewedAt        DateTime?
+  panelReviewedBy        String? // name snapshot
+  panelScores            InterviewScore[]
+  createdAt              DateTime                   @default(now())
+  updatedAt              DateTime                   @default(now()) @updatedAt
+  panelMembers           PanelMember[]
 
   @@index([scheduledDate])
   @@index([sessionKey])
+  @@index([panelId])
+}
+
+enum InterviewPanelStatus {
+  Setup // HR builds the score sheet and names the panel; the DHRA approves it
+  Scoring // panelists score each candidate through their own links
+  Closed // results written onto the interview rounds
+}
+
+// A vacancy's interview panel (8 Dec 2026, like the shortlisting committee):
+// the panelists score each interviewed candidate in the system on the
+// score sheet - criteria [{ id, label, maxMarks }] adding up to 100, frozen
+// when scoring opens. A candidate's oral score is the average of the
+// panelists' totals; the final score weighs it with the competency
+// assessment (competencyWeight %, 0 = oral only). 70 passes. See
+// services/interviewPanelService.js. The panel is nominated by HR and
+// approved by the DHRA (nomination*, as for the committee). EXCO approves
+// the interview report outside the system; HR attaches the signed copy
+// (exco*), which the merit list waits for.
+model InterviewPanel {
+  id                      Int                       @id @default(autoincrement())
+  vacancyId               Int                       @unique
+  vacancy                 Vacancy                   @relation(fields: [vacancyId], references: [id])
+  status                  InterviewPanelStatus      @default(Setup)
+  criteria                Json
+  competencyWeight        Int                       @default(30)
+  nominationStatus        CommitteeNominationStatus @default(Draft)
+  nominationSubmittedAt   DateTime?
+  nominationSubmittedById Int?
+  nominationDecidedAt     DateTime?
+  nominationDecidedById   Int?
+  nominationReturnReason  String?                   @db.Text
+  accessExpiresAt         DateTime?
+  createdById             Int
+  createdAt               DateTime                  @default(now())
+  scoringOpenedAt         DateTime?
+  scoringOpenedById       Int?
+  closedAt                DateTime?
+  closedById              Int?
+  excoDocumentUrl         String?
+  excoDocumentName        String?
+  excoDocumentHash        String?                   @db.VarChar(64)
+  excoReference           String?                   @db.VarChar(191)
+  excoApprovedOn          DateTime?
+  excoUploadedAt          DateTime?
+  excoUploadedById        Int?
+  panelists               InterviewPanelist[]
+  rounds                  InterviewRound[]
+}
+
+// A panelist - anyone at UCAA, or someone from outside with a reason, never
+// an applicant. Works through a private link (token) with the same two-step
+// sign-in as committee members (committeeVerificationService): Microsoft
+// for a UCAA address, an emailed code otherwise. title is their job title,
+// for the report's panel table.
+model InterviewPanelist {
+  id             Int              @id @default(autoincrement())
+  panelId        Int
+  panel          InterviewPanel   @relation(fields: [panelId], references: [id], onDelete: Cascade)
+  name           String
+  email          String
+  title          String?
+  isChair        Boolean          @default(false)
+  isSecretary    Boolean          @default(false)
+  externalReason String?          @db.Text
+  token          String           @unique
+  codeHash       String?
+  codeExpiresAt  DateTime?
+  codeAttempts   Int              @default(0)
+  codeSentAt     DateTime?
+  verifiedAt     DateTime?
+  createdAt      DateTime         @default(now())
+  scores         InterviewScore[]
+
+  @@unique([panelId, email])
+}
+
+// One panelist's marks for one candidate's interview: marks
+// { criterionId: number } (0 to the criterion's maxMarks), comments
+// { criterionId: text }. Editable until submitted; after that only changed
+// at the panel's review of a result whose totals are far apart, each change
+// kept in InterviewScoreChange. A panelist who stands down for a candidate
+// (conflictAt) doesn't score them.
+model InterviewScore {
+  id               Int                    @id @default(autoincrement())
+  panelistId       Int
+  panelist         InterviewPanelist      @relation(fields: [panelistId], references: [id], onDelete: Cascade)
+  interviewRoundId Int
+  interviewRound   InterviewRound         @relation(fields: [interviewRoundId], references: [id])
+  marks            Json
+  comments         Json?
+  comment          String?                @db.Text
+  conflictAt       DateTime?
+  conflictReason   String?                @db.Text
+  submittedAt      DateTime?
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+  changes          InterviewScoreChange[]
+
+  @@unique([panelistId, interviewRoundId])
+  @@index([interviewRoundId])
+}
+
+model InterviewScoreChange {
+  id           Int            @id @default(autoincrement())
+  scoreId      Int
+  score        InterviewScore @relation(fields: [scoreId], references: [id], onDelete: Cascade)
+  criterionId  String
+  fromValue    Float?
+  toValue      Float
+  reason       String         @db.Text
+  panelistName String
+  changedAt    DateTime       @default(now())
+
+  @@index([scoreId])
 }
 
 model Offer {
@@ -1616,6 +1754,12 @@ enum SlaTaskType {
   // and the answer back to whoever submitted it. Not escalated.
   CommitteeNominationSubmitted
   CommitteeNominationDecided
+  // The same for a vacancy's interview panel (interviewPanelController).
+  InterviewPanelSubmitted
+  InterviewPanelDecided
+  // A vacancy's reserve list has lapsed (scripts/expireReservePool.js), to
+  // the Principal HR Officers. In-app only.
+  ReserveListLapsed
   // Not part of the SLA-escalation machinery in checkSlaEscalations.js
   // (that script's taskType loop is an explicit, separate array, not
   // derived from this enum) - reusing Notification/notify() here just for

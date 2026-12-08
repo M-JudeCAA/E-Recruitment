@@ -60,6 +60,7 @@ const ACTION_LABELS = {
   committeeSetup: 'Set up the committee', openRating: 'Open rating', proposeShortlist: 'Propose shortlist',
   approveShortlist: 'Review the shortlist', beginReview: 'Begin review', attachExco: 'Attach EXCO approval',
   scheduleInterviews: 'Schedule interviews', recordResults: 'Record results', proposeMerit: 'Propose merit list',
+  closePanel: 'Open the interview panel', attachExcoReport: 'Attach EXCO report approval',
   approveMerit: 'Review the merit list', draftOffer: 'Draft offer', reviseOffer: 'Revise offer',
   checkOffer: 'Check offers', approveOffer: 'Review offers', markHired: 'Mark as hired', noApplicants: 'Readvertise or close'
 };

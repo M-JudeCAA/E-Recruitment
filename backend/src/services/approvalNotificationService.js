@@ -31,6 +31,7 @@ const KINDS = {
   shortlist: { taskType: 'ShortlistProposed', role: 'Principal_HR_Officer', what: 'interview shortlist' },
   merit: { taskType: 'MeritListProposed', role: 'Principal_HR_Officer', what: 'merit list' },
   committee: { taskType: 'CommitteeNominationSubmitted', role: 'Director', what: 'shortlisting committee' },
+  interviewPanel: { taskType: 'InterviewPanelSubmitted', role: 'Director', what: 'interview panel' },
   directorate: { taskType: 'DirectorateApproval', role: 'Principal_HR_Officer', what: 'directorate' },
   department: { taskType: 'DepartmentApproval', role: 'Principal_HR_Officer', what: 'department' },
   position: { taskType: 'PositionApproval', role: 'Principal_HR_Officer', what: 'title' }

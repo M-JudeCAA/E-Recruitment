@@ -18,6 +18,7 @@ const JOBS = [
   { name: 'sendInterviewReminders', label: 'interview reminders and score follow-ups' },
   { name: 'sendDiscrepancyReminders', label: 'daily reminders of employment details that don\'t match HR records' },
   { name: 'expireOffers', label: 'offer deadline reminders and expiry' },
+  { name: 'expireReservePool', label: 'closing reserve lists past their retention period' },
   { name: 'cleanupPendingRegistrations', label: 'cleanup of abandoned registrations' },
   { name: 'cleanupVerificationTokens', label: 'cleanup of old confirmation and reset links' },
   { name: 'cleanupRequisitionUploads', label: 'cleanup of unused requisition uploads' },

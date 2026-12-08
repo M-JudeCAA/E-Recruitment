@@ -22,6 +22,7 @@ async function vacancyIdOf(model, id) {
     if (model === 'offer') return (await prisma.offer.findUnique({ where: { id }, select: { application: { select: { vacancyId: true } } } }))?.application?.vacancyId || null;
     if (model === 'application') return (await prisma.application.findUnique({ where: { id }, select: { vacancyId: true } }))?.vacancyId || null;
     if (model === 'exercise') return (await prisma.shortlistExercise.findUnique({ where: { id }, select: { vacancyId: true } }))?.vacancyId || null;
+    if (model === 'interviewPanel') return (await prisma.interviewPanel.findUnique({ where: { id }, select: { vacancyId: true } }))?.vacancyId || null;
   } catch {
     return null;
   }
@@ -53,6 +54,12 @@ async function linkFor(taskType, taskId) {
       return inboxItem(`data-request-${taskId}`, '/hr/settings');
     case 'CommitteeNominationDecided':
       return vacancyTab(await vacancyIdOf('exercise', taskId), 'committee');
+    case 'InterviewPanelSubmitted':
+      return inboxItem(`interview-panel-${taskId}`, vacancyTab(await vacancyIdOf('interviewPanel', taskId), 'interviews'));
+    case 'ReserveListLapsed':
+      return vacancyTab(taskId, 'merit');
+    case 'InterviewPanelDecided':
+      return vacancyTab(await vacancyIdOf('interviewPanel', taskId), 'interviews');
     case 'VacancyReturned':
     case 'VacancyRejected':
     case 'StaffApplicantConflict':

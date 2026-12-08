@@ -137,7 +137,10 @@ export default function InterviewRoundPanel({ roundId, onClose, onChanged }) {
   const app = round.application;
   const scheduled = round.status === 'Scheduled';
   const started = round.scheduledDate && new Date(round.scheduledDate) <= new Date();
-  const canRecord = (ROLE_RANK[staff?.role] || 0) >= ROLE_RANK.HR_Officer;
+  // Scored in the system by the vacancy's interview panel (UAT, 8 Dec 2026):
+  // the results come from the panel when HR closes it, never typed in here.
+  const panelScored = Boolean(round.panelId);
+  const canRecord = !panelScored && (ROLE_RANK[staff?.role] || 0) >= ROLE_RANK.HR_Officer;
   const hasResults = round.status === 'Completed';
   // Matches recordResults on the backend: a rejection is final, and nothing
   // changes under a merit list or an offer.
@@ -479,6 +482,9 @@ export default function InterviewRoundPanel({ roundId, onClose, onChanged }) {
             {started && <Button variant="ghost" onClick={() => open('noShow')}>No-show</Button>}
             <Button variant="secondary" onClick={() => open('reschedule')}>Reschedule</Button>
           </>
+        )}
+        {panelScored && scheduled && tab === 'panel' && (
+          <span style={{ ...hintText, alignSelf: 'center' }}>Scored by the interview panel in the system - see the Interviews tab of the vacancy.</span>
         )}
         {canRecord && scheduled && tab === 'panel' && (
           <Button onClick={() => open('results')} disabled={!started} title={started ? undefined : 'Once the interview has taken place'}>

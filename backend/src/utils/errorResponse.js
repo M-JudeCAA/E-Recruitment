@@ -25,11 +25,12 @@ const NETWORK_ERROR_CODES = new Set([
 // show (multer file-type rejections, etc.) - as opposed to an arbitrary
 // Error, whose message is not vetted.
 class AppError extends Error {
-  constructor(message, status = 400) {
+  constructor(message, status = 400, code) {
     super(message);
     this.name = 'AppError';
     this.status = status;
     this.isAppError = true;
+    if (code) this.code = code;
   }
 }
 

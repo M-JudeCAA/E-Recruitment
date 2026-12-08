@@ -1,0 +1,485 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ClipboardList, Crown, PenLine, Trash2, Plus, Send, Link2, ShieldCheck, Undo2, Lock, Printer, Upload, FileText, AlertTriangle } from 'lucide-react';
+import staffClient from '../models/staffApiClient';
+import { useDashboardEvents } from '../models/dashboardSocket';
+import Card from './Card';
+import Button from './Button';
+import Alert from './Alert';
+import TextField from './TextField';
+import LoadingState from './LoadingState';
+import DocumentLink from './DocumentLink';
+import ReasonDialog from './ReasonDialog';
+import { useConfirm } from './ConfirmDialog';
+import { useReportError } from './ErrorDialog';
+import { AddMemberForm } from './ShortlistCommittee';
+import { inputStyle, sectionLabel, hintText, chipStyle } from './interviews/formStyles';
+import { printFromApi } from '../utils/printDocument';
+import { sheetTotal, formatScore, finalScore, TOTAL_MARKS, MAX_COMPETENCY_WEIGHT } from '../utils/interviewPanel';
+
+// HR's side of a vacancy's interview panel (backend interviewPanelController.js,
+// UAT 8 Dec 2026 - interviews scored in the system instead of on paper).
+// Setup: the score sheet (criteria with marks adding up to 100, and the
+// competency assessment's weight) and the panel - anyone at UCAA, one chair,
+// optionally a secretary - nominated by HR and approved by the DHRA.
+// Scoring: panelists score each candidate through their private links; HR
+// sees who has scored, the panel's marks once everyone has, enters each
+// candidate's competency score with the signed sheet, and closes the panel -
+// which writes the results onto the interviews. Closed: the oral interview
+// report is printed for the panel to sign, and EXCO's signed approval of it
+// attached - the merit list waits for that.
+
+const ROLE_RANK = { HR_Officer: 1, Senior_HR_Officer: 2, Principal_HR_Officer: 3, Manager: 4, Director: 5 };
+const NOMINATION_TEXT = { Draft: 'Not yet sent to the DHRA.', Submitted: 'With the DHRA for approval.', Approved: 'Approved by the DHRA.', Returned: 'Returned by the DHRA.' };
+const STAGE_TEXT = { Setup: 'Setting up', Scoring: 'Scoring', Closed: 'Closed' };
+const when = (d) => (d ? new Date(d).toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Time to be confirmed');
+const cell = { padding: '8px 10px', borderBottom: '1px solid var(--color-border)', textAlign: 'left', verticalAlign: 'top', fontSize: 13 };
+
+function SheetEditor({ criteria, competencyWeight, editable, onSave, busy }) {
+  const [rows, setRows] = useState(criteria);
+  const [weight, setWeight] = useState(String(competencyWeight));
+  useEffect(() => { setRows(criteria); setWeight(String(competencyWeight)); }, [criteria, competencyWeight]);
+  const { total, ok } = sheetTotal(rows);
+  const w = Number(weight);
+  const weightOk = Number.isInteger(w) && w >= 0 && w <= MAX_COMPETENCY_WEIGHT;
+  const set = (i, patch) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <span style={sectionLabel}>Score sheet</span>
+      <p style={{ ...hintText, marginTop: 0 }}>
+        Each panelist marks each candidate on these criteria; the marks add up to {TOTAL_MARKS}. A candidate&apos;s oral interview score is the average of
+        the panelists&apos; totals. {editable ? 'The sheet locks when scoring opens.' : ''}
+      </p>
+      {rows.map((r, i) => (
+        <div key={r.id || i} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6, flexWrap: 'wrap' }}>
+          <input aria-label={`Criterion ${i + 1}`} value={r.label} disabled={!editable} onChange={(e) => set(i, { label: e.target.value })}
+            style={{ ...inputStyle, flex: '1 1 280px', minWidth: 0 }} />
+          <input aria-label={`Marks for criterion ${i + 1}`} type="number" min={1} max={TOTAL_MARKS} value={r.maxMarks} disabled={!editable}
+            onChange={(e) => set(i, { maxMarks: e.target.value === '' ? '' : Number(e.target.value) })} style={{ ...inputStyle, width: 80 }} />
+          <span style={hintText}>marks</span>
+          {editable && rows.length > 1 && (
+            <button type="button" aria-label={`Remove criterion ${i + 1}`} style={{ ...chipStyle(false), color: 'var(--color-danger)' }} onClick={() => setRows(rows.filter((_, j) => j !== i))}><Trash2 size={12} /></button>
+          )}
+        </div>
+      ))}
+      <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', margin: '8px 0' }}>
+        {editable && <button type="button" style={chipStyle(false)} onClick={() => setRows([...rows, { label: '', maxMarks: '' }])}><Plus size={12} /> Add criterion</button>}
+        <strong style={{ fontSize: 13, color: ok ? 'var(--color-accent)' : 'var(--color-danger)' }}>Total {total} / {TOTAL_MARKS}</strong>
+      </div>
+      <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+        <label style={hintText}>Competency assessment weight (%)
+          <input type="number" min={0} max={MAX_COMPETENCY_WEIGHT} value={weight} disabled={!editable} onChange={(e) => setWeight(e.target.value)} style={{ ...inputStyle, display: 'block', width: 100 }} />
+        </label>
+        <span style={{ fontSize: 13 }}>
+          {weightOk ? (w ? `Final score = oral interview ${100 - w}% + competency assessment ${w}%.` : 'No competency assessment - the oral interview counts in full.') : `0 to ${MAX_COMPETENCY_WEIGHT}%`}
+        </span>
+      </div>
+      {editable && (
+        <Button style={{ marginTop: 10 }} variant="secondary" onClick={() => onSave(rows, w)} disabled={!ok || !weightOk || rows.some((r) => !String(r.label).trim())} loading={busy}>
+          Save score sheet
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function Panelists({ panel, editable, canManage, busy, onAdd, onRemove, onChair, onSecretary, onReissue, internalDomains }) {
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <span style={sectionLabel}>Panel</span>
+      <p style={{ ...hintText, marginTop: 0 }}>
+        Anyone at UCAA - but not an applicant for this vacancy; someone from outside UCAA only as a special case, with the reason. The chair confirms a
+        result the panel reviewed; the secretary scores like everyone else. UCAA staff sign in with Microsoft, others with a code emailed to them.
+      </p>
+      {panel.panelists.map((p) => (
+        <div key={p.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '6px 0', borderTop: '1px solid var(--color-border)', flexWrap: 'wrap' }}>
+          <span style={{ flex: '1 1 220px', minWidth: 0 }}>
+            <strong>{p.name}</strong> {p.isChair && <span style={{ ...hintText, color: 'var(--color-gold-dark)' }}><Crown size={12} /> chair</span>}
+            {p.isSecretary && <span style={{ ...hintText, color: 'var(--color-primary)' }}><PenLine size={12} /> secretary</span>}
+            <span style={{ display: 'block', ...hintText }}>{[p.title, p.email].filter(Boolean).join(' · ')}</span>
+            {p.externalReason && <span style={{ display: 'block', ...hintText }}><strong>From outside UCAA:</strong> {p.externalReason}</span>}
+          </span>
+          {panel.status !== 'Setup' && <span style={hintText}>{p.scored} scored</span>}
+          {canManage && panel.status !== 'Closed' && !p.isChair && <button type="button" style={chipStyle(false)} onClick={() => onChair(p)} disabled={busy}><Crown size={12} /> Make chair</button>}
+          {canManage && panel.status !== 'Closed' && !p.isChair && (
+            <button type="button" style={chipStyle(false)} onClick={() => onSecretary(p, !p.isSecretary)} disabled={busy}><PenLine size={12} /> {p.isSecretary ? 'Not secretary' : 'Make secretary'}</button>
+          )}
+          {canManage && panel.status === 'Scoring' && <button type="button" style={chipStyle(false)} onClick={() => onReissue(p)} disabled={busy}><Link2 size={12} /> New link</button>}
+          {editable && <button type="button" style={{ ...chipStyle(false), color: 'var(--color-danger)' }} onClick={() => onRemove(p)} disabled={busy}><Trash2 size={12} /> Remove</button>}
+        </div>
+      ))}
+      {panel.panelists.length === 0 && <p style={hintText}>No panelists yet.</p>}
+      {editable && <AddMemberForm onAdd={onAdd} busy={busy} internalDomains={internalDomains} noun="panelist" withTitle />}
+    </div>
+  );
+}
+
+function Nomination({ panel, canEdit, isDhra, busy, onSubmit, onApprove, onReturn }) {
+  const s = panel.nominationStatus;
+  const tone = s === 'Approved' ? 'var(--color-accent)' : s === 'Returned' ? 'var(--color-danger)' : s === 'Submitted' ? 'var(--color-warning)' : 'var(--color-border)';
+  return (
+    <div style={{ border: `1px solid ${tone}`, borderLeftWidth: 4, borderRadius: 'var(--radius-sm)', padding: '10px 12px', margin: '12px 0' }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <ShieldCheck size={16} /> <strong>Panel approval</strong> <span style={{ fontSize: 13 }}>{NOMINATION_TEXT[s]}</span>
+      </div>
+      <div style={{ ...hintText, marginTop: 4 }}>
+        {panel.nominationSubmittedAt && `Submitted ${when(panel.nominationSubmittedAt)}${panel.nominationSubmittedBy ? ` by ${panel.nominationSubmittedBy.name}` : ''}. `}
+        {panel.nominationDecidedAt && `${s === 'Returned' ? 'Returned' : 'Approved'} ${when(panel.nominationDecidedAt)}${panel.nominationDecidedBy ? ` by ${panel.nominationDecidedBy.name}` : ''}.`}
+        {s === 'Submitted' && panel.nominationSubmittedByYou && ' You submitted it, so another Director approves or returns it.'}
+        {s === 'Submitted' && !panel.nominationSubmittedByYou && (isDhra ? ' You can change the panel below before approving - every change is recorded.' : ' The panel can\'t be changed while it is with the DHRA.')}
+        {s === 'Approved' && ' Changing the panel now sends it back for approval.'}
+      </div>
+      {s === 'Returned' && panel.nominationReturnReason && <div style={{ fontSize: 13, marginTop: 4 }}><strong>DHRA&apos;s reason:</strong> {panel.nominationReturnReason}</div>}
+      <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+        {canEdit && ['Draft', 'Returned'].includes(s) && <Button onClick={onSubmit} loading={busy}><Send size={14} /> Submit to the DHRA for approval</Button>}
+        {isDhra && s === 'Submitted' && !panel.nominationSubmittedByYou && (
+          <>
+            <Button onClick={onApprove} loading={busy}><ShieldCheck size={14} /> Approve panel</Button>
+            <Button variant="ghost" onClick={onReturn} disabled={busy}><Undo2 size={14} /> Return to HR</Button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// The competency score for one candidate, with the signed result sheet.
+function CompetencyEntry({ row, base, onSaved, reportError }) {
+  const [open, setOpen] = useState(false);
+  const [score, setScore] = useState(row.competency ?? '');
+  const [file, setFile] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const save = async () => {
+    setBusy(true); setError('');
+    const body = new FormData();
+    body.append('score', String(score));
+    if (file) body.append('sheet', file);
+    try {
+      await staffClient.put(`${base}/rounds/${row.roundId}/competency`, body);
+      setOpen(false); setFile(null);
+      await onSaved();
+    } catch (err) {
+      setError(reportError(err, 'Could not save the competency score'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!open) {
+    return (
+      <span>
+        {row.competency != null ? <strong>{formatScore(row.competency)}</strong> : <span style={{ color: 'var(--color-danger)' }}>Not entered</span>}
+        {row.competencySheetUrl && <> · <DocumentLink url={row.competencySheetUrl} name={row.competencySheetName || 'Competency sheet'}>sheet</DocumentLink></>}
+        {' '}<button type="button" style={chipStyle(false)} onClick={() => setOpen(true)}>{row.competency != null ? 'Change' : 'Enter'}</button>
+      </span>
+    );
+  }
+  return (
+    <div style={{ display: 'grid', gap: 6, minWidth: 220 }}>
+      <Alert type="error" message={error} />
+      <input aria-label={`Competency score for ${row.candidateName}`} type="number" min={0} max={100} step={0.1} value={score} onChange={(e) => setScore(e.target.value)} style={{ ...inputStyle, width: 100 }} />
+      <input type="file" accept=".pdf,.jpg,.jpeg,.png" aria-label={`Signed competency result sheet for ${row.candidateName}`} onChange={(e) => setFile(e.target.files?.[0] || null)} style={{ fontSize: 12 }} />
+      <span style={hintText}>{row.competencySheetUrl ? 'A new sheet replaces the one on file.' : 'Attach the signed result sheet.'}</span>
+      <div style={{ display: 'flex', gap: 6 }}>
+        <Button onClick={save} loading={busy} disabled={score === '' || (!file && !row.competencySheetUrl)} style={{ padding: '4px 12px' }}>Save</Button>
+        <Button variant="ghost" onClick={() => setOpen(false)} disabled={busy} style={{ padding: '4px 12px' }}>Cancel</Button>
+      </div>
+    </div>
+  );
+}
+
+function ResultsTable({ panel, base, canRecord, onSaved, reportError }) {
+  const rows = [...panel.rounds].sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999) || new Date(a.scheduledDate) - new Date(b.scheduledDate));
+  const withCompetency = panel.competencyWeight > 0;
+  return (
+    <div style={{ overflowX: 'auto' }}>
+      <table style={{ borderCollapse: 'collapse', width: '100%' }}>
+        <thead>
+          <tr>
+            {['#', 'Candidate', 'Panel', 'Oral', ...(withCompetency ? [`Competency (${panel.competencyWeight}%)`] : []), 'Final', 'Result'].map((h) => <th key={h} style={{ ...cell, fontWeight: 600 }}>{h}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.length === 0 && <tr><td colSpan={7} style={{ ...cell, color: 'var(--color-text-muted)' }}>No interviews booked yet. Interviews booked for this vacancy are scored by the panel.</td></tr>}
+          {rows.map((r) => {
+            const pending = r.final ?? (r.oral != null ? finalScore(r.oral, r.competency, panel.competencyWeight) : null);
+            return (
+              <tr key={r.roundId}>
+                <td style={cell}>{r.rank ?? '-'}</td>
+                <td style={cell}>
+                  <strong>{r.candidateName}</strong>
+                  <span style={{ display: 'block', ...hintText }}>{when(r.scheduledDate)}</span>
+                </td>
+                <td style={cell}>
+                  {r.panelDone ? (
+                    <>
+                      {r.scores.map((s) => <span key={s.name} style={{ display: 'block' }}>{s.name}: {formatScore(s.total)}</span>)}
+                      {r.stoodDown.map((s) => <span key={s.name} style={{ display: 'block', ...hintText }}>{s.name}: stood down ({s.reason})</span>)}
+                    </>
+                  ) : (
+                    <span style={hintText}>{r.counted} of {panel.panelists.length} submitted{r.submitted.length ? ` (${r.submitted.join(', ')})` : ''}</span>
+                  )}
+                </td>
+                <td style={cell}>
+                  {formatScore(r.oral)}
+                  {r.flagged && (
+                    <span style={{ display: 'block', ...hintText, color: r.needsReview ? 'var(--color-danger)' : 'var(--color-text-muted)' }}>
+                      <AlertTriangle size={12} /> {formatScore(r.spread)} apart{r.needsReview ? ' - waiting for the chair' : `, confirmed by ${r.panelReviewedBy}`}
+                    </span>
+                  )}
+                </td>
+                {withCompetency && (
+                  <td style={cell}>
+                    {canRecord && panel.status === 'Scoring'
+                      ? <CompetencyEntry row={r} base={base} onSaved={onSaved} reportError={reportError} />
+                      : formatScore(r.competency)}
+                  </td>
+                )}
+                <td style={{ ...cell, fontWeight: 600 }}>{formatScore(pending)}</td>
+                <td style={cell}>
+                  {panel.status === 'Closed'
+                    ? (r.recommendation === 'Shortlist' ? <span style={{ color: 'var(--color-accent)' }}>Passed</span> : <span style={{ color: 'var(--color-danger)' }}>Not successful</span>)
+                    : pending != null ? (pending >= 70 ? 'Passing' : 'Below 70') : '-'}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function ExcoReport({ panel, base, vacancyId, canRecord, onChanged, reportError }) {
+  const [file, setFile] = useState(null);
+  const [reference, setReference] = useState('');
+  const [approvedOn, setApprovedOn] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const fileRef = useRef(null);
+  const print = async () => {
+    const problem = await printFromApi(staffClient, `/api/documents/vacancies/${vacancyId}/interview-report`);
+    if (problem) setError(problem);
+  };
+  const attach = async () => {
+    setBusy(true); setError('');
+    const body = new FormData();
+    body.append('document', file);
+    body.append('excoReference', reference);
+    if (approvedOn) body.append('approvedOn', approvedOn);
+    try {
+      await staffClient.post(`${base}/exco-approval`, body);
+      if (fileRef.current) fileRef.current.value = '';
+      await onChanged();
+    } catch (err) {
+      setError(reportError(err, 'Could not attach EXCO\'s approval'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div style={{ marginTop: 16, paddingTop: 12, borderTop: '1px solid var(--color-border)' }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
+        <strong>Oral interview report</strong>
+        <Button variant="secondary" onClick={print}><Printer size={14} /> Print the report</Button>
+      </div>
+      <Alert type="error" message={error} />
+      {panel.excoDocumentUrl ? (
+        <p style={{ fontSize: 13 }}>
+          <ShieldCheck size={14} color="var(--color-accent)" /> EXCO approved the report:{' '}
+          <DocumentLink url={panel.excoDocumentUrl} name={panel.excoDocumentName} style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}><FileText size={13} /> {panel.excoDocumentName}</DocumentLink>
+          {panel.excoReference && <> · {panel.excoReference}</>}
+          {panel.excoApprovedOn && <> · approved {new Date(panel.excoApprovedOn).toLocaleDateString()}</>}
+          {panel.excoUploadedBy && <span style={{ display: 'block', ...hintText }}>Attached by {panel.excoUploadedBy.name} on {new Date(panel.excoUploadedAt).toLocaleDateString()}. The merit list can now be proposed.</span>}
+        </p>
+      ) : canRecord ? (
+        <>
+          <p style={{ ...hintText, fontSize: 13 }}>Print the report for the panel to sign and EXCO to approve, then attach the signed copy. The merit list waits for it.</p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
+            <TextField label="EXCO minute (optional)" value={reference} onChange={(e) => setReference(e.target.value)} placeholder="e.g. EXCO MIN 31/2026" />
+            <TextField label="Approved on (optional)" type="date" value={approvedOn} onChange={(e) => setApprovedOn(e.target.value)} />
+          </div>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <input ref={fileRef} type="file" accept=".pdf,.jpg,.jpeg,.png" aria-label="Signed interview report" onChange={(e) => setFile(e.target.files?.[0] || null)} style={{ fontSize: 14 }} />
+            <Button onClick={attach} disabled={!file} loading={busy} loadingText="Attaching..."><Upload size={14} /> Attach EXCO&apos;s approval</Button>
+          </div>
+        </>
+      ) : <p style={hintText}>An HR officer attaches EXCO&apos;s signed approval of the report.</p>}
+    </div>
+  );
+}
+
+export default function InterviewPanel({ vacancy, staffRole, onChanged }) {
+  const confirm = useConfirm();
+  const reportError = useReportError();
+  const rank = ROLE_RANK[staffRole] || 0;
+  const canEdit = rank >= ROLE_RANK.Senior_HR_Officer;
+  const canRecord = rank >= ROLE_RANK.HR_Officer;
+  const isDhra = rank >= ROLE_RANK.Director;
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [links, setLinks] = useState([]);
+  const [returning, setReturning] = useState(false);
+
+  const base = `/api/interview-panels/vacancies/${vacancy.id}`;
+  const load = useCallback(() => staffClient.get(base).then((res) => setData(res.data))
+    .catch((err) => setError(err.response?.data?.error || 'Could not load the interview panel')), [base]);
+  useEffect(() => { load(); }, [load]);
+  // Panelists' scores arrive while HR watches.
+  useDashboardEvents(useCallback((event, payload) => {
+    if (event === 'InterviewPanelUpdated' && payload?.vacancyId === vacancy.id) load();
+  }, [load, vacancy.id]));
+
+  const run = async (request, success) => {
+    setBusy(true); setError(''); setMessage('');
+    try {
+      const res = await request();
+      if (res?.data?.panel !== undefined) setData(res.data); else await load();
+      if (success) setMessage(typeof success === 'function' ? success(res.data) : success);
+      onChanged?.();
+      return res?.data || true;
+    } catch (err) {
+      setError(reportError(err, 'That did not work - please try again'));
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!data) return error ? <Alert type="error" message={error} /> : <LoadingState label="Loading the interview panel..." />;
+  const { panel } = data;
+
+  if (!panel) {
+    return (
+      <Card accent="var(--color-primary)">
+        <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+          <ClipboardList size={22} color="var(--color-primary)" />
+          <div style={{ flex: 1, minWidth: 240 }}>
+            <strong>Interview panel</strong>
+            <p style={{ ...hintText, fontSize: 13 }}>
+              The panel scores each candidate in the system on a score sheet out of {TOTAL_MARKS}, instead of on paper. The scores are averaged, combined with
+              the competency assessment, and {data.passMark} passes; the oral interview report is generated from them.
+            </p>
+          </div>
+          {canEdit && <Button onClick={() => run(() => staffClient.post(base), 'Interview panel set up - check the score sheet and add the panelists.')} loading={busy}><ClipboardList size={16} /> Set up interview panel</Button>}
+        </div>
+        <Alert type="error" message={error} />
+      </Card>
+    );
+  }
+
+  const setup = panel.status === 'Setup';
+  const editable = canEdit && setup && (panel.nominationStatus !== 'Submitted' || (isDhra && !panel.nominationSubmittedByYou));
+  const addPanelist = async (form) => Boolean(await run(() => staffClient.post(`${base}/panelists`, form), `${form.name} added.`));
+  const removePanelist = async (p) => {
+    if (await confirm(`Remove ${p.name} from the panel?`, { title: 'Remove panelist', confirmLabel: 'Remove', danger: true })) run(() => staffClient.delete(`${base}/panelists/${p.id}`));
+  };
+  const reissue = async (p) => {
+    if (!(await confirm(`Send ${p.name} a new link? Their current link stops working.`, { title: 'New link', confirmLabel: 'Send new link' }))) return;
+    const result = await run(() => staffClient.post(`${base}/panelists/${p.id}/link`), (d) => (d.emailed ? `New link emailed to ${p.name}.` : `Couldn't email ${p.name} - share the link below.`));
+    if (result && !result.emailed) setLinks([{ name: p.name, url: result.url }]);
+  };
+  const openScoring = async () => {
+    if (!(await confirm('Open scoring? The score sheet locks, the booked interviews are given to the panel, and every panelist is emailed their private link.', { title: 'Open scoring', confirmLabel: 'Open scoring' }))) return;
+    const result = await run(() => staffClient.post(`${base}/open`), (d) => `Scoring is open for ${d.interviews} booked interview${d.interviews === 1 ? '' : 's'}.`);
+    if (result?.links) setLinks(result.links.filter((l) => !l.emailed));
+  };
+  const closePanel = async (force = false) => {
+    if (!force && !(await confirm('Close the panel? Each candidate\'s final score and result are written onto their interview: 70 or more goes to the merit list, below 70 is not successful and the candidate is told.', { title: 'Close the interview panel', confirmLabel: 'Close panel' }))) return;
+    setBusy(true); setError(''); setMessage('');
+    try {
+      const res = await staffClient.post(`${base}/close`, { force });
+      setData(res.data);
+      setMessage('The panel has closed and the results are on the interviews. Print the report for EXCO.');
+      onChanged?.();
+    } catch (err) {
+      if (err.response?.data?.code === 'SCORES_NOT_SUBMITTED') {
+        setBusy(false);
+        if (await confirm(`${err.response.data.error}. Close the panel anyway?`, { title: 'Marks not submitted', confirmLabel: 'Close panel', danger: true })) closePanel(true);
+        return;
+      }
+      setError(reportError(err, 'Could not close the panel'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const b = panel.blockers;
+  const blockers = b ? [
+    b.notScored.length && `Not scored yet: ${b.notScored.join(', ')} - or mark the interview as a no-show, or cancel it.`,
+    b.tooFew.length && `Scored by fewer than two panelists: ${b.tooFew.join(', ')}.`,
+    b.review.length && `Totals more than ${data.reviewGap} apart, waiting for the chair to confirm: ${b.review.join(', ')}.`,
+    b.competency.length && `No competency score: ${b.competency.join(', ')}.`
+  ].filter(Boolean) : [];
+
+  return (
+    <Card accent={panel.status === 'Closed' ? 'var(--color-accent)' : 'var(--color-primary)'}>
+      <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
+        <ClipboardList size={20} color="var(--color-primary)" />
+        <strong style={{ flex: 1 }}>Interview panel · {STAGE_TEXT[panel.status]}</strong>
+        {panel.status !== 'Setup' && <span style={hintText}><Lock size={12} /> Score sheet locked</span>}
+      </div>
+      <Alert type="error" message={error} />
+      <Alert type="success" message={message} />
+      {links.length > 0 && (
+        <Alert type="warning" message={<>Couldn&apos;t email {links.map((l) => l.name).join(', ')}. Share {links.length === 1 ? 'this link' : 'these links'} another way:{links.map((l) => <span key={l.name} style={{ display: 'block', wordBreak: 'break-all' }}>{l.name}: {l.url}</span>)}</>} />
+      )}
+
+      <SheetEditor criteria={panel.criteria} competencyWeight={panel.competencyWeight} editable={canEdit && setup} busy={busy}
+        onSave={(criteria, competencyWeight) => run(() => staffClient.patch(base, { criteria, competencyWeight }), 'Score sheet saved.')} />
+      <Panelists panel={panel} editable={editable} canManage={canEdit} busy={busy} internalDomains={data.internalDomains}
+        onAdd={addPanelist} onRemove={removePanelist} onReissue={reissue}
+        onChair={(p) => run(() => staffClient.patch(`${base}/panelists/${p.id}`, { isChair: true }), `${p.name} now chairs the panel.`)}
+        onSecretary={(p, on) => run(() => staffClient.patch(`${base}/panelists/${p.id}`, { isSecretary: on }), on ? `${p.name} is now the panel secretary.` : `${p.name} is no longer the secretary.`)} />
+
+      {setup && (
+        <>
+          <Nomination panel={panel} canEdit={canEdit} isDhra={isDhra} busy={busy}
+            onSubmit={async () => {
+              if (await confirm('Send the panel to the DHRA for approval? HR can\'t change it while it is with them.', { title: 'Submit for approval', confirmLabel: 'Submit' })) {
+                run(() => staffClient.post(`${base}/nomination/submit`), 'Sent to the DHRA for approval.');
+              }
+            }}
+            onApprove={async () => {
+              if (await confirm('Approve this interview panel? HR can then open scoring and the panelists get their links.', { title: 'Approve panel', confirmLabel: 'Approve' })) {
+                run(() => staffClient.post(`${base}/nomination/approve`), 'Panel approved.');
+              }
+            }}
+            onReturn={() => setReturning(true)} />
+          {canEdit && panel.nominationStatus === 'Approved' && (
+            <Button onClick={openScoring} loading={busy}>Open scoring</Button>
+          )}
+          {returning && (
+            <ReasonDialog title="Return the panel to HR" intro="HR will see your reason and can change the panel and submit it again." confirmLabel="Return"
+              onClose={() => setReturning(false)}
+              onSubmit={async (reason) => {
+                const res = await staffClient.post(`${base}/nomination/return`, { reason });
+                setData(res.data); setReturning(false); setMessage('Panel returned to HR.'); onChanged?.();
+              }} />
+          )}
+        </>
+      )}
+
+      {panel.status !== 'Setup' && (
+        <>
+          <span style={sectionLabel}>Candidates</span>
+          <p style={{ ...hintText, marginTop: 0 }}>
+            Panelists score any candidate on the list at any time - the booked time doesn&apos;t matter. Each panelist&apos;s marks show here once the whole panel has scored that candidate.
+          </p>
+          <ResultsTable panel={panel} base={base} canRecord={canRecord} onSaved={load} reportError={reportError} />
+        </>
+      )}
+
+      {panel.status === 'Scoring' && (
+        <div style={{ marginTop: 16 }}>
+          {blockers.length > 0 && <Alert type="info" message={<>Before the panel can close:<ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{blockers.map((t) => <li key={t}>{t}</li>)}</ul></>} />}
+          {canEdit && <Button onClick={() => closePanel(false)} disabled={blockers.length > 0} loading={busy}>Close the panel and record the results</Button>}
+        </div>
+      )}
+
+      {panel.status === 'Closed' && (
+        <ExcoReport panel={panel} base={base} vacancyId={vacancy.id} canRecord={canRecord} onChanged={async () => { await load(); onChanged?.(); }} reportError={reportError} />
+      )}
+    </Card>
+  );
+}

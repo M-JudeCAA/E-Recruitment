@@ -283,6 +283,15 @@ export default function MeritListBoard({ vacancy, staffRole, reloadKey, onChange
             <Lock size={12} /> Offers have been made from this list, so it can no longer be re-ranked. A declined offer moves the next reserve up automatically.
           </div>
         )}
+        {/* The reserve list's retention (backend reservePoolService): reserves move up only until then. */}
+        {board.reserveListExpiresAt && (
+          <div style={{ ...hintText, marginTop: 8, display: 'flex', alignItems: 'center', gap: 6, color: board.reserveListLapsed ? 'var(--color-danger)' : undefined }}>
+            <Clock size={12} />
+            {board.reserveListLapsed
+              ? `The reserve list closed on ${new Date(board.reserveListExpiresAt).toLocaleDateString()} (${board.reservePoolMonths} months after approval) - nobody more is moved up from it, and the remaining reserves have been told their applications ended.`
+              : `Reserves can be moved up until ${new Date(board.reserveListExpiresAt).toLocaleDateString()} (${board.reservePoolMonths} months after approval). Then the reserve list closes and the remaining reserves are told.`}
+          </div>
+        )}
       </Card>
 
       {holdAboveShortlist && (

@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { ChevronLeft, ChevronRight, CheckCircle2, Circle, Paperclip, Crown, Gavel, Search, FileText, ShieldCheck, LogOut } from 'lucide-react';
+import { ChevronLeft, ChevronRight, CheckCircle2, Circle, Crown, Gavel, Search, FileText, LogOut } from 'lucide-react';
 import client, { COMMITTEE_SIGN_IN_EVENT } from '../models/panelClient';
-import { signInWithMicrosoft } from '../models/entraAuth';
 import PageHeader from '../components/PageHeader';
 import Card from '../components/Card';
 import Button from '../components/Button';
@@ -12,12 +11,9 @@ import Skeleton from '../components/Skeleton';
 import StatusBadge from '../components/StatusBadge';
 import { useConfirm } from '../components/ConfirmDialog';
 import { essentialOptions, desirableLabels, desirableValues, ratingLabel, formatPoints, BAND_LABELS, CONSENSUS_LABELS, ESSENTIAL_LABELS } from '../utils/shortlistCommittee';
-import DocumentLink from '../components/DocumentLink';
 import Pagination, { usePagination } from '../components/Pagination';
 import { Chips } from '../components/workspace/ui';
-import { experienceTotal } from '../utils/experienceYears';
-import VacancyAdvert from '../components/VacancyAdvert';
-import { orgLabel } from '../utils/orgNames';
+import { Profile, AdvertPane, CodeSignIn, MicrosoftSignIn } from '../components/panel/PanelShared';
 
 // Public page - a shortlisting committee member's private link (no account;
 // committee members are never HR staff). They rate each applicant assigned
@@ -39,8 +35,6 @@ const choice = (active) => ({
   background: active ? 'var(--color-primary)' : 'var(--color-bg)', color: active ? '#fff' : 'var(--color-text)'
 });
 
-const yearOf = (d) => (d ? new Date(d).getFullYear() : null);
-
 const FILTERS = {
   all: () => true,
   todo: (a) => !a.complete,
@@ -49,46 +43,6 @@ const FILTERS = {
   calibration: (a) => a.calibration
 };
 
-function Profile({ applicant }) {
-  const c = applicant.candidate;
-  const section = (title, items) => items.length > 0 && (
-    <div style={{ marginBottom: 12 }}>
-      <strong style={{ fontSize: 14 }}>{title}</strong>
-      <ul style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: 13 }}>{items.map((t, i) => <li key={i}>{t}</li>)}</ul>
-    </div>
-  );
-  return (
-    <Card>
-      <h3 style={{ marginTop: 0 }}>{c.fullName}</h3>
-      <p style={muted}>{c.candidateType} applicant{c.location ? ` · ${c.location}` : ''}{c.flyingHours != null ? ` · ${c.flyingHours} flying hours` : ''}</p>
-      {section('Education', (c.education || []).map((e) => `${e.qualificationLevel || e.qualificationLevelText || ''} in ${e.fieldOfStudy} - ${e.institution}${e.yearCompleted ? ` (${e.yearCompleted})` : ''}${e.cgpa ? `, CGPA ${e.cgpa}` : ''}`))}
-      {section(`Work experience${experienceTotal(c.workExperience) ? ` - ${experienceTotal(c.workExperience)}` : ''}`, (c.workExperience || []).map((w) => `${w.jobTitle}, ${w.employer} (${yearOf(w.startDate)} - ${w.endDate ? yearOf(w.endDate) : 'present'})`))}
-      {section('Exam grades', (c.examGrades || []).map((g) => `${g.level === 'OLevel' ? 'O-Level' : 'A-Level'} ${g.subject}: ${g.grade}`))}
-      {section('Certificates and licences', (c.certificates || []).map((x) => `${x.name} - ${x.issuingOrganization}`))}
-      {section('Eligibility answers', (applicant.eligibilityAnswers || []).map((q) => `${q.text}: ${typeof q.answer === 'boolean' ? (q.answer ? 'Yes' : 'No') : q.answer}`))}
-      {applicant.whyThisRole && (
-        <div style={{ marginBottom: 12 }}>
-          <strong style={{ fontSize: 14 }}>Why this role</strong>
-          <p style={{ fontSize: 13, margin: '4px 0 0', whiteSpace: 'pre-wrap' }}>{applicant.whyThisRole}</p>
-        </div>
-      )}
-      <strong style={{ fontSize: 14 }}>Documents</strong>
-      <div style={{ display: 'grid', gap: 4, marginTop: 4 }}>
-        {[...applicant.documents].sort((a, b) => (b.category === 'CV') - (a.category === 'CV')).map((d) => (
-          <DocumentLink key={d.id} url={d.fileUrl} audience="committee" name={`${c.fullName} - ${d.label || d.originalName}`} style={{ fontSize: 13, display: 'flex', gap: 6, alignItems: 'center' }}>
-            <Paperclip size={13} /> {d.category === 'CV' ? `Their CV: ${d.originalName}` : `${{ Academic: 'Academic', Evidence: 'Evidence', Other: 'Other' }[d.category] || 'Other'}: ${d.label || d.originalName}`}
-          </DocumentLink>
-        ))}
-        {applicant.coverLetterUrl && (
-          <DocumentLink url={applicant.coverLetterUrl} audience="committee" name={`${c.fullName} - Cover letter`} style={{ fontSize: 13, display: 'flex', gap: 6, alignItems: 'center' }}>
-            <Paperclip size={13} /> Cover letter
-          </DocumentLink>
-        )}
-        {applicant.documents.length === 0 && !applicant.coverLetterUrl && <span style={muted}>No documents attached.</span>}
-      </div>
-    </Card>
-  );
-}
 
 function RatingSheet({ token, applicant, points, onSaved, onNext }) {
   const scoring = applicant.scoring || 2;
@@ -414,139 +368,8 @@ function CommitteeScores({ token, scoring }) {
   );
 }
 
-// The advert, beside the applicant while rating (UAT, 3 Dec 2026: compare
-// the applicant with what was advertised). Loaded once, on first use.
-function AdvertPane({ advert, error }) {
-  if (error) return <Alert type="error" message={error} />;
-  if (!advert) return <Skeleton width="100%" height={240} radius={6} />;
-  return (
-    <Card>
-      <h3 style={{ marginTop: 0 }}>The advert</h3>
-      <VacancyAdvert {...advert} hideTitle howToApply={<React.Fragment />}
-        reportsToName={advert.reportsToPosition?.name}
-        departmentLabel={orgLabel(advert.department, ', ') || null} />
-    </Card>
-  );
-}
-
 const ADVERT_KEY = 'committee.advertShown';
 
-// The second step of a committee member's sign-in (UAT, 3 Dec 2026): the
-// link alone opens nothing until they enter a one-time code emailed to them.
-// A correct code keeps this browser signed in for 12 hours (an HttpOnly
-// cookie on the link's own path - backend committeeVerificationService.js).
-function CodeSignIn({ token, info, onSignedIn }) {
-  const [sent, setSent] = useState(Boolean(info.codeSent));
-  const [code, setCode] = useState('');
-  const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  const send = async () => {
-    setError(''); setMessage(''); setBusy(true);
-    try {
-      const res = await client.post(`/api/shortlist-panel/${token}/code`);
-      setSent(true); setCode('');
-      setMessage(`${res.data.message} It works for ${res.data.minutes === 1 ? '1 minute' : `${res.data.minutes} minutes`}, so enter it straight away - if it hasn't arrived, check your junk folder, then send a new one.`);
-    } catch (err) {
-      setError(err.response?.data?.error || 'Could not send the code');
-      if (err.response?.data?.code === 'CODE_RECENTLY_SENT') setSent(true);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const check = async (e) => {
-    e.preventDefault();
-    setError(''); setMessage(''); setBusy(true);
-    try {
-      await client.post(`/api/shortlist-panel/${token}/verify`, { code: code.trim() });
-      await onSignedIn();
-    } catch (err) {
-      setError(err.response?.data?.error || 'That did not work');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div style={{ maxWidth: 460, margin: '0 auto' }}>
-      <PageHeader title="Shortlisting committee" subtitle={info.vacancy?.jobRef ? `${info.vacancy.jobRef} ${info.vacancy.title}` : undefined} />
-      <Card>
-        <h3 style={{ marginTop: 0, display: 'flex', alignItems: 'center', gap: 8 }}><ShieldCheck size={18} /> Confirm it's you</h3>
-        <p style={{ fontSize: 14 }}>
-          Hi {info.name}. To keep applicants' details safe, this page also needs a one-time code, which we email to <strong>{info.email}</strong>.
-        </p>
-        <Alert type="error" message={error} />
-        <Alert type="success" message={message} />
-        {sent ? (
-          <form onSubmit={check}>
-            <label htmlFor="committee-code" style={{ display: 'block', fontSize: 14, fontWeight: 600, marginBottom: 6 }}>Code from the email</label>
-            <input id="committee-code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} autoFocus
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
-              style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', fontSize: 22, letterSpacing: 8, textAlign: 'center', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit' }} />
-            <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
-              <Button type="submit" disabled={code.length !== 6} loading={busy}>Open the page</Button>
-              <Button type="button" variant="ghost" onClick={send} disabled={busy}>Send a new code</Button>
-            </div>
-          </form>
-        ) : (
-          <Button onClick={send} loading={busy} loadingText="Sending...">Email me a code</Button>
-        )}
-        <p style={{ ...muted, marginTop: 12 }}>You stay signed in on this browser for 12 hours. Don't share the code or your link.</p>
-      </Card>
-    </div>
-  );
-}
-
-// A member with a UCAA address signs in with their Microsoft account (UCAA's
-// own sign-in, with its multi-factor step) instead of an emailed code. It
-// works on Internal Careers, where the sign-in page is registered - opened
-// anywhere else, the page moves there.
-function MicrosoftSignIn({ token, info, onSignedIn }) {
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const elsewhere = info.signInUrl && !info.signInUrl.startsWith(window.location.origin);
-  useEffect(() => {
-    if (elsewhere) window.location.replace(info.signInUrl);
-  }, [elsewhere, info.signInUrl]);
-
-  const signIn = async () => {
-    setError(''); setBusy(true);
-    try {
-      const idToken = await signInWithMicrosoft('candidate');
-      if (!idToken) return; // closed the window
-      await client.post(`/api/shortlist-panel/${token}/entra`, { idToken });
-      await onSignedIn();
-    } catch (err) {
-      setError(err.response?.data?.error || err.message || 'Microsoft sign-in failed');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div style={{ maxWidth: 460, margin: '0 auto' }}>
-      <PageHeader title="Shortlisting committee" subtitle={info.vacancy?.jobRef ? `${info.vacancy.jobRef} ${info.vacancy.title}` : undefined} />
-      <Card>
-        <h3 style={{ marginTop: 0, display: 'flex', alignItems: 'center', gap: 8 }}><ShieldCheck size={18} /> Sign in with your UCAA account</h3>
-        {elsewhere ? (
-          <p style={{ fontSize: 14 }}>Taking you to UCAA sign-in...</p>
-        ) : (
-          <>
-            <p style={{ fontSize: 14 }}>
-              Hi {info.name}. To keep applicants' details safe, sign in with your UCAA Microsoft account - the one for <strong>{info.email}</strong>.
-            </p>
-            <Alert type="error" message={error} />
-            <Button onClick={signIn} loading={busy} loadingText="Signing in...">Sign in with Microsoft</Button>
-            <p style={{ ...muted, marginTop: 12 }}>You stay signed in on this browser for 12 hours.</p>
-          </>
-        )}
-      </Card>
-    </div>
-  );
-}
-
 export default function ShortlistPanelAccess() {
   const { token } = useParams();
   const confirm = useConfirm();
@@ -620,8 +443,8 @@ export default function ShortlistPanelAccess() {
 
   const wide = Boolean(openId && showAdvert && !['disputes', 'advert', 'scores'].includes(tab));
   const wrap = (children) => <div style={{ maxWidth: wide ? 1440 : 1000, margin: '0 auto' }}>{children}</div>;
-  if (signIn?.method === 'microsoft') return <MicrosoftSignIn token={token} info={signIn} onSignedIn={load} />;
-  if (signIn) return <CodeSignIn token={token} info={signIn} onSignedIn={load} />;
+  if (signIn?.method === 'microsoft') return <MicrosoftSignIn apiBase={`/api/shortlist-panel/${token}`} info={signIn} onSignedIn={load} />;
+  if (signIn) return <CodeSignIn apiBase={`/api/shortlist-panel/${token}`} info={signIn} onSignedIn={load} />;
   if (error && !ctx) return wrap(<><PageHeader title="Shortlisting" /><Alert type="error" message={error} /></>);
   if (!ctx) return wrap(<><Skeleton width={260} height={22} style={{ marginBottom: 12 }} /><Skeleton width="100%" height={200} radius={6} /></>);
 
@@ -707,7 +530,7 @@ export default function ShortlistPanelAccess() {
           {!applicant ? <Skeleton width="100%" height={240} radius={6} /> : (
             <div className={`grid grid-cols-1 md:grid-cols-2 ${showAdvert ? 'xl:grid-cols-3' : ''} gap-4`} style={{ alignItems: 'start' }}>
               {showAdvert && <AdvertPane advert={advert} error={advertError} />}
-              <Profile token={token} applicant={applicant} />
+              <Profile applicant={applicant} />
               <RatingSheet token={token} applicant={applicant} points={ctx.points} onSaved={load}
                 onNext={() => (index >= 0 && index < navIds.length - 1 ? openApplicant(navIds[index + 1]) : openApplicant(null))} />
             </div>
