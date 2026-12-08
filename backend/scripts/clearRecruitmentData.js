@@ -1,6 +1,6 @@
 // Clears the recruitment data - every vacancy and everything that hangs off
 // one: applications (drafts and submitted), their documents, shortlisting
-// committees, interviews, EXCO approvals, offers, hires, bulk emails,
+// committees, interviews and interview panels, EXCO approvals, offers, hires, bulk emails,
 // advert evidence and vacancy drafts - together with the notices about
 // them and the uploaded files only they used. For a fresh start after
 // testing, e.g. before the pilot.
@@ -31,7 +31,8 @@ const { confirmProduction } = require('./lib/productionGuard');
 const TABLES = [
   ['ShortlistDecision', 'shortlistDecision'], ['ShortlistRating', 'shortlistRating'],
   ['ShortlistAssignment', 'shortlistAssignment'], ['ShortlistMember', 'shortlistMember'], ['ShortlistExercise', 'shortlistExercise'],
-  ['PanelMember', 'panelMember'], ['InterviewRound', 'interviewRound'],
+  ['InterviewScoreChange', 'interviewScoreChange'], ['InterviewScore', 'interviewScore'], ['InterviewPanelist', 'interviewPanelist'],
+  ['PanelMember', 'panelMember'], ['InterviewRound', 'interviewRound'], ['InterviewPanel', 'interviewPanel'],
   ['Hire', 'hire'], ['Offer', 'offer'], ['ApplicationDocument', 'applicationDocument'], ['Application', 'application'],
   ['ExcoShortlistApproval', 'excoShortlistApproval'], ['VacancyAdvertEvidence', 'vacancyAdvertEvidence'],
   ['BulkEmailRecipient', 'bulkEmailRecipient'], ['BulkEmail', 'bulkEmail'],

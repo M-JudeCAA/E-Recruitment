@@ -58,7 +58,10 @@ function step(kind, role, text, short, tab, extra = {}) {
 function computeProgress(vacancy, facts = {}, now = new Date()) {
   const apps = facts.applications || [];
   const exercise = facts.exercise || null;
-  const resultsDue = facts.resultsDue || 0;
+  // The vacancy's interview panel, when interviews are scored in the system.
+  const panel = facts.panel || null;
+  // While a panel is open its interviews get their results when it closes.
+  const resultsDue = panel && panel.status !== 'Closed' ? 0 : facts.resultsDue || 0;
   const posts = vacancy.positionsRequired || 1;
   const count = (...statuses) => apps.filter((a) => statuses.includes(a.status)).length;
   const offers = apps.filter((a) => a.offer).map((a) => ({ ...a.offer, app: a }));
@@ -162,7 +165,10 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
     } else if (interviewed || scheduled || resultsDue) {
       stepIndex = 4;
       stage = { label: 'Interviews', tone: 'info' };
-      if (resultsDue) {
+      if (panel?.status === 'Scoring' && scheduled) {
+        next = step('closePanel', 'Senior_HR_Officer',
+          `The interview panel is scoring ${plural(scheduled, 'candidate')}. Enter the competency scores, then close the panel once everyone is scored.`, 'interview panel', 'interviews');
+      } else if (resultsDue) {
         next = step('recordResults', 'HR_Officer',
           `${plural(resultsDue, 'interview')} held with no results recorded. Record them from the panel’s signed score sheet.`, 'record results', 'interviews');
       } else if (awaitingExco.length) {
@@ -174,6 +180,9 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
           `${plural(shortlisted.length, 'shortlisted candidate')} still to schedule.`, 'schedule interviews', 'interviews');
       } else if (scheduled) {
         next = step('interviewsBooked', null, `${plural(scheduled, 'interview')} booked.`, 'interviews', 'interviews', { who: 'Interview panel' });
+      } else if (panel && panel.status === 'Closed' && !panel.excoDocumentUrl) {
+        next = step('attachExcoReport', 'HR_Officer',
+          'The interview panel has closed. Print the interview report for EXCO and attach the signed copy - the merit list follows it.', 'EXCO report approval', 'interviews');
       } else {
         next = step('proposeMerit', 'Senior_HR_Officer',
           'Every interview has a verdict. Rank the candidates on the merit list and propose it.', 'propose merit list', 'merit');
@@ -258,9 +267,9 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
 
 /** The facts computeProgress needs, for many vacancies at once (three queries). */
 async function loadFacts(vacancyIds, now = new Date()) {
-  const byVacancy = new Map(vacancyIds.map((id) => [id, { applications: [], exercise: null, resultsDue: 0 }]));
+  const byVacancy = new Map(vacancyIds.map((id) => [id, { applications: [], exercise: null, panel: null, resultsDue: 0 }]));
   if (!vacancyIds.length) return byVacancy;
-  const [applications, exercises, dueRounds] = await Promise.all([
+  const [applications, exercises, dueRounds, panels] = await Promise.all([
     prisma.application.findMany({
       where: { vacancyId: { in: vacancyIds }, status: { not: 'Draft' } },
       select: {
@@ -277,10 +286,19 @@ async function loadFacts(vacancyIds, now = new Date()) {
       select: { vacancyId: true, status: true, nominationStatus: true, nominationSubmittedById: true, nominationSubmittedAt: true }
     }),
     prisma.interviewRound.findMany({
-      where: { status: 'Scheduled', scheduledDate: { lt: now }, application: { vacancyId: { in: vacancyIds } } },
+      // Rounds the interview panel scores aren't recorded by HR.
+      where: { status: 'Scheduled', scheduledDate: { lt: now }, panelId: null, application: { vacancyId: { in: vacancyIds } } },
       select: { application: { select: { vacancyId: true } } }
+    }),
+    prisma.interviewPanel.findMany({
+      where: { vacancyId: { in: vacancyIds } },
+      select: { vacancyId: true, status: true, excoDocumentUrl: true, nominationStatus: true }
     })
   ]);
+  for (const p of panels || []) {
+    const f = byVacancy.get(p.vacancyId);
+    if (f) f.panel = p;
+  }
   for (const a of applications || []) {
     byVacancy.get(a.vacancyId)?.applications.push({ ...a, hasRounds: (a._count?.interviewRounds || 0) > 0 });
   }

@@ -34,7 +34,8 @@ const { confirmProduction } = require('./lib/productionGuard');
 const TABLES = [
   'DelegationUsage', 'Delegation',
   'ShortlistDecision', 'ShortlistRating', 'ShortlistAssignment', 'ShortlistMember', 'ShortlistExercise',
-  'PanelMember', 'InterviewRound',
+  'InterviewScoreChange', 'InterviewScore', 'InterviewPanelist',
+  'PanelMember', 'InterviewRound', 'InterviewPanel',
   'Hire', 'Offer', 'ApplicationDocument', 'Application', 'ExcoShortlistApproval', 'VacancyAdvertEvidence',
   'RequisitionSignedCopyChange', 'BulkEmailRecipient', 'BulkEmail', 'CandidateTagging', 'CandidateTag',
   'CandidateNotification', 'VerificationToken', 'PendingCandidateRegistration', 'DataSubjectRequest', 'DataPurgeLog',
@@ -48,6 +49,7 @@ const DELEGATE = {
   ShortlistDecision: 'shortlistDecision', ShortlistRating: 'shortlistRating', ShortlistAssignment: 'shortlistAssignment',
   ShortlistMember: 'shortlistMember', ShortlistExercise: 'shortlistExercise',
   ApplicationDocument: 'applicationDocument',
+  InterviewScoreChange: 'interviewScoreChange', InterviewScore: 'interviewScore', InterviewPanelist: 'interviewPanelist', InterviewPanel: 'interviewPanel',
   PanelMember: 'panelMember', InterviewRound: 'interviewRound',
   Hire: 'hire', Offer: 'offer', Application: 'application', ExcoShortlistApproval: 'excoShortlistApproval', VacancyAdvertEvidence: 'vacancyAdvertEvidence',
   RequisitionSignedCopyChange: 'requisitionSignedCopyChange', BulkEmailRecipient: 'bulkEmailRecipient', BulkEmail: 'bulkEmail', CandidateTagging: 'candidateTagging', CandidateTag: 'candidateTag',

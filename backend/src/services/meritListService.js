@@ -1,5 +1,6 @@
 const prisma = require('../config/db');
 const { AppError } = require('../utils/errorResponse');
+const reservePool = require('./reservePoolService');
 
 // ===========================================================================
 // The post-interview merit list - step three of the selection workflow:
@@ -166,11 +167,19 @@ async function getBoard(vacancyId) {
   const lastProposal = latest(onList, 'meritProposedAt');
   const lastApproval = latest(onList.filter((a) => a.meritStatus === 'Approved'), 'meritApprovedAt');
   const locked = applications.some((a) => a.offer && ACTIVE_OFFER_STATUSES.includes(a.offer.status));
+  // The reserve list's retention (reservePoolService): reserves can be moved
+  // up only until then.
+  const reservePoolMonths = await reservePool.months();
+  const reserveListExpiresAt = state === 'Approved' && lastApproval?.meritApprovedAt
+    ? reservePool.expiresAt(lastApproval.meritApprovedAt, reservePoolMonths) : null;
 
   return {
     vacancy,
     state,
     locked,
+    reservePoolMonths,
+    reserveListExpiresAt,
+    reserveListLapsed: Boolean(reserveListExpiresAt && reserveListExpiresAt <= new Date()),
     proposedBy: lastProposal?.meritProposedBy ? { ...lastProposal.meritProposedBy, at: lastProposal.meritProposedAt } : null,
     approvedBy: state === 'Approved' && lastApproval?.meritApprovedBy
       ? { ...lastApproval.meritApprovedBy, at: lastApproval.meritApprovedAt } : null,
@@ -191,6 +200,15 @@ async function getBoard(vacancyId) {
 async function propose(vacancyId, applicationIds, applicationRankVersions, proposedById) {
   const vacancy = await prisma.vacancy.findUnique({ where: { id: vacancyId } });
   if (!vacancy) throw new AppError('Vacancy not found', 404);
+  // Interviews scored by the interview panel (8 Dec 2026): the merit list
+  // follows the panel's report, once EXCO has approved it.
+  const panel = await prisma.interviewPanel.findUnique({ where: { vacancyId }, select: { status: true, excoDocumentUrl: true } });
+  if (panel && panel.status !== 'Closed') {
+    throw new AppError('The interview panel is still scoring - close it first, then attach EXCO’s approval of its report', 409, 'PANEL_NOT_CLOSED');
+  }
+  if (panel && !panel.excoDocumentUrl) {
+    throw new AppError('Attach the interview report as EXCO approved it before proposing the merit list', 409, 'EXCO_REPORT_APPROVAL_REQUIRED');
+  }
 
   const all = await prisma.application.findMany({
     where: { vacancyId },

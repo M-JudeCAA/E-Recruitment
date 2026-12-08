@@ -155,6 +155,67 @@ ${SIGNATURE}`
 <p>{{date}}</p>`
   },
 
+  // The oral interview report (UAT, 8 Dec 2026, following UCAA's report
+  // template), generated from the interview panel's scores once the panel
+  // has closed, printed for the panel to sign and EXCO to approve.
+  interviewReport: {
+    name: 'Oral interview report',
+    description: "The interview panel’s report, from its scores in the system, for the panel to sign and EXCO to approve.",
+    placeholders: [
+      { key: "date", label: "Today’s date" },
+      { key: 'jobTitle', label: 'Job title' },
+      { key: 'jobRef', label: 'Job reference' },
+      { key: 'department', label: 'Department' },
+      { key: 'directorate', label: 'Directorate' },
+      { key: 'postingType', label: 'Advertised internally or externally' },
+      { key: 'closingDate', label: 'Application closing date' },
+      { key: 'positionsRequired', label: 'Number of positions' },
+      { key: 'shortlistingDates', label: 'When the shortlisting committee sat' },
+      { key: "excoShortlistApproval", label: "EXCO’s approval of the interview shortlist" },
+      { key: 'interviewDates', label: 'Interview date(s)' },
+      { key: 'venue', label: 'Interview venue(s)' },
+      { key: 'invited', label: 'Candidates invited' },
+      { key: 'attended', label: 'Candidates who attended' },
+      { key: 'attendanceRate', label: 'Attendance (%)' },
+      { key: 'oralWeight', label: 'Weight of the oral interview (%)' },
+      { key: 'competencyWeight', label: 'Weight of the competency assessment (%)' },
+      { key: 'passMark', label: 'Pass mark' },
+      { key: 'panelTable', label: 'The panel (a table)', block: true },
+      { key: 'criteriaTable', label: 'The score sheet (a table)', block: true },
+      { key: 'scoresTable', label: 'The results (a table)', block: true },
+      { key: 'analysis', label: 'Performance analysis (paragraphs)', block: true },
+      { key: 'reviewNotes', label: 'Results the panel reviewed (a list)', block: true },
+      { key: 'recommendations', label: 'Recommendations (a list)', block: true },
+      { key: 'signatureTable', label: 'Signatures (a table)', block: true }
+    ],
+    body: `<p style="text-align: center"><strong>ORAL INTERVIEW REPORT FOR THE POSITION OF {{jobTitle}} ({{jobRef}})</strong></p>
+<p><strong>1. Background</strong></p>
+<p>The position of {{jobTitle}} in {{department}}, {{directorate}}, was advertised {{postingType}} under reference {{jobRef}}, with applications closing on {{closingDate}}, to fill {{positionsRequired}} position(s). The shortlisting committee assessed the applications {{shortlistingDates}}, and EXCO approved the interview shortlist {{excoShortlistApproval}}. The oral interviews were held on {{interviewDates}} at {{venue}}.</p>
+<p><strong>2. The interview panel</strong></p>
+<p>The Directorate of Human Resource &amp; Administration selected the following staff to constitute the interview panel:</p>
+{{panelTable}}
+<p><strong>3. Method of assessment</strong></p>
+<p>Each panelist scored each candidate independently on the score sheet below, out of 100. A candidate's oral interview score is the average of the panelists' scores. The final score combines the oral interview ({{oralWeight}}%) with the competency assessment ({{competencyWeight}}%). A final score of {{passMark}}% or more is a pass.</p>
+{{criteriaTable}}
+<p><strong>4. Attendance</strong></p>
+<p>{{invited}} candidate(s) were invited for the oral interview and {{attended}} attended ({{attendanceRate}}%).</p>
+<p><strong>5. Results</strong></p>
+{{scoresTable}}
+<p><strong>6. Performance analysis</strong></p>
+{{analysis}}
+<p><strong>7. Observations</strong></p>
+{{reviewNotes}}
+<p>______________________________________________________________________________</p>
+<p><strong>8. Recommendations</strong></p>
+{{recommendations}}
+<p><strong>9. Signatures of the panel</strong></p>
+{{signatureTable}}
+<p><strong>10. Management consideration and approval (EXCO)</strong></p>
+<p>Approved / Not approved &nbsp; EXCO minute: ______________________ &nbsp; Date: ______________</p>
+<p>Signature: ______________________________ &nbsp; Chairperson, EXCO</p>
+<p>{{date}}</p>`
+  },
+
   // Emails HR sends to many candidates at once (bulkEmailController,
   // FR-ATS-050). `kind: 'email'` - HR can still change the subject and
   // wording for one send; each copy is filled with that candidate's details.

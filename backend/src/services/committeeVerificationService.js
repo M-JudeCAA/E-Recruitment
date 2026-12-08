@@ -30,6 +30,15 @@ const RESEND_SECONDS = 60;
 const SESSION_HOURS = 12;
 const COOKIE = 'committee_session';
 
+// Interview panelists (8 Dec 2026) sign in the same way, on their own links
+// (/api/interview-panel/<token>). The scope keeps the two apart: a code or
+// session made for one is no use on the other, even for equal row ids.
+const SCOPES = {
+  committee: { path: '/api/shortlist-panel/' },
+  interview: { path: '/api/interview-panel/' }
+};
+const pathOf = (scope) => (SCOPES[scope] || SCOPES.committee).path;
+
 const secret = () => {
   if (!process.env.JWT_SECRET) throw new Error('JWT_SECRET is not set');
   return process.env.JWT_SECRET;
@@ -43,7 +52,7 @@ function newCode() {
 
 // The stored form of a code - tied to the member, so one member's code is
 // no use on another's link.
-const codeHash = (memberId, code) => hmac(`committee-code:${memberId}:${code}`);
+const codeHash = (memberId, code, scope = 'committee') => hmac(`${scope}-code:${memberId}:${code}`);
 
 function sameHash(a, b) {
   const x = Buffer.from(String(a || ''));
@@ -52,11 +61,11 @@ function sameHash(a, b) {
 }
 
 /** { code, data } - data is what to save on the member. */
-function issueCode(member, now = new Date()) {
+function issueCode(member, now = new Date(), scope = 'committee') {
   const code = newCode();
   return {
     code,
-    data: { codeHash: codeHash(member.id, code), codeExpiresAt: new Date(now.getTime() + CODE_MINUTES * 60000), codeAttempts: 0, codeSentAt: now }
+    data: { codeHash: codeHash(member.id, code, scope), codeExpiresAt: new Date(now.getTime() + CODE_MINUTES * 60000), codeAttempts: 0, codeSentAt: now }
   };
 }
 
@@ -70,12 +79,12 @@ function resendWait(member, now = new Date()) {
  * Checks a code the member typed. Returns { ok } or { ok: false, reason:
  * 'none' | 'expired' | 'locked' | 'wrong', attemptsLeft }.
  */
-function checkCode(member, input, now = new Date()) {
+function checkCode(member, input, now = new Date(), scope = 'committee') {
   const code = String(input || '').replace(/\s+/g, '');
   if (!member.codeHash || !member.codeExpiresAt) return { ok: false, reason: 'none' };
   if (new Date(member.codeExpiresAt) <= now) return { ok: false, reason: 'expired' };
   if ((member.codeAttempts || 0) >= MAX_ATTEMPTS) return { ok: false, reason: 'locked' };
-  if (!/^\d+$/.test(code) || !sameHash(codeHash(member.id, code), member.codeHash)) {
+  if (!/^\d+$/.test(code) || !sameHash(codeHash(member.id, code, scope), member.codeHash)) {
     return { ok: false, reason: 'wrong', attemptsLeft: Math.max(0, MAX_ATTEMPTS - (member.codeAttempts || 0) - 1) };
   }
   return { ok: true };
@@ -83,9 +92,9 @@ function checkCode(member, input, now = new Date()) {
 
 // --- the session cookie ---
 
-function sessionValue(member, now = new Date()) {
+function sessionValue(member, now = new Date(), scope = 'committee') {
   const body = Buffer.from(JSON.stringify({ m: member.id, l: linkHash(member.token), e: now.getTime() + SESSION_HOURS * 3600000 })).toString('base64url');
-  return `${body}.${hmac(`committee-session:${body}`)}`;
+  return `${body}.${hmac(`${scope}-session:${body}`)}`;
 }
 
 function readCookie(req, name = COOKIE) {
@@ -99,11 +108,11 @@ function readCookie(req, name = COOKIE) {
 }
 
 /** Whether the request carries a valid session for this member and link. */
-function isVerified(req, member, now = new Date()) {
+function isVerified(req, member, now = new Date(), scope = 'committee') {
   const value = readCookie(req);
   if (!value) return false;
   const [body, sig] = value.split('.');
-  if (!body || !sig || !sameHash(hmac(`committee-session:${body}`), sig)) return false;
+  if (!body || !sig || !sameHash(hmac(`${scope}-session:${body}`), sig)) return false;
   try {
     const s = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
     return s.m === member.id && s.l === linkHash(member.token) && Number(s.e) > now.getTime();
@@ -114,9 +123,9 @@ function isVerified(req, member, now = new Date()) {
 
 const isHttps = (req) => req.secure || req.get?.('x-forwarded-proto') === 'https' || process.env.NODE_ENV === 'production';
 
-function cookieOptions(req, member, maxAgeSeconds) {
+function cookieOptions(req, member, maxAgeSeconds, scope = 'committee') {
   return [
-    `Path=/api/shortlist-panel/${encodeURIComponent(member.token)}`,
+    `Path=${pathOf(scope)}${encodeURIComponent(member.token)}`,
     'HttpOnly',
     'SameSite=Strict',
     `Max-Age=${maxAgeSeconds}`,
@@ -124,12 +133,12 @@ function cookieOptions(req, member, maxAgeSeconds) {
   ].join('; ');
 }
 
-function setSession(req, res, member, now = new Date()) {
-  res.setHeader('Set-Cookie', `${COOKIE}=${sessionValue(member, now)}; ${cookieOptions(req, member, SESSION_HOURS * 3600)}`);
+function setSession(req, res, member, now = new Date(), scope = 'committee') {
+  res.setHeader('Set-Cookie', `${COOKIE}=${sessionValue(member, now, scope)}; ${cookieOptions(req, member, SESSION_HOURS * 3600, scope)}`);
 }
 
-function clearSession(req, res, member) {
-  res.setHeader('Set-Cookie', `${COOKIE}=; ${cookieOptions(req, member, 0)}`);
+function clearSession(req, res, member, scope = 'committee') {
+  res.setHeader('Set-Cookie', `${COOKIE}=; ${cookieOptions(req, member, 0, scope)}`);
 }
 
 const isUcaaEmail = (email) => entra.internalDomains().includes(String(email || '').split('@')[1]?.toLowerCase());

@@ -6,6 +6,22 @@
 
 // code -> { title, next }: next is the "what now" line under the message.
 export const BLOCKING_ERRORS = {
+  SCORED_BY_PANEL: {
+    title: 'Scored by the interview panel',
+    next: 'This interview is scored in the system by the vacancy’s interview panel. Its result is written when HR closes the panel, on the vacancy’s Interviews tab.'
+  },
+  PANEL_NOT_CLOSED: {
+    title: 'The interview panel is still scoring',
+    next: 'Close the interview panel on the Interviews tab, print its report and attach EXCO’s approval - then propose the merit list.'
+  },
+  EXCO_REPORT_APPROVAL_REQUIRED: {
+    title: 'EXCO hasn’t approved the interview report yet',
+    next: 'Print the oral interview report on the Interviews tab, have EXCO approve it, and attach the signed copy. The merit list follows it.'
+  },
+  PANEL_NOT_READY: {
+    title: 'The interview panel can’t close yet',
+    next: 'Finish what is listed above, then close the panel.'
+  },
   SELF_APPROVAL: {
     title: 'Someone else must approve this',
     next: 'You raised or submitted this item, so another approver has to decide it. It is in their Inbox.'

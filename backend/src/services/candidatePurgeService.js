@@ -72,7 +72,7 @@ async function purgeCandidate(candidateId, { reason, requestId = null, performed
       applications: {
         include: {
           documents: true, offer: { select: { status: true } },
-          interviewRounds: { select: { scoreSheetUrl: true } }
+          interviewRounds: { select: { scoreSheetUrl: true, competencySheetUrl: true } }
         }
       }
     }
@@ -89,7 +89,7 @@ async function purgeCandidate(candidateId, { reason, requestId = null, performed
       a.cvUrl, a.coverLetterUrl, ...a.documents.map((d) => d.fileUrl),
       // The panel's signed score sheets name the candidate; the score and
       // verdict on the round stay.
-      ...a.interviewRounds.map((r) => r.scoreSheetUrl)
+      ...a.interviewRounds.flatMap((r) => [r.scoreSheetUrl, r.competencySheetUrl])
     ])
   ].filter(Boolean);
   const now = new Date();
@@ -124,7 +124,19 @@ async function purgeCandidate(candidateId, { reason, requestId = null, performed
       });
       await tx.interviewRound.updateMany({
         where: { applicationId: { in: applicationIds } },
-        data: { resultNotes: null, candidateResponseNote: null, scoreSheetUrl: null, scoreSheetName: null }
+        data: {
+          resultNotes: null, candidateResponseNote: null, scoreSheetUrl: null, scoreSheetName: null,
+          competencySheetUrl: null, competencySheetName: null, panelReviewNote: null
+        }
+      });
+      // What interview panelists wrote about them (their marks stay).
+      await tx.interviewScore.updateMany({
+        where: { interviewRound: { applicationId: { in: applicationIds } } },
+        data: { comments: Prisma.DbNull, comment: null, conflictReason: null }
+      });
+      await tx.interviewScoreChange.updateMany({
+        where: { score: { interviewRound: { applicationId: { in: applicationIds } } } },
+        data: { reason: 'Removed (candidate data erased)' }
       });
       // The education and work history copied into the audit log when they
       // applied (workflowService.captureSnapshot). The row stays, so the
