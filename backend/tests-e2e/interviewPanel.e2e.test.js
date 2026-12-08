@@ -139,7 +139,9 @@ test('panelists score in the system; closing writes the results; the merit list 
   expect(after[0].application.status).toBe('Interviewed');
   expect(after[1]).toEqual(expect.objectContaining({ oralScore: 57, score: 57.9, recommendation: 'Reject' }));
   expect(after[1].application.status).toBe('Rejected');
-  expect(await prisma.candidateNotification.count({ where: { candidateId: apps[1].candidateId, type: 'ApplicationRejected' } })).toBe(1);
+  // One notice (stored per channel - counted in-app), and none for Ann, who passed.
+  expect(await prisma.candidateNotification.count({ where: { candidateId: apps[1].candidateId, type: 'ApplicationRejected', channel: 'InApp' } })).toBe(1);
+  expect(await prisma.candidateNotification.count({ where: { candidateId: apps[0].candidateId, type: 'ApplicationRejected' } })).toBe(0);
   // The link has closed.
   expectStatus(await as(panelists[0]).get(), 410);
 
