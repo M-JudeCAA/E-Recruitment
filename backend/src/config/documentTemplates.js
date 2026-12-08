@@ -155,6 +155,66 @@ ${SIGNATURE}`
 <p>{{date}}</p>`
   },
 
+  // The shortlisting report (UAT, 8 Dec 2026 - "follow the current
+  // shortlisting and interview reporting templates"), generated from the
+  // closed shortlisting committee's ratings (documentService.shortlistingReport),
+  // printed for the committee to sign. UCAA's default wording until HR's
+  // official template replaces it here or on the Templates page.
+  shortlistingReport: {
+    name: 'Shortlisting report',
+    description: 'The shortlisting committee’s report, from its ratings in the system, for the committee to sign.',
+    placeholders: [
+      { key: "date", label: "Today’s date" },
+      { key: "jobTitle", label: "Job title" },
+      { key: "jobRef", label: "Job reference" },
+      { key: "department", label: "Department" },
+      { key: "directorate", label: "Directorate" },
+      { key: "postingType", label: "Advertised internally or externally" },
+      { key: "closingDate", label: "Application closing date" },
+      { key: "positionsRequired", label: "Number of positions" },
+      { key: "received", label: "Applications received" },
+      { key: "assessed", label: "Applicants the committee assessed" },
+      { key: "passed", label: "Applicants who passed" },
+      { key: "committeeApproved", label: "When the DHRA approved the committee" },
+      { key: "ratingDates", label: "When the committee rated the applicants" },
+      { key: "passMark", label: "Pass mark" },
+      { key: "essentialShare", label: "Points for the essential criteria" },
+      { key: "desirableShare", label: "Points for the desirable criteria" },
+      { key: "committeeTable", label: "The committee (a table)", block: true },
+      { key: "criteriaTable", label: "The assessment criteria (a table)", block: true },
+      { key: "resultsTable", label: "The results (a table)", block: true },
+      { key: "criteriaMatrix", label: "Each applicant against each criterion (a table)", block: true },
+      { key: "analysis", label: "Analysis (paragraphs)", block: true },
+      { key: "reviewNotes", label: "The joint review (a list)", block: true },
+      { key: "recommendations", label: "Recommendations (a list)", block: true },
+      { key: "signatureTable", label: "Signatures (a table)", block: true }
+    ],
+    body: `<p style="text-align: center"><strong>SHORTLISTING REPORT FOR THE POSITION OF {{jobTitle}} ({{jobRef}})</strong></p>
+<p><strong>1. Background</strong></p>
+<p>The position of {{jobTitle}} in {{department}}, {{directorate}}, was advertised {{postingType}} under reference {{jobRef}}, with applications closing on {{closingDate}}, to fill {{positionsRequired}} position(s). {{received}} application(s) were received. Each was checked against the minimum requirements of the advert when it was submitted, and {{assessed}} applicant(s) were assessed by the shortlisting committee.</p>
+<p><strong>2. The shortlisting committee</strong></p>
+<p>The Directorate of Human Resource &amp; Administration constituted the following shortlisting committee, approved by the Director Human Resource &amp; Administration {{committeeApproved}}:</p>
+{{committeeTable}}
+<p><strong>3. Method of assessment</strong></p>
+<p>The committee rated the applicants {{ratingDates}}. Each member rated the applicants independently, without seeing the other members' ratings, against the criteria below, drawn from the person specification of the job. Each essential criterion was rated Met or Not met, and the essential criteria share {{essentialShare}} points by their weight; each desirable criterion was rated from 0 (not held) to 5, and the desirable criteria share {{desirableShare}} points. Every applicant was rated by at least two members. Where the members did not agree on an essential criterion, it was settled at the committee's joint review, the chairperson ruling where the members still disagreed. A total of {{passMark}} points or more is a pass.</p>
+{{criteriaTable}}
+<p><strong>4. Results</strong></p>
+{{resultsTable}}
+<p><strong>5. Assessment against each criterion</strong></p>
+{{criteriaMatrix}}
+<p><strong>6. Analysis</strong></p>
+{{analysis}}
+<p><strong>7. The joint review</strong></p>
+{{reviewNotes}}
+<p><strong>8. Recommendations</strong></p>
+{{recommendations}}
+<p><strong>9. Signatures of the committee</strong></p>
+{{signatureTable}}
+<p><strong>10. Approval</strong></p>
+<p>Director Human Resource &amp; Administration: ______________________________ &nbsp; Date: ______________</p>
+<p>{{date}}</p>`
+  },
+
   // The oral interview report (UAT, 8 Dec 2026, following UCAA's report
   // template), generated from the interview panel's scores once the panel
   // has closed, printed for the panel to sign and EXCO to approve.
