@@ -32,7 +32,10 @@ test('reads everything HR can and the audit log, never the staff accounts; each 
   expectStatus(await api(auditorToken).get(`/api/vacancies/${vacancy.id}`), 200);
   expectStatus(await api(auditorToken).get(`/api/audit/Vacancy/${vacancy.id}`), 200);
   expectStatus(await api(auditorToken).get('/api/admin/audit/changes'), 200);
-  expectStatus(await api(auditorToken).get('/api/staff-users'), 403);
+  // The staff accounts (system administrators') are not theirs; the HR
+  // directory every Senior HR Officer reads (for delegations) is.
+  expectStatus(await api(auditorToken).get('/api/staff-users/accounts'), 403);
+  expectStatus(await api(auditorToken).get('/api/staff-users'), 200);
   // HR staff still can't open the audit log.
   expectStatus(await api(hrToken).get('/api/admin/audit/changes'), 403);
   // Access-log writes are throttled per request; give them a moment.
