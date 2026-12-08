@@ -25,6 +25,15 @@ test('a repeated identical view is recorded once per throttle window; a differen
   expect(prisma.dataAccessLog.create).toHaveBeenCalledTimes(3);
 });
 
+// Audit & QA views (middleware/auth.js) differ only by the page they opened.
+test('views of different pages are each recorded; the same page again is not', async () => {
+  const view = (path) => accessLog.record(staffReq, { action: 'Audit & QA viewed', detail: { path } });
+  await view('/api/vacancies/admin');
+  await view('/api/admin/audit/changes');
+  await view('/api/vacancies/admin');
+  expect(prisma.dataAccessLog.create).toHaveBeenCalledTimes(2);
+});
+
 test('a shortlisting committee member is recorded by name and email', async () => {
   await accessLog.record({ ip: '1.2.3.4' }, {
     action: 'Viewed an applicant (shortlisting committee)', applicationId: 12, candidateIds: [7],
