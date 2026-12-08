@@ -167,6 +167,7 @@ async function getBoard(vacancyId) {
   const lastProposal = latest(onList, 'meritProposedAt');
   const lastApproval = latest(onList.filter((a) => a.meritStatus === 'Approved'), 'meritApprovedAt');
   const locked = applications.some((a) => a.offer && ACTIVE_OFFER_STATUSES.includes(a.offer.status));
+  const excoOrder = await excoOrderFor(vacancyId);
   // The reserve list's retention (reservePoolService): reserves can be moved
   // up only until then.
   const reservePoolMonths = await reservePool.months();
@@ -186,10 +187,22 @@ async function getBoard(vacancyId) {
     entries,
     eligible,
     awaiting,
+    // EXCO changed the order of appointment on the interview report: the
+    // merit list follows it (propose refuses another order), with its reason.
+    excoOrder,
     suggestedOrder: [...entries.filter((e) => e.status === 'Interviewed'), ...eligible]
-      .sort(compareByResult).map((r) => r.applicationId)
+      .sort((a, b) => byExco(excoOrder, a) - byExco(excoOrder, b) || compareByResult(a, b)).map((r) => r.applicationId)
   };
 }
+
+// Position in EXCO's order (those it didn't place come after).
+function byExco(excoOrder, row) {
+  const i = excoOrder ? excoOrder.order.indexOf(row.applicationId) : -1;
+  return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+}
+
+// Required here: excoDecisionService reaches this file through the closure service.
+const excoOrderFor = (vacancyId) => require('./excoDecisionService').excoOrder(vacancyId);
 
 /**
  * Proposes (or re-proposes) the vacancy's merit list: applicationIds in
@@ -220,6 +233,16 @@ async function propose(vacancyId, applicationIds, applicationRankVersions, propo
 
   const byId = new Map(all.map((a) => [a.id, a]));
   const listed = applicationIds.map((id) => byId.get(id));
+  // EXCO's order of appointment, where it changed the panel's: the candidates
+  // it placed keep its order relative to each other.
+  const excoOrder = await excoOrderFor(vacancyId);
+  if (excoOrder) {
+    const placed = applicationIds.filter((id) => excoOrder.order.includes(id));
+    const expected = excoOrder.order.filter((id) => placed.includes(id));
+    if (placed.some((id, i) => id !== expected[i])) {
+      throw new AppError('EXCO set the order of appointment on the interview report - keep its order on the merit list', 409, 'EXCO_ORDER');
+    }
+  }
   if (listed.some((a) => !a)) throw new AppError('One or more application ids do not belong to this vacancy', 400);
   // Same optimistic-concurrency rule as the interview shortlist
   // (vacancyController.saveRanking): anything written since this client

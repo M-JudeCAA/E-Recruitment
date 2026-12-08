@@ -275,7 +275,15 @@ test('EXCO approves the shortlist outside the system: nobody is told or intervie
 
   // Hal was struck off: rejected and told. Fay and Gil are told they're shortlisted.
   const halApp = await prisma.application.findUnique({ where: { id: hal.applicationId } });
-  expect(halApp).toEqual(expect.objectContaining({ status: 'Rejected', rejectionReason: 'Not approved for interview by EXCO.', excoApprovalId: null }));
+  // He sees only that it was not successful, and is thanked - never that EXCO struck him off.
+  expect(halApp).toEqual(expect.objectContaining({ status: 'Rejected', rejectionReason: 'Your application was not successful on this occasion.', excoApprovalId: null }));
+  const halNotice = await prisma.candidateNotification.findFirst({ where: { candidateId: hal.candidateId, type: 'ApplicationRejected', channel: 'InApp' } });
+  expect(halNotice.message).toMatch(/^Thank you for your interest/);
+  expect(halNotice.message).not.toMatch(/EXCO|struck/i);
+  // EXCO's decision is kept.
+  expect(await prisma.excoDecision.findFirst({ where: { vacancyId: vacancy.id, report: 'Shortlisting' } })).toEqual(expect.objectContaining({
+    decision: 'ApprovedWithChanges', excoReference: 'EXCO MIN 31/2026', changes: { struckOff: [{ applicationId: hal.applicationId, candidateName: 'Hal Hamza' }] }
+  }));
   const notices = await prisma.candidateNotification.findMany({ where: { channel: 'InApp' }, select: { candidateId: true, type: true } });
   expect(notices).toEqual(expect.arrayContaining([
     { candidateId: fay.candidateId, type: 'ApplicationShortlisted' },
@@ -292,5 +300,5 @@ test('EXCO approves the shortlist outside the system: nobody is told or intervie
   expect(after.approvals[0].approved.map((a) => a.candidateName).sort()).toEqual(['Fay Fiona', 'Gil Gaba']);
   expectStatus(await api(tokens.hro).get(after.approvals[0].documentUrl), 200);
   expect((await attachExcoApproval(tokens.shro, vacancy.id)).status).toBe(422); // nobody left waiting
-  expect(await prisma.auditLog.count({ where: { entityType: 'Vacancy', entityId: vacancy.id, action: 'EXCO shortlist approval attached' } })).toBe(1);
+  expect(await prisma.auditLog.count({ where: { entityType: 'Vacancy', entityId: vacancy.id, action: 'EXCO approved the shortlisting report with changes' } })).toBe(1);
 });

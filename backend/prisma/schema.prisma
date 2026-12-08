@@ -491,6 +491,7 @@ model Vacancy {
   shortlistExercise      ShortlistExercise?
   interviewPanel         InterviewPanel?
   excoShortlistApprovals ExcoShortlistApproval[]
+  excoDecisions          ExcoDecision[]
   advertEvidence         VacancyAdvertEvidence[]
   signedCopyChanges      RequisitionSignedCopyChange[]
 
@@ -1460,6 +1461,11 @@ model InterviewPanel {
   excoApprovedOn          DateTime?
   excoUploadedAt          DateTime?
   excoUploadedById        Int?
+  // EXCO rejected the report and HR reopened the panel for it to review its
+  // scores (excoDecisionService): panelists may change any submitted marks,
+  // with a reason, until HR closes it again.
+  reopenedAt              DateTime?
+  reopenReason            String?                   @db.Text
   panelists               InterviewPanelist[]
   rounds                  InterviewRound[]
 }
@@ -1768,6 +1774,9 @@ enum SlaTaskType {
   // A vacancy's reserve list has lapsed (scripts/expireReservePool.js), to
   // the Principal HR Officers. In-app only.
   ReserveListLapsed
+  // EXCO's decision on a shortlisting or interview report was recorded
+  // (excoDecisionService), to the Principal HR Officers. In-app only.
+  ExcoDecisionRecorded
   // Not part of the SLA-escalation machinery in checkSlaEscalations.js
   // (that script's taskType loop is an explicit, separate array, not
   // derived from this enum) - reusing Notification/notify() here just for
@@ -2248,4 +2257,43 @@ model ApplicantSurvey {
 
   @@index([submittedAt])
   @@index([candidateId])
+}
+
+enum ExcoReport {
+  Shortlisting // the shortlisting report - EXCO approves the interview shortlist
+  Interview // the oral interview report - EXCO approves the appointments
+}
+
+enum ExcoDecisionOutcome {
+  Approved
+  ApprovedWithChanges // candidates struck off and/or (interview report) the order changed
+  Rejected
+}
+
+// EXCO's decision on a report (UAT, 8 Dec 2026), recorded by HR from the
+// signed minute - every decision kept, so a rejected report and its
+// resubmission both show (services/excoDecisionService.js). changes:
+// { struckOff: [{ applicationId, candidateName }], reordered: [{ applicationId,
+// candidateName, panelRank, excoRank }], reorderReason }. nextStep, after a
+// rejection: ReviseShortlist | EndRecruitment (shortlisting), ReopenPanel |
+// EndRecruitment (interview). The signed minute is the evidence.
+model ExcoDecision {
+  id                      Int                 @id @default(autoincrement())
+  vacancyId               Int
+  vacancy                 Vacancy             @relation(fields: [vacancyId], references: [id])
+  report                  ExcoReport
+  decision                ExcoDecisionOutcome
+  excoReference           String?             @db.VarChar(191)
+  decidedOn               DateTime?
+  comments                String?             @db.Text
+  changes                 Json?
+  nextStep                String?             @db.VarChar(40)
+  documentUrl             String
+  documentName            String
+  documentHash            String              @db.VarChar(64)
+  excoShortlistApprovalId Int?
+  recordedById            Int
+  recordedAt              DateTime            @default(now())
+
+  @@index([vacancyId, report])
 }

@@ -1,14 +1,14 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ClipboardList, Crown, PenLine, Trash2, Plus, Send, Link2, ShieldCheck, Undo2, Lock, Printer, Upload, FileText, AlertTriangle } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { ClipboardList, Crown, PenLine, Trash2, Plus, Send, Link2, ShieldCheck, Undo2, Lock, Printer, FileText, AlertTriangle } from 'lucide-react';
 import staffClient from '../models/staffApiClient';
 import { useDashboardEvents } from '../models/dashboardSocket';
 import Card from './Card';
 import Button from './Button';
 import Alert from './Alert';
-import TextField from './TextField';
 import LoadingState from './LoadingState';
 import DocumentLink from './DocumentLink';
 import ReasonDialog from './ReasonDialog';
+import ExcoDecisionForm, { ExcoDecisionHistory } from './ExcoDecisionForm';
 import { useConfirm } from './ConfirmDialog';
 import { useReportError } from './ErrorDialog';
 import { AddMemberForm } from './ShortlistCommittee';
@@ -229,7 +229,7 @@ function ResultsTable({ panel, base, canRecord, onSaved, reportError }) {
                 </td>
                 {withCompetency && (
                   <td style={cell}>
-                    {canRecord && panel.status === 'Scoring'
+                    {canRecord && panel.status === 'Scoring' && r.roundStatus === 'Scheduled'
                       ? <CompetencyEntry row={r} base={base} onSaved={onSaved} reportError={reportError} />
                       : formatScore(r.competency)}
                   </td>
@@ -250,28 +250,26 @@ function ResultsTable({ panel, base, canRecord, onSaved, reportError }) {
 }
 
 function ExcoReport({ panel, base, vacancyId, canRecord, onChanged, reportError }) {
-  const [file, setFile] = useState(null);
-  const [reference, setReference] = useState('');
-  const [approvedOn, setApprovedOn] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const fileRef = useRef(null);
   const print = async () => {
     const problem = await printFromApi(staffClient, `/api/documents/vacancies/${vacancyId}/interview-report`);
     if (problem) setError(problem);
   };
-  const attach = async () => {
+  // Who the panel passed, in its order - what EXCO may strike off or reorder.
+  const passed = panel.rounds
+    .filter((r) => r.recommendation === 'Shortlist' && r.applicationStatus === 'Interviewed')
+    .sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999))
+    .map((r) => ({ applicationId: r.applicationId, candidateName: r.candidateName }));
+  const record = async (body) => {
     setBusy(true); setError('');
-    const body = new FormData();
-    body.append('document', file);
-    body.append('excoReference', reference);
-    if (approvedOn) body.append('approvedOn', approvedOn);
     try {
-      await staffClient.post(`${base}/exco-approval`, body);
-      if (fileRef.current) fileRef.current.value = '';
+      await staffClient.post(`${base}/exco-decision`, body);
       await onChanged();
+      return true;
     } catch (err) {
-      setError(reportError(err, 'Could not attach EXCO\'s approval'));
+      setError(reportError(err, 'Could not record EXCO\u2019s decision'));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -289,21 +287,15 @@ function ExcoReport({ panel, base, vacancyId, canRecord, onChanged, reportError 
           <DocumentLink url={panel.excoDocumentUrl} name={panel.excoDocumentName} style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}><FileText size={13} /> {panel.excoDocumentName}</DocumentLink>
           {panel.excoReference && <> · {panel.excoReference}</>}
           {panel.excoApprovedOn && <> · approved {new Date(panel.excoApprovedOn).toLocaleDateString()}</>}
-          {panel.excoUploadedBy && <span style={{ display: 'block', ...hintText }}>Attached by {panel.excoUploadedBy.name} on {new Date(panel.excoUploadedAt).toLocaleDateString()}. The merit list can now be proposed.</span>}
+          {panel.excoUploadedBy && <span style={{ display: 'block', ...hintText }}>Recorded by {panel.excoUploadedBy.name} on {new Date(panel.excoUploadedAt).toLocaleDateString()}. The merit list can now be proposed.</span>}
         </p>
       ) : canRecord ? (
         <>
-          <p style={{ ...hintText, fontSize: 13 }}>Print the report for the panel to sign and EXCO to approve, then attach the signed copy. The merit list waits for it.</p>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
-            <TextField label="EXCO minute (optional)" value={reference} onChange={(e) => setReference(e.target.value)} placeholder="e.g. EXCO MIN 31/2026" />
-            <TextField label="Approved on (optional)" type="date" value={approvedOn} onChange={(e) => setApprovedOn(e.target.value)} />
-          </div>
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-            <input ref={fileRef} type="file" accept=".pdf,.jpg,.jpeg,.png" aria-label="Signed interview report" onChange={(e) => setFile(e.target.files?.[0] || null)} style={{ fontSize: 14 }} />
-            <Button onClick={attach} disabled={!file} loading={busy} loadingText="Attaching..."><Upload size={14} /> Attach EXCO&apos;s approval</Button>
-          </div>
+          <p style={{ ...hintText, fontSize: 13 }}>Print the report for the panel to sign and EXCO to decide on, then record EXCO&apos;s decision with the signed minute. The merit list waits for its approval.</p>
+          <ExcoDecisionForm report="Interview" candidates={passed} allowReorder nextSteps={['ReopenPanel', 'EndRecruitment']} onSubmit={record} busy={busy} />
         </>
-      ) : <p style={hintText}>An HR officer attaches EXCO&apos;s signed approval of the report.</p>}
+      ) : <p style={hintText}>An HR officer records EXCO&apos;s decision on the report.</p>}
+      <ExcoDecisionHistory decisions={panel.excoDecisions} />
     </div>
   );
 }
@@ -421,6 +413,9 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged }) {
       </div>
       <Alert type="error" message={error} />
       <Alert type="success" message={message} />
+      {panel.reopenedAt && panel.status === 'Scoring' && (
+        <Alert type="warning" message={`EXCO sent the interview report back for the panel to review its scores: "${panel.reopenReason || ''}". The panelists can change their marks, with reasons; close the panel again when the review is done.`} />
+      )}
       {links.length > 0 && (
         <Alert type="warning" message={<>Couldn&apos;t email {links.map((l) => l.name).join(', ')}. Share {links.length === 1 ? 'this link' : 'these links'} another way:{links.map((l) => <span key={l.name} style={{ display: 'block', wordBreak: 'break-all' }}>{l.name}: {l.url}</span>)}</>} />
       )}

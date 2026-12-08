@@ -135,6 +135,7 @@ const ACTIONS = {
   'PUT /api/interview-panels/vacancies/:vacancyId/rounds/:roundId/competency': 'Competency assessment score recorded',
   'POST /api/interview-panels/vacancies/:vacancyId/close': 'Interview panel closed',
   'POST /api/interview-panels/vacancies/:vacancyId/exco-approval': 'EXCO approval of the interview report attached',
+  'POST /api/interview-panels/vacancies/:vacancyId/exco-decision': 'EXCO decision on the interview report recorded',
   'POST /api/interview-panel/:token/code': 'Interview panelist asked for a sign-in code',
   'POST /api/interview-panel/:token/verify': 'Interview panelist entered a sign-in code',
   'POST /api/interview-panel/:token/entra': 'Interview panelist signed in with Microsoft',

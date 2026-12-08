@@ -1,19 +1,22 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Printer, Upload, FileText, Gavel } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Printer, FileText, Gavel } from 'lucide-react';
 import staffClient from '../models/staffApiClient';
 import { printFromApi } from '../utils/printDocument';
 import Card from './Card';
 import Button from './Button';
 import Alert from './Alert';
-import TextField from './TextField';
+import ExcoDecisionForm, { ExcoDecisionHistory } from './ExcoDecisionForm';
 import { hintText, sectionLabel } from './interviews/formStyles';
 import DocumentLink from './DocumentLink';
 
-// EXCO approves the interview shortlist outside the system. Once a
-// Principal HR Officer has approved it here, HR prints it for EXCO, then
-// attaches the signed copy - ticking anyone EXCO struck off. Candidates are
-// told (shortlisted, or not successful) only then, and no first interview
-// can be booked before (backend excoShortlistController).
+// EXCO decides on the interview shortlist outside the system. Once a
+// Principal HR Officer has approved it here, HR prints the shortlisting
+// report for EXCO (the one-page sheet where no committee ran) and records
+// EXCO's decision from the signed minute (ExcoDecisionForm): approved, with
+// candidates struck off, or rejected - back to HR to propose again, or the
+// recruitment ended. Candidates are told (shortlisted, or not successful -
+// never that EXCO struck them off) only then, and no first interview can be
+// booked before (backend excoShortlistController).
 
 const ROLE_RANK = { HR_Officer: 1, Senior_HR_Officer: 2, Principal_HR_Officer: 3, Manager: 4, Director: 5 };
 export default function ExcoShortlistPanel({ vacancyId, staffRole, onChanged }) {
@@ -22,11 +25,6 @@ export default function ExcoShortlistPanel({ vacancyId, staffRole, onChanged }) 
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
-  const [file, setFile] = useState(null);
-  const [reference, setReference] = useState('');
-  const [approvedOn, setApprovedOn] = useState('');
-  const [struck, setStruck] = useState([]);
-  const fileRef = useRef(null);
 
   const load = useCallback(() => {
     staffClient.get(`/api/vacancies/${vacancyId}/exco-shortlist`)
@@ -35,33 +33,32 @@ export default function ExcoShortlistPanel({ vacancyId, staffRole, onChanged }) 
   }, [vacancyId]);
   useEffect(() => { load(); }, [load]);
 
-  if (!data || (data.awaiting.length === 0 && data.approvals.length === 0)) {
+  if (!data || (data.awaiting.length === 0 && data.approvals.length === 0 && !data.decisions?.length)) {
     return error ? <Alert type="error" message={error} /> : null;
   }
 
-  // The sheet comes from the "Interview shortlist for EXCO" document template.
+  // EXCO receives the shortlisting report where a committee ran; else the one-page sheet.
   const print = async () => {
-    const problem = await printFromApi(staffClient, `/api/documents/vacancies/${vacancyId}/exco-shortlist`);
+    const problem = await printFromApi(staffClient, `/api/documents/vacancies/${vacancyId}/${data.hasCommitteeReport ? 'shortlisting-report' : 'exco-shortlist'}`);
     if (problem) setError(problem);
   };
 
-  const attach = async () => {
-    if (!file) { setError('Choose the scan of the shortlist as EXCO signed it'); return; }
+  const record = async (body) => {
     setBusy(true); setError(''); setNotice('');
-    const body = new FormData();
-    body.append('document', file);
-    body.append('excoReference', reference);
-    if (approvedOn) body.append('approvedOn', approvedOn);
-    body.append('struckOff', JSON.stringify(struck));
     try {
       const res = await staffClient.post(`/api/vacancies/${vacancyId}/exco-shortlist`, body);
-      setNotice(`EXCO approval attached: ${res.data.approved} approved for interview${res.data.struckOff ? `, ${res.data.struckOff} struck off and told` : ''}. The shortlisted candidates have been told, and their interviews can now be scheduled.`);
-      setFile(null); setReference(''); setApprovedOn(''); setStruck([]);
-      if (fileRef.current) fileRef.current.value = '';
+      const d = res.data;
+      setNotice(d.decision === 'Rejected'
+        ? (d.nextStep === 'EndRecruitment'
+          ? 'EXCO’s rejection is recorded and the recruitment has been ended - the applicants have been told. The vacancy can now be readvertised.'
+          : 'EXCO’s rejection is recorded. The shortlist is back under review - propose a new one on the Committee tab.')
+        : `EXCO’s decision is recorded: ${d.approved} approved for interview${d.struckOff ? `, ${d.struckOff} not taken forward and told` : ''}. The shortlisted candidates have been told, and their interviews can now be scheduled.`);
       load();
       onChanged?.();
+      return true;
     } catch (err) {
-      setError(err.response?.data?.error || 'Could not attach the EXCO approval');
+      setError(err.response?.data?.error || 'Could not record EXCO’s decision');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -72,13 +69,13 @@ export default function ExcoShortlistPanel({ vacancyId, staffRole, onChanged }) 
       <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', flexWrap: 'wrap' }}>
         <Gavel size={20} color="var(--color-primary)" />
         <div style={{ flex: 1, minWidth: 240 }}>
-          <strong>EXCO approval of the interview shortlist</strong>
+          <strong>EXCO&apos;s decision on the interview shortlist</strong>
           {data.awaiting.length > 0 ? (
             <p style={{ ...hintText, fontSize: 13, margin: '4px 0 0' }}>
-              {data.awaiting.length} candidate{data.awaiting.length === 1 ? ' is' : 's are'} waiting for EXCO. Print the shortlist, have EXCO sign it, then attach the
-              signed copy here. Until then they aren't told they're shortlisted and can't be scheduled.
+              {data.awaiting.length} candidate{data.awaiting.length === 1 ? ' is' : 's are'} waiting for EXCO. Print the {data.hasCommitteeReport ? 'shortlisting report' : 'shortlist'} for EXCO, then
+              record EXCO&apos;s decision with the signed minute. Until then they aren&apos;t told they&apos;re shortlisted and can&apos;t be scheduled.
             </p>
-          ) : <p style={{ ...hintText, fontSize: 13, margin: '4px 0 0' }}>Everyone on the shortlist has been through EXCO.</p>}
+          ) : <p style={{ ...hintText, fontSize: 13, margin: '4px 0 0' }}>Nobody is waiting for EXCO.</p>}
         </div>
         {data.awaiting.length > 0 && <Button variant="secondary" onClick={print}><Printer size={14} /> Print for EXCO</Button>}
       </div>
@@ -86,32 +83,14 @@ export default function ExcoShortlistPanel({ vacancyId, staffRole, onChanged }) 
       <Alert type="success" message={notice} />
 
       {data.awaiting.length > 0 && canAttach && (
-        <div style={{ marginTop: 12 }}>
-          <span style={sectionLabel}>Struck off by EXCO? Tick them - they are rejected and told.</span>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 16px', marginBottom: 10 }}>
-            {data.awaiting.map((a) => (
-              <label key={a.applicationId} style={{ fontSize: 14, display: 'flex', gap: 6, alignItems: 'center' }}>
-                <input type="checkbox" checked={struck.includes(a.applicationId)}
-                  onChange={(e) => setStruck(e.target.checked ? [...struck, a.applicationId] : struck.filter((id) => id !== a.applicationId))} />
-                {a.candidateName}
-              </label>
-            ))}
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
-            <TextField label="EXCO minute (optional)" value={reference} onChange={(e) => setReference(e.target.value)} placeholder="e.g. EXCO MIN 31/2026" />
-            <TextField label="Approved on (optional)" type="date" value={approvedOn} onChange={(e) => setApprovedOn(e.target.value)} />
-          </div>
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-            <input ref={fileRef} type="file" accept=".pdf,.jpg,.jpeg,.png,.doc,.docx" aria-label="Signed shortlist" onChange={(e) => setFile(e.target.files?.[0] || null)} style={{ fontSize: 14 }} />
-            <Button onClick={attach} loading={busy} loadingText="Attaching..."><Upload size={14} /> Attach signed shortlist</Button>
-          </div>
-        </div>
+        <ExcoDecisionForm report="Shortlisting" candidates={data.awaiting.map((a) => ({ applicationId: a.applicationId, candidateName: a.candidateName }))}
+          nextSteps={['ReviseShortlist', 'EndRecruitment']} onSubmit={record} busy={busy} />
       )}
-      {data.awaiting.length > 0 && !canAttach && <p style={{ ...hintText, marginTop: 8 }}>An HR officer attaches the signed copy.</p>}
+      {data.awaiting.length > 0 && !canAttach && <p style={{ ...hintText, marginTop: 8 }}>An HR officer records EXCO&apos;s decision.</p>}
 
       {data.approvals.length > 0 && (
         <div style={{ marginTop: 12 }}>
-          <span style={sectionLabel}>Attached</span>
+          <span style={sectionLabel}>Approved for interview</span>
           {data.approvals.map((a) => (
             <div key={a.id} style={{ fontSize: 13, padding: '6px 0', borderTop: '1px solid var(--color-border)' }}>
               <DocumentLink url={a.documentUrl} name={a.documentName} style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
@@ -120,13 +99,14 @@ export default function ExcoShortlistPanel({ vacancyId, staffRole, onChanged }) 
               {a.excoReference && <> &middot; {a.excoReference}</>}
               {a.approvedOn && <> &middot; approved {new Date(a.approvedOn).toLocaleDateString()}</>}
               <div style={hintText}>
-                {a.approved.length} approved{a.struckOff.length ? `, struck off: ${a.struckOff.map((s) => s.candidateName).join(', ')}` : ''}
+                {a.approved.length} approved{a.struckOff.length ? `, struck off: ${a.struckOff.map((x) => x.candidateName).join(', ')}` : ''}
                 {' '}&middot; attached by {a.uploadedBy?.name} on {new Date(a.uploadedAt).toLocaleDateString()}
               </div>
             </div>
           ))}
         </div>
       )}
+      <ExcoDecisionHistory decisions={data.decisions} />
     </Card>
   );
 }

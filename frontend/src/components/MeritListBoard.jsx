@@ -284,6 +284,13 @@ export default function MeritListBoard({ vacancy, staffRole, reloadKey, onChange
           </div>
         )}
         {/* The reserve list's retention (backend reservePoolService): reserves move up only until then. */}
+        {/* EXCO changed the order of appointment on the interview report (backend excoDecisionService). */}
+        {board.excoOrder && (
+          <div style={{ ...hintText, marginTop: 8, display: 'flex', alignItems: 'flex-start', gap: 6 }}>
+            <Award size={12} style={{ marginTop: 2 }} />
+            <span>EXCO set the order of appointment{board.excoOrder.excoReference ? ` (${board.excoOrder.excoReference})` : ''} - the list keeps it.{board.excoOrder.reason ? ` EXCO's reason: ${board.excoOrder.reason}` : ''}</span>
+          </div>
+        )}
         {board.reserveListExpiresAt && (
           <div style={{ ...hintText, marginTop: 8, display: 'flex', alignItems: 'center', gap: 6, color: board.reserveListLapsed ? 'var(--color-danger)' : undefined }}>
             <Clock size={12} />

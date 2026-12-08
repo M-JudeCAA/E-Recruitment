@@ -6,6 +6,10 @@
 
 // code -> { title, next }: next is the "what now" line under the message.
 export const BLOCKING_ERRORS = {
+  EXCO_ORDER: {
+    title: 'EXCO set the order of appointment',
+    next: 'EXCO changed the order on the interview report. Keep the candidates it placed in its order on the merit list.'
+  },
   READ_ONLY: {
     title: 'Read-only access',
     next: 'Your Audit & QA account can see everything but not change anything. Ask HR to make the change.'
