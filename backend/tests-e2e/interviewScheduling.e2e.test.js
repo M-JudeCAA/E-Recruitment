@@ -300,5 +300,5 @@ test('EXCO approves the shortlist outside the system: nobody is told or intervie
   expect(after.approvals[0].approved.map((a) => a.candidateName).sort()).toEqual(['Fay Fiona', 'Gil Gaba']);
   expectStatus(await api(tokens.hro).get(after.approvals[0].documentUrl), 200);
   expect((await attachExcoApproval(tokens.shro, vacancy.id)).status).toBe(422); // nobody left waiting
-  expect(await prisma.auditLog.count({ where: { entityType: 'Vacancy', entityId: vacancy.id, action: 'EXCO shortlist approval attached' } })).toBe(1);
+  expect(await prisma.auditLog.count({ where: { entityType: 'Vacancy', entityId: vacancy.id, action: 'EXCO approved the shortlisting report with changes' } })).toBe(1);
 });
