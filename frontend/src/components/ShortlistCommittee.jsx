@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Users, Crown, Trash2, Plus, Send, Link2, ChevronDown, ChevronUp, Gavel, Lock, ListChecks, ShieldCheck, Undo2, PenLine } from 'lucide-react';
+import { Users, Crown, Trash2, Plus, Send, Link2, ChevronDown, ChevronUp, Gavel, Lock, ListChecks, ShieldCheck, Undo2, PenLine, Printer } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import staffClient from '../models/staffApiClient';
 import Card from './Card';
@@ -13,6 +13,7 @@ import { useReportError } from './ErrorDialog';
 import DirectoryPersonField from './DirectoryPersonField';
 import { searchDirectory } from '../models/directorySearch';
 import ReasonDialog from './ReasonDialog';
+import { printFromApi } from '../utils/printDocument';
 import { inputStyle, sectionLabel, hintText, chipStyle } from './interviews/formStyles';
 import { BAND_LABELS, CONSENSUS_LABELS, QUALIFIED_BANDS, STAGE_LABELS, PASS_MARK, ratingLabel, sheetPoints, formatPoints } from '../utils/shortlistCommittee';
 
@@ -457,7 +458,8 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
   }
 
   const stage = exercise.status;
-  const qualified = (exercise.results || []).filter((r) => ['Unanimous', 'Majority'].includes(r.band)).length;
+  // Passed (scoring 2), or Unanimous/Majority on exercises scored before 3 Dec 2026.
+  const qualified = (exercise.results || []).filter((r) => QUALIFIED_BANDS.includes(r.band)).length;
 
   const saveCriteria = (criteria) => run(() => staffClient.patch(base, { criteria }), 'Assessment sheet saved.');
   const addMember = async (form) => Boolean(await run(() => staffClient.post(`${base}/members`, form), `${form.name} added.`));
@@ -649,6 +651,15 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
             <Button onClick={closeExercise} loading={busy} disabled={exercise.disputedCount > 0}>
               <Gavel size={16} /> Close exercise
             </Button>
+          )}
+          {stage === 'Closed' && (
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', margin: '4px 0 12px' }}>
+              <Button variant="secondary" onClick={async () => {
+                const problem = await printFromApi(staffClient, `/api/documents/vacancies/${vacancy.id}/shortlisting-report`);
+                if (problem) setError(problem);
+              }}><Printer size={14} /> Print the shortlisting report</Button>
+              <span style={hintText}>The committee, the criteria, each applicant's points and the recommendation - for the committee to sign. Its wording is on the Templates page.</span>
+            </div>
           )}
           {stage === 'Closed' && (
             <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>

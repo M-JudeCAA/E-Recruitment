@@ -259,6 +259,111 @@ async function interviewReport(vacancyId) {
   };
 }
 
+// The shortlisting report, from the closed shortlisting committee's ratings
+// (shortlistCommitteeController.computeRanking - the same ranking the
+// committee closed with). Exercises scored before 3 Dec 2026 (scoring 1)
+// show their band and score instead of the essential/desirable points.
+async function shortlistingReport(vacancyId) {
+  // Required here: the committee's controller is only needed for this report.
+  const { computeRanking, PAST_SHORTLIST } = require('../controllers/shortlistCommitteeController');
+  const committeeModel = require('../models/shortlistCommitteeModel');
+  const committee = require('./shortlistCommitteeService');
+  const vacancy = await prisma.vacancy.findUnique({ where: { id: vacancyId }, include: { department: { include: { directorate: true } } } });
+  if (!vacancy) throw new AppError('Vacancy not found', 404);
+  const exercise = await committeeModel.findExerciseByVacancy(vacancyId);
+  if (!exercise) throw new AppError('This vacancy has no shortlisting committee', 404);
+  if (exercise.status !== 'Closed') throw new AppError('The report is ready once the shortlisting committee has closed', 422);
+
+  const scoring = exercise.scoring || committee.SCORING;
+  const v2 = scoring >= 2;
+  const criteria = Array.isArray(exercise.criteria) ? exercise.criteria : [];
+  const points = v2 ? committee.sheetPoints(criteria).points : {};
+  const [{ rows }, received, shortlisted, changes] = await Promise.all([
+    computeRanking(exercise),
+    prisma.application.count({ where: { vacancyId, status: { not: 'Draft' } } }),
+    prisma.application.findMany({
+      where: { vacancyId, committeeRank: { not: null }, status: { in: ['ShortlistProposed', ...PAST_SHORTLIST] } },
+      select: { id: true, committeeRank: true, candidate: { select: { fullName: true } } },
+      orderBy: [{ committeeRank: 'asc' }, { id: 'asc' }]
+    }),
+    v2 ? committeeModel.findRatingChanges(exercise.id) : []
+  ]);
+  const ranked = [...rows].sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9));
+  const passedRows = ranked.filter((r) => (v2 ? r.band === 'Passed' : committee.QUALIFIED_BANDS.includes(r.band)));
+  const nameOf = new Map(ranked.map((r) => [r.applicationId, r.candidateName]));
+  const criterionLabel = new Map(criteria.map((c) => [c.id, c.label]));
+  const roleOf = (m) => (m.isChair ? 'Chairperson' : m.isSecretary ? 'Secretary' : 'Member');
+  const BAND = { Passed: 'Passed', Failed: 'Not successful', Disputed: 'Disputed', Unanimous: 'Qualified (unanimous)', Majority: 'Qualified (majority)', NotQualified: 'Not qualified' };
+
+  const members = exercise.members || [];
+  const committeeTable = '<table><thead><tr><th>#</th><th>Name</th><th>Role</th></tr></thead><tbody>'
+    + members.map((m, i) => `<tr><td>${i + 1}</td><td>${e(m.name)}${m.externalReason ? ' (from outside UCAA)' : ''}</td><td>${roleOf(m)}</td></tr>`).join('')
+    + '</tbody></table>';
+  const criteriaTable = `<table><thead><tr><th>#</th><th>Criterion</th><th>Type</th>${v2 ? '<th>Points</th>' : '<th>Weight</th>'}</tr></thead><tbody>`
+    + criteria.map((c, i) => `<tr><td>C${i + 1}</td><td>${e(c.label)}</td><td>${c.kind}</td><td>${v2 ? fmt(points[c.id]) : e(c.weight)}</td></tr>`).join('')
+    + (v2 ? `<tr><td></td><td><strong>Total</strong></td><td></td><td><strong>${committee.ESSENTIAL_SHARE + committee.DESIRABLE_SHARE}</strong></td></tr>` : '')
+    + '</tbody></table>';
+  const resultsTable = v2
+    ? '<table><thead><tr><th>Rank</th><th>Applicant</th><th>Essential (of 70)</th><th>Desirable (of 30)</th><th>Total</th><th>Result</th></tr></thead><tbody>'
+      + ranked.map((r) => `<tr><td>${r.rank ?? '-'}</td><td>${e(r.candidateName)}</td><td>${fmt(r.essentialPoints)}</td><td>${fmt(r.desirablePoints)}</td>`
+        + `<td><strong>${fmt(r.score)}</strong></td><td>${BAND[r.band] || e(r.band)}${r.consensus === 'Ruled' ? ' (chair ruled)' : ''}</td></tr>`).join('')
+      + '</tbody></table>'
+    : '<table><thead><tr><th>Rank</th><th>Applicant</th><th>Score</th><th>Result</th></tr></thead><tbody>'
+      + ranked.map((r) => `<tr><td>${r.rank ?? '-'}</td><td>${e(r.candidateName)}</td><td>${fmt(r.score)}</td><td>${BAND[r.band] || e(r.band)}</td></tr>`).join('')
+      + '</tbody></table>';
+  const cellFor = (r, c) => {
+    const result = (r.criteria || []).find((x) => x.id === c.id);
+    if (!result) return '-';
+    if (c.kind === 'Essential') return { Met: 'Met', NotMet: 'Not met', Partly: 'Partly', Disputed: 'Disputed' }[result.outcome] || e(result.outcome);
+    return result.average == null ? '-' : fmt(result.average);
+  };
+  const criteriaMatrix = `<table><thead><tr><th>Applicant</th>${criteria.map((c, i) => `<th>C${i + 1}</th>`).join('')}</tr></thead><tbody>`
+    + ranked.map((r) => `<tr><td>${e(r.candidateName)}</td>${criteria.map((c) => `<td>${cellFor(r, c)}</td>`).join('')}</tr>`).join('')
+    + `</tbody></table><p>C1, C2 ... are the criteria in section 3. Essential criteria: the committee's finding. Desirable criteria: the members' average rating (0-5).</p>`;
+
+  const conflicts = ranked.reduce((n, r) => n + (r.raters || []).filter((x) => x.conflict).length, 0);
+  const analysis = [`<p>${passedRows.length} of the ${ranked.length} applicant(s) assessed ${v2 ? `scored ${committee.PASS_MARK} points or more` : 'qualified'}; ${ranked.length - passedRows.length} did not.</p>`];
+  if (v2 && passedRows[0]) {
+    analysis.push(`<p>The highest total was ${fmt(passedRows[0].score)} points (${e(passedRows[0].candidateName)})`
+      + `${passedRows.length > 1 ? `, and the lowest pass ${fmt(passedRows[passedRows.length - 1].score)} points (${e(passedRows[passedRows.length - 1].candidateName)})` : ''}.</p>`);
+  }
+  if (conflicts) analysis.push(`<p>Members declared a conflict of interest ${conflicts} time(s); they did not rate those applicants.</p>`);
+
+  const decisions = exercise.decisions || [];
+  const notes = [
+    ...(changes || []).map((h) => `${e(h.memberName)} changed their rating of ${e(nameOf.get(h.assignment.applicationId) || 'an applicant')} on "${e(criterionLabel.get(h.criterionId) || h.criterionId)}" `
+      + `from ${h.fromValue === 2 ? 'Met' : 'Not met'} to ${h.toValue === 2 ? 'Met' : 'Not met'}: ${e(h.reason)}`),
+    ...decisions.map((d) => `The chair (${e(d.decidedByName)}) ruled "${e(criterionLabel.get(d.criterionId) || d.criterionId)}" ${d.outcome === 'Met' ? 'met' : 'not met'} for `
+      + `${e(nameOf.get(d.applicationId) || 'an applicant')}: ${e(d.reason)}`)
+  ];
+  const reviewNotes = notes.length ? `<ul>${notes.map((t) => `<li>${t}</li>`).join('')}</ul>` : '<p>The members agreed on every essential criterion; nothing needed the joint review.</p>';
+
+  const recs = shortlisted.length
+    ? [`That the following ${shortlisted.length} applicant(s), taken in order from the top of the committee's ranking, be invited for interview: `
+      + `${shortlisted.map((a) => `${e(a.candidate.fullName)} (rank ${a.committeeRank})`).join(', ')}.`]
+    : passedRows.length
+      ? [`That the interview shortlist be taken in order from the ${passedRows.length} applicant(s) who passed, as ranked above.`]
+      : [`That the position of ${e(vacancy.title)} be re-advertised, as no applicant passed.`];
+  const recommendations = `<ol>${recs.map((t) => `<li>${t}</li>`).join('')}</ol>`;
+  const signatureTable = '<table><thead><tr><th>Name</th><th>Role</th><th>Signature</th><th>Date</th></tr></thead><tbody>'
+    + members.map((m) => `<tr><td>${e(m.name)}</td><td>${roleOf(m)}</td><td>&nbsp;<br><br></td><td>&nbsp;</td></tr>`).join('')
+    + '</tbody></table>';
+
+  return {
+    ...(await templates.render('shortlistingReport', {
+      date: longDate(new Date()), jobTitle: vacancy.title, jobRef: vacancy.jobRef, department: vacancy.department?.name,
+      directorate: vacancy.department?.directorate?.name || 'UCAA', postingType: vacancy.postingType === 'Internal' ? 'internally' : 'externally',
+      closingDate: longDate(vacancy.deadline), positionsRequired: vacancy.positionsRequired,
+      received, assessed: ranked.length, passed: passedRows.length,
+      committeeApproved: exercise.nominationDecidedAt ? `on ${longDate(exercise.nominationDecidedAt)}` : '',
+      ratingDates: exercise.ratingOpenedAt ? `from ${dateRange([exercise.ratingOpenedAt, exercise.closedAt])}` : '',
+      passMark: committee.PASS_MARK, essentialShare: committee.ESSENTIAL_SHARE, desirableShare: committee.DESIRABLE_SHARE,
+      committeeTable, criteriaTable, resultsTable, criteriaMatrix, analysis: analysis.join(''), reviewNotes, recommendations, signatureTable
+    }, `Shortlisting report - ${vacancy.jobRef}`)),
+    vacancyId, applicationId: null, candidateIds: []
+  };
+}
+
 // Made-up values for previewing a template while it's being edited.
 const SAMPLE = {
   date: longDate(new Date()), candidateName: 'Jane Achieng', candidateAddress: 'Entebbe, Uganda', jobTitle: 'Air Traffic Control Officer',
@@ -278,11 +383,15 @@ const SAMPLE = {
   scoresTable: '<table><thead><tr><th>Rank</th><th>Candidate</th><th>Final score</th></tr></thead><tbody><tr><td>1</td><td>Jane Achieng</td><td>81.5</td></tr></tbody></table>',
   analysis: '<p>5 of the 8 candidates interviewed scored 70% or more.</p>', reviewNotes: '',
   recommendations: '<ol><li>That <strong>Jane Achieng</strong> (81.5%) be appointed to the position of Air Traffic Control Officer.</li></ol>',
-  signatureTable: '<table><thead><tr><th>Name</th><th>Role</th><th>Signature</th><th>Date</th></tr></thead><tbody><tr><td>John Okello</td><td>Chairperson</td><td></td><td></td></tr></tbody></table>'
+  signatureTable: '<table><thead><tr><th>Name</th><th>Role</th><th>Signature</th><th>Date</th></tr></thead><tbody><tr><td>John Okello</td><td>Chairperson</td><td></td><td></td></tr></tbody></table>',
+  received: 64, assessed: 58, passed: 12, committeeApproved: 'on 1 December 2026', ratingDates: 'from 2 to 5 December 2026', essentialShare: 70, desirableShare: 30,
+  committeeTable: '<table><thead><tr><th>#</th><th>Name</th><th>Role</th></tr></thead><tbody><tr><td>1</td><td>John Okello</td><td>Chairperson</td></tr></tbody></table>',
+  resultsTable: '<table><thead><tr><th>Rank</th><th>Applicant</th><th>Essential (of 70)</th><th>Desirable (of 30)</th><th>Total</th><th>Result</th></tr></thead><tbody><tr><td>1</td><td>Jane Achieng</td><td>70</td><td>24</td><td>94</td><td>Passed</td></tr></tbody></table>',
+  criteriaMatrix: '<table><thead><tr><th>Applicant</th><th>C1</th></tr></thead><tbody><tr><td>Jane Achieng</td><td>Met</td></tr></tbody></table>'
 };
 
 function preview(key, body) {
   return { title: templates.DEFAULTS[key]?.name, html: templates.onLetterhead(key, templates.fill(key, body, SAMPLE), SAMPLE), unknown: templates.unknownPlaceholders(key, body) };
 }
 
-module.exports = { offerLetter, appointmentInstrument, interviewInvitation, regretLetter, excoShortlist, interviewReport, preview };
+module.exports = { offerLetter, appointmentInstrument, interviewInvitation, regretLetter, excoShortlist, interviewReport, shortlistingReport, preview };
