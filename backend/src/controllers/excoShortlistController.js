@@ -1,4 +1,3 @@
-const crypto = require('crypto');
 const fs = require('fs');
 const prisma = require('../config/db');
 const vacancyModel = require('../models/vacancyModel');
@@ -6,9 +5,10 @@ const audit = require('../services/auditService');
 const meritList = require('../services/meritListService');
 const { notifyCandidate } = require('../services/candidateNotificationService');
 const hiringManagers = require('../services/hiringManagerService');
-const { fileUrl } = require('../middleware/upload');
 const { broadcastDashboardEvent } = require('../realtime/dashboardSocket');
 const { computeExperienceYears, highestEducationLevel } = require('../services/screeningService');
+const excoDecisions = require('../services/excoDecisionService');
+const { sendError } = require('../utils/errorResponse');
 
 // EXCO approves the interview shortlist outside the system: once a
 // Principal HR Officer has approved it here, HR prints it (GET, shown by
@@ -71,7 +71,11 @@ async function get(req, res) {
       }
     })
   ]);
+  const decisions = await excoDecisions.history(vacancyId, 'Shortlisting');
   res.json({
+    decisions,
+    // EXCO receives the shortlisting report when a committee ran (else the one-page sheet).
+    hasCommitteeReport: Boolean(await prisma.shortlistExercise.findFirst({ where: { vacancyId, status: 'Closed' }, select: { id: true } })),
     vacancy: {
       id: vacancy.id, jobRef: vacancy.jobRef, title: vacancy.title, positionsRequired: vacancy.positionsRequired,
       deadline: vacancy.deadline, location: vacancy.location, salaryScale: vacancy.salaryScale
@@ -100,48 +104,96 @@ function parseStruckOff(value) {
   return ids.every((id) => Number.isInteger(id) && id > 0) ? [...new Set(ids)] : null;
 }
 
-// POST /api/vacancies/:id/exco-shortlist (multipart: document, excoReference,
-// approvedOn, struckOff = JSON array of application ids EXCO did not approve).
+// POST /api/vacancies/:id/exco-shortlist (multipart: document, decision
+// Approved | ApprovedWithChanges | Rejected, excoReference, approvedOn,
+// comments, struckOff = JSON application ids EXCO did not approve, nextStep
+// after a rejection: ReviseShortlist | EndRecruitment). EXCO decided on the
+// shortlisting report (UAT, 8 Dec 2026); the decision is kept (ExcoDecision).
 async function attach(req, res) {
   const vacancyId = parseVacancyId(req, res);
   if (!vacancyId) { discard(req.file); return; }
   try {
-    if (!req.file) return res.status(400).json({ error: 'Attach the shortlist as EXCO signed it', code: 'DOCUMENT_REQUIRED' });
-    if (!req.file.size) { discard(req.file); return res.status(422).json({ error: 'The file is empty - scan the signed shortlist again' }); }
+    let input;
+    let doc;
+    try {
+      input = excoDecisions.parse('Shortlisting', req.body);
+      doc = await excoDecisions.evidence(req.file);
+    } catch (err) {
+      discard(req.file);
+      return sendError(res, err, 400);
+    }
     const vacancy = await vacancyModel.findById(vacancyId);
     if (!vacancy) { discard(req.file); return res.status(404).json({ error: 'Vacancy not found' }); }
-
-    const struckIds = parseStruckOff(req.body.struckOff);
-    if (!struckIds) { discard(req.file); return res.status(400).json({ error: 'struckOff must be a list of application ids' }); }
-    const excoReference = typeof req.body.excoReference === 'string' ? req.body.excoReference.trim().slice(0, 191) || null : null;
-    let approvedOn = null;
-    if (req.body.approvedOn) {
-      approvedOn = new Date(req.body.approvedOn);
-      if (Number.isNaN(approvedOn.getTime()) || approvedOn > new Date()) {
-        discard(req.file);
-        return res.status(400).json({ error: 'The date EXCO approved it must be a real date, not in the future' });
-      }
-    }
 
     const awaiting = await prisma.application.findMany({ where: awaitingWhere(vacancyId), select: AWAITING_SELECT });
     if (awaiting.length === 0) {
       discard(req.file);
       return res.status(422).json({ error: 'Nobody on this vacancy is waiting for EXCO approval - approve the interview shortlist first' });
     }
+    const base = {
+      vacancyId, report: 'Shortlisting', decision: input.decision, excoReference: input.excoReference, decidedOn: input.decidedOn,
+      comments: input.comments, nextStep: input.nextStep, ...doc, recordedById: req.user.id
+    };
+    const actor = audit.actorFrom(req);
+
+    if (input.decision === 'Rejected') {
+      if (input.nextStep === 'EndRecruitment') {
+        // Checked before anything is recorded, so a refusal leaves no decision behind.
+        try {
+          await excoDecisions.assertCanEnd(vacancy);
+        } catch (err) {
+          discard(req.file);
+          return sendError(res, err, 400);
+        }
+        await excoDecisions.record(prisma, base);
+        try {
+          await excoDecisions.endRecruitment(vacancy, `EXCO rejected the shortlisting report${input.excoReference ? ` (${input.excoReference})` : ''}: ${input.comments}`, req);
+        } catch (err) {
+          return sendError(res, err, 400);
+        }
+      } else {
+        // Back to HR: the proposed shortlist is withdrawn and its applicants
+        // are under review again, for a new proposal from the committee's
+        // ranking (or a fresh committee).
+        const moved = await prisma.$transaction(async (tx) => {
+          await excoDecisions.record(tx, base);
+          return tx.application.updateMany({
+            where: { ...awaitingWhere(vacancyId), id: { in: awaiting.map((a) => a.id) } },
+            data: {
+              status: 'UnderReview', rank: null, listStatus: null, rankVersion: { increment: 1 },
+              shortlistProposedAt: null, shortlistProposedById: null, shortlistApprovedAt: null, shortlistApprovedById: null
+            }
+          });
+        });
+        await audit.recordMany(awaiting.map((a) => ({
+          entityType: 'Application', entityId: a.id, action: 'Interview shortlist rejected by EXCO - back under review', actor,
+          before: { status: 'Shortlisted' }, after: { status: 'UnderReview' }, fields: ['status'], comment: input.comments
+        })));
+        if (moved.count !== awaiting.length) console.warn(`EXCO rejection on vacancy ${vacancyId}: ${awaiting.length - moved.count} application(s) had moved on`);
+      }
+      await audit.record({
+        entityType: 'Vacancy', entityId: vacancyId, action: 'EXCO rejected the shortlisting report', actor,
+        after: { nextStep: input.nextStep, excoReference: input.excoReference, documentName: doc.documentName }, fields: ['nextStep', 'excoReference', 'documentName'],
+        comment: input.comments
+      });
+      await excoDecisions.announce(vacancy, 'Shortlisting', 'Rejected', input.nextStep === 'EndRecruitment'
+        ? 'The recruitment has been ended; the vacancy can be readvertised.'
+        : 'The shortlist is back with HR to propose again.');
+      broadcastDashboardEvent('ShortlistApproved', { vacancyId, excoRejected: true });
+      return res.status(201).json({ decision: 'Rejected', nextStep: input.nextStep });
+    }
+
     const awaitingIds = new Set(awaiting.map((a) => a.id));
-    const stray = struckIds.filter((id) => !awaitingIds.has(id));
-    if (stray.length) {
+    if (input.struckOff.some((id) => !awaitingIds.has(id))) {
       discard(req.file);
       return res.status(422).json({ error: 'Only candidates waiting for EXCO approval can be struck off' });
     }
-    if (struckIds.length === awaiting.length) {
+    if (input.struckOff.length === awaiting.length) {
       discard(req.file);
-      return res.status(422).json({ error: 'EXCO struck off everyone - reject the applications instead, or propose a new shortlist' });
+      return res.status(422).json({ error: 'EXCO struck off everyone - record the decision as Rejected instead, and choose what happens next' });
     }
-
-    const hash = crypto.createHash('sha256').update(await fs.promises.readFile(req.file.path)).digest('hex');
-    const struck = awaiting.filter((a) => struckIds.includes(a.id));
-    const approved = awaiting.filter((a) => !struckIds.includes(a.id));
+    const struck = awaiting.filter((a) => input.struckOff.includes(a.id));
+    const approved = awaiting.filter((a) => !input.struckOff.includes(a.id));
     const now = new Date();
 
     // All or nothing, and only for applications still waiting - two people
@@ -149,8 +201,8 @@ async function attach(req, res) {
     const approval = await prisma.$transaction(async (tx) => {
       const created = await tx.excoShortlistApproval.create({
         data: {
-          vacancyId, documentUrl: fileUrl(req.file), documentName: String(req.file.originalname || 'EXCO shortlist').slice(0, 191),
-          documentHash: hash, excoReference, approvedOn, uploadedById: req.user.id,
+          vacancyId, documentUrl: doc.documentUrl, documentName: doc.documentName, documentHash: doc.documentHash,
+          excoReference: input.excoReference, approvedOn: input.decidedOn, uploadedById: req.user.id,
           struckOff: struck.map((a) => ({ applicationId: a.id, candidateName: a.candidate.fullName }))
         }
       });
@@ -162,13 +214,18 @@ async function attach(req, res) {
         const rejected = await tx.application.updateMany({
           where: { ...awaitingWhere(vacancyId), id: { in: struck.map((a) => a.id) } },
           data: {
-            status: 'Rejected', rejectedAt: now, rejectedById: req.user.id, rejectionReason: STRUCK_OFF_REASON,
+            // What the candidate sees is only that it was not successful.
+            status: 'Rejected', rejectedAt: now, rejectedById: req.user.id, rejectionReason: excoDecisions.CANDIDATE_REASON,
             statusBeforeRejection: 'Shortlisted',
             rank: null, listStatus: null, ...meritList.CLEARED_MERIT, rankVersion: { increment: 1 }
           }
         });
         if (rejected.count !== struck.length) throw Object.assign(new Error('changed'), { code: 'CHANGED' });
       }
+      await excoDecisions.record(tx, {
+        ...base, excoShortlistApprovalId: created.id,
+        changes: struck.length ? { struckOff: struck.map((a) => ({ applicationId: a.id, candidateName: a.candidate.fullName })) } : undefined
+      });
       return created;
     }).catch((err) => {
       if (err.code === 'CHANGED') return null;
@@ -179,16 +236,15 @@ async function attach(req, res) {
       return res.status(409).json({ error: 'The shortlist changed while you were attaching this - refresh and try again' });
     }
 
-    const actor = audit.actorFrom(req);
     await audit.record({
-      entityType: 'Vacancy', entityId: vacancyId, action: 'EXCO shortlist approval attached', actor,
-      after: { approved: approved.length, struckOff: struck.length, excoReference, documentName: approval.documentName },
-      fields: ['approved', 'struckOff', 'excoReference', 'documentName'], details: { excoShortlistApprovalId: approval.id }
+      entityType: 'Vacancy', entityId: vacancyId, action: struck.length ? 'EXCO approved the shortlisting report with changes' : 'EXCO shortlist approval attached', actor,
+      after: { approved: approved.length, struckOff: struck.length, excoReference: input.excoReference, documentName: approval.documentName },
+      fields: ['approved', 'struckOff', 'excoReference', 'documentName'], details: { excoShortlistApprovalId: approval.id }, comment: input.comments
     });
     await audit.recordMany([
       ...approved.map((a) => ({
         entityType: 'Application', entityId: a.id, action: 'Approved for interview by EXCO', actor,
-        details: { excoShortlistApprovalId: approval.id }, comment: excoReference
+        details: { excoShortlistApprovalId: approval.id }, comment: input.excoReference
       })),
       ...struck.map((a) => ({
         entityType: 'Application', entityId: a.id, action: 'Application rejected (struck off by EXCO)', actor,
@@ -202,14 +258,11 @@ async function attach(req, res) {
         `Good news - you've been shortlisted for interview for "${vacancy.title}". We'll be in touch with the date and time.`)
         .catch((err) => console.error(`Shortlisted notice to candidate ${a.candidateId} failed:`, err));
     }
-    for (const a of struck) {
-      await notifyCandidate(a.candidateId, 'ApplicationRejected',
-        `We're sorry to let you know your application for "${vacancy.title}" was not successful this time.`)
-        .catch((err) => console.error(`Rejection notice to candidate ${a.candidateId} failed:`, err));
-    }
+    await excoDecisions.tellStruckOff(struck, vacancy.title);
     await hiringManagers.notify(vacancy, 'shortlistApproved', { names: approved.map((a) => a.candidate.fullName) });
+    await excoDecisions.announce(vacancy, 'Shortlisting', input.decision, struck.length ? `${struck.length} candidate(s) struck off.` : null);
     broadcastDashboardEvent('ShortlistApproved', { vacancyId, excoApproved: true });
-    res.status(201).json({ id: approval.id, approved: approved.length, struckOff: struck.length });
+    res.status(201).json({ id: approval.id, decision: input.decision, approved: approved.length, struckOff: struck.length });
   } catch (err) {
     discard(req.file);
     throw err;

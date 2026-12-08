@@ -295,6 +295,10 @@ export default function InterviewPanelAccess() {
         </div>}
       />
       <Alert type="error" message={error} />
+      {/* EXCO sent the report back: any submitted marks may be changed, with a reason. */}
+      {ctx.reopened && (
+        <Alert type="warning" message={`EXCO has asked the panel to review its scores: "${ctx.reopened.reason || ''}". You can change any marks you submitted - open a candidate and choose "Change my marks", giving your reason. Every change is kept.`} />
+      )}
       <div role="tablist" style={{ display: 'flex', gap: 4, borderBottom: '1px solid var(--color-border)', marginBottom: 12 }}>
         {[['candidates', 'Candidates'], ['advert', 'The advert']].map(([k, label]) => (
           <button key={k} role="tab" aria-selected={tab === k} type="button" onClick={() => setTab(k)} style={{

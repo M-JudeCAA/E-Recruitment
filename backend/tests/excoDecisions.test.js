@@ -1,0 +1,196 @@
+jest.mock('../src/config/db', () => require('./__mocks__/db'));
+jest.mock('../src/utils/mailer', () => ({ sendMail: jest.fn(() => Promise.resolve({ messageId: 'x' })) }));
+jest.mock('../src/realtime/dashboardSocket', () => ({ broadcastDashboardEvent: jest.fn() }));
+jest.mock('../src/services/candidateNotificationService', () => ({ notifyCandidate: jest.fn(() => Promise.resolve()) }));
+jest.mock('../src/services/hiringManagerService', () => ({ notify: jest.fn(() => Promise.resolve()) }));
+jest.mock('../src/services/vacancyClosureService', () => ({
+  endRecruitment: jest.fn(() => Promise.resolve({ applications: [], offers: [] })), afterEnded: jest.fn(() => Promise.resolve())
+}));
+jest.mock('../src/services/conflictOfInterestService', () => ({
+  applicantAmong: jest.fn(() => Promise.resolve(null)), conflictedVacancyIds: jest.fn(() => Promise.resolve([])), staffIdsAppliedFor: jest.fn(() => Promise.resolve([]))
+}));
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const prisma = require('../src/config/db');
+const { notifyCandidate } = require('../src/services/candidateNotificationService');
+const closure = require('../src/services/vacancyClosureService');
+const excoDecisions = require('../src/services/excoDecisionService');
+const shortlist = require('../src/controllers/excoShortlistController');
+const panelHr = require('../src/controllers/interviewPanelController');
+const meritList = require('../src/services/meritListService');
+
+// EXCO's decisions on the reports (UAT, 8 Dec 2026), recorded by HR from the
+// signed minute: approve, approve with changes, or reject - and what next.
+
+function mockRes() {
+  const res = {};
+  res.status = jest.fn().mockReturnValue(res);
+  res.json = jest.fn().mockReturnValue(res);
+  return res;
+}
+const signedCopy = () => {
+  const file = path.join(os.tmpdir(), `exco-${Date.now()}-${Math.random()}.pdf`);
+  fs.writeFileSync(file, '%PDF-1.4 signed minute');
+  return { path: file, filename: path.basename(file), originalname: 'EXCO minute.pdf', size: 22, mimetype: 'application/pdf' };
+};
+const VACANCY = { id: 3, jobRef: 'UCAA/1', title: 'Accountant', positionsRequired: 1, status: 'Open' };
+const hr = { id: 50, role: 'HR_Officer', name: 'HR' };
+const awaiting = (id, name) => ({ id, candidateId: id * 10, rank: id, candidate: { fullName: name, candidateType: 'External', education: [], workExperience: [] } });
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  prisma.vacancy.findUnique.mockResolvedValue(VACANCY);
+  prisma.$transaction = jest.fn((fn) => (typeof fn === 'function' ? fn(prisma) : Promise.all(fn)));
+  prisma.staffUser.findMany.mockResolvedValue([]);
+  prisma.excoDecision.findMany.mockResolvedValue([]);
+});
+
+describe('the decision as HR enters it', () => {
+  test('a rejection needs EXCO’s reasons and what happens next', () => {
+    expect(() => excoDecisions.parse('Shortlisting', { decision: 'Rejected', comments: 'Too few women on the list' })).toThrow(expect.objectContaining({ code: 'NEXT_STEP_REQUIRED' }));
+    expect(() => excoDecisions.parse('Shortlisting', { decision: 'Rejected', nextStep: 'ReviseShortlist' })).toThrow(expect.objectContaining({ code: 'COMMENTS_REQUIRED' }));
+    expect(() => excoDecisions.parse('Interview', { decision: 'Rejected', nextStep: 'ReviseShortlist', comments: 'Review the scoring' })).toThrow(/ReopenPanel or EndRecruitment/);
+  });
+
+  test('striking someone off is an approval with changes', () => {
+    expect(excoDecisions.parse('Shortlisting', { struckOff: '[4]' }).decision).toBe('ApprovedWithChanges');
+    expect(() => excoDecisions.parse('Shortlisting', { decision: 'Approved', struckOff: '[4]' })).toThrow(/with changes/);
+  });
+});
+
+describe('the shortlisting report', () => {
+  const call = async (body) => {
+    const res = mockRes();
+    await shortlist.attach({ user: hr, params: { id: '3' }, body, file: signedCopy() }, res);
+    return res;
+  };
+  beforeEach(() => {
+    prisma.application.findMany.mockResolvedValue([awaiting(1, 'Ann Strong'), awaiting(2, 'Bob Weak')]);
+    prisma.application.updateMany.mockResolvedValue({ count: 2 });
+  });
+
+  test('rejected and sent back to HR: the shortlist is withdrawn and its applicants are under review again', async () => {
+    const res = await call({ decision: 'Rejected', nextStep: 'ReviseShortlist', comments: 'Interview more candidates', excoReference: 'EXCO 9/2026' });
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(prisma.application.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'UnderReview', shortlistApprovedAt: null, shortlistProposedAt: null })
+    }));
+    expect(prisma.excoDecision.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      report: 'Shortlisting', decision: 'Rejected', nextStep: 'ReviseShortlist', comments: 'Interview more candidates', excoReference: 'EXCO 9/2026'
+    }) });
+    expect(notifyCandidate).not.toHaveBeenCalled();
+  });
+
+  test('rejected and the recruitment ended - but only with the advert evidence on file, and nothing recorded otherwise', async () => {
+    prisma.vacancyAdvertEvidence.count.mockResolvedValue(0);
+    let res = await call({ decision: 'Rejected', nextStep: 'EndRecruitment', comments: 'The post is no longer needed' });
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'ADVERT_EVIDENCE_REQUIRED' }));
+    expect(prisma.excoDecision.create).not.toHaveBeenCalled();
+    prisma.vacancyAdvertEvidence.count.mockResolvedValue(1);
+    res = await call({ decision: 'Rejected', nextStep: 'EndRecruitment', comments: 'The post is no longer needed' });
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(closure.endRecruitment).toHaveBeenCalledWith(VACANCY, 'Open', expect.stringContaining('EXCO rejected the shortlisting report'), 50);
+  });
+
+  test('approved with changes: the struck-off candidate is thanked and told only that it was not successful', async () => {
+    prisma.excoShortlistApproval.create.mockResolvedValue({ id: 8, documentName: 'EXCO minute.pdf' });
+    prisma.application.updateMany.mockResolvedValue({ count: 1 });
+    const res = await call({ struckOff: '[2]', excoReference: 'EXCO 10/2026' });
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(prisma.application.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'Rejected', rejectionReason: 'Your application was not successful on this occasion.' })
+    }));
+    expect(notifyCandidate).toHaveBeenCalledWith(20, 'ApplicationRejected', expect.stringMatching(/^Thank you for your interest in the position of Accountant/));
+    expect(notifyCandidate.mock.calls.find((c) => c[0] === 20)[2]).not.toMatch(/EXCO|struck/i);
+    expect(prisma.excoDecision.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      decision: 'ApprovedWithChanges', excoShortlistApprovalId: 8, changes: { struckOff: [{ applicationId: 2, candidateName: 'Bob Weak' }] }
+    }) });
+  });
+});
+
+describe('the interview report', () => {
+  const PANELISTS = [{ id: 1, name: 'Chair', email: 'c@caa.co.ug', isChair: true, token: 't1' }];
+  const round = (id, score, status = 'Interviewed') => ({
+    id, applicationId: id * 10, roundNumber: 1, status: 'Completed', score, recommendation: score >= 70 ? 'Shortlist' : 'Reject',
+    application: { id: id * 10, status, candidateId: id * 100, candidate: { fullName: `Candidate ${id}`, candidateType: 'External' } }, panelScores: []
+  });
+  const panel = (extra = {}) => ({ id: 9, vacancyId: 3, status: 'Closed', criteria: [], competencyWeight: 30, panelists: PANELISTS, excoDocumentUrl: null, ...extra });
+  const call = async (body) => {
+    const res = mockRes();
+    await panelHr.decideExco({ user: hr, params: { vacancyId: '3' }, body, file: signedCopy(), method: 'POST', originalUrl: '/x', headers: {} }, res);
+    return res;
+  };
+  beforeEach(() => {
+    prisma.interviewPanel.findUnique.mockResolvedValue(panel());
+    prisma.interviewPanel.updateMany.mockResolvedValue({ count: 1 });
+    prisma.interviewRound.findMany.mockResolvedValue([round(1, 85), round(2, 80), round(3, 75)]);
+  });
+
+  test('a changed order of appointment needs EXCO’s reason', async () => {
+    const res = await call({ decision: 'ApprovedWithChanges', order: '[20,10,30]' });
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'REORDER_REASON_REQUIRED' }));
+    expect(prisma.excoDecision.create).not.toHaveBeenCalled();
+  });
+
+  test('strike-off and reordering are recorded with the reason; the approval opens the merit list', async () => {
+    prisma.application.updateMany.mockResolvedValue({ count: 1 });
+    await call({ decision: 'ApprovedWithChanges', struckOff: '[30]', order: '[20,10]', reorderReason: 'Candidate 2 holds the licence the post needs', excoReference: 'EXCO 12/2026' });
+    expect(prisma.interviewPanel.updateMany).toHaveBeenCalledWith({
+      where: { id: 9, status: 'Closed', excoDocumentUrl: null }, data: expect.objectContaining({ excoReference: 'EXCO 12/2026' })
+    });
+    expect(prisma.excoDecision.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      report: 'Interview', decision: 'ApprovedWithChanges',
+      changes: {
+        struckOff: [{ applicationId: 30, candidateName: 'Candidate 3' }],
+        reordered: [
+          { applicationId: 20, candidateName: 'Candidate 2', panelRank: 2, excoRank: 1 },
+          { applicationId: 10, candidateName: 'Candidate 1', panelRank: 1, excoRank: 2 }
+        ],
+        order: [20, 10], reorderReason: 'Candidate 2 holds the licence the post needs'
+      }
+    }) });
+    expect(notifyCandidate).toHaveBeenCalledWith(300, 'ApplicationRejected', expect.stringMatching(/^Thank you/));
+  });
+
+  test('rejected and sent back to the panel: scoring opens again and the panelists are told why', async () => {
+    const { sendMail } = require('../src/utils/mailer');
+    await call({ decision: 'Rejected', nextStep: 'ReopenPanel', comments: 'Review the marks for communication' });
+    expect(prisma.interviewPanel.updateMany).toHaveBeenCalledWith({
+      where: { id: 9, status: 'Closed', excoDocumentUrl: null },
+      data: expect.objectContaining({ status: 'Scoring', reopenReason: 'Review the marks for communication', reopenedAt: expect.any(Date) })
+    });
+    expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({ subject: expect.stringContaining('Interview panel review'), html: expect.stringContaining('Review the marks for communication') }));
+  });
+
+  test('closing a reviewed panel moves anyone whose verdict changed', async () => {
+    const SHEET = [{ id: 'a', label: 'Knowledge', maxMarks: 100 }];
+    const score = (pid, a) => ({ id: pid, panelistId: pid, marks: { a }, comments: {}, submittedAt: new Date(), conflictAt: null, changes: [] });
+    prisma.interviewPanel.findUnique.mockResolvedValue(panel({
+      status: 'Scoring', reopenedAt: new Date(), criteria: SHEET, competencyWeight: 0,
+      panelists: [{ id: 1, name: 'A', isChair: true }, { id: 2, name: 'B' }]
+    }));
+    prisma.interviewRound.findMany.mockResolvedValue([
+      { ...round(1, 80), panelScores: [score(1, 60), score(2, 64)] }, // was 80, now 62 - fails
+      { ...round(2, 60, 'Rejected'), panelScores: [score(1, 75), score(2, 79)] } // was 60, now 77 - passes
+    ]);
+    prisma.interviewRound.updateMany.mockResolvedValue({ count: 1 });
+    prisma.application.findUnique.mockImplementation(({ where }) => Promise.resolve(where.id === 10
+      ? { status: 'Interviewed', rejectionReason: null }
+      : { status: 'Rejected', rejectionReason: 'Not recommended following the interview panel\'s assessment.' }));
+    const res = mockRes();
+    await panelHr.close({ user: hr, params: { vacancyId: '3' }, body: {} }, res);
+    expect(prisma.application.update).toHaveBeenCalledWith({ where: { id: 10 }, data: expect.objectContaining({ status: 'Rejected', statusBeforeRejection: 'Interviewed' }) });
+    expect(prisma.application.update).toHaveBeenCalledWith({ where: { id: 20 }, data: expect.objectContaining({ status: 'Interviewed', rejectionReason: null }) });
+    expect(notifyCandidate).toHaveBeenCalledWith(100, 'ApplicationRejected', expect.stringMatching(/^Thank you/));
+    expect(notifyCandidate).toHaveBeenCalledWith(200, 'ApplicationReinstated', expect.any(String));
+  });
+});
+
+test('the merit list keeps EXCO’s order of appointment', async () => {
+  prisma.interviewPanel.findUnique.mockResolvedValue({ status: 'Closed', excoDocumentUrl: '/api/files/x.pdf' });
+  prisma.excoDecision.findFirst.mockResolvedValue({ excoReference: 'EXCO 12/2026', changes: { order: [20, 10], reordered: [{ applicationId: 20 }], reorderReason: 'Licence' } });
+  prisma.application.findMany.mockResolvedValue([]);
+  await expect(meritList.propose(3, [10, 20], {}, 50)).rejects.toMatchObject({ code: 'EXCO_ORDER' });
+});

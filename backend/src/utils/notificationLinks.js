@@ -56,6 +56,8 @@ async function linkFor(taskType, taskId) {
       return vacancyTab(await vacancyIdOf('exercise', taskId), 'committee');
     case 'InterviewPanelSubmitted':
       return inboxItem(`interview-panel-${taskId}`, vacancyTab(await vacancyIdOf('interviewPanel', taskId), 'interviews'));
+    case 'ExcoDecisionRecorded':
+      return vacancyTab(taskId, 'interviews');
     case 'ReserveListLapsed':
       return vacancyTab(taskId, 'merit');
     case 'InterviewPanelDecided':

@@ -25,6 +25,8 @@ const { internalFrontendUrl } = require('../config/frontendUrl');
 // that candidate.
 
 const SCOPE = 'interview';
+// A panel EXCO sent back for review lists the candidates already recorded too.
+const onList = (panel) => (r) => r.roundStatus === 'Scheduled' || (Boolean(panel.reopenedAt) && r.roundStatus === 'Completed');
 const MIN_REASON = 10;
 
 async function loadPanelist(req, res, { verified = true } = {}) {
@@ -165,7 +167,9 @@ async function view(req, res) {
     passMark: rules.PASS_MARK,
     reviewGap: rules.REVIEW_GAP,
     panelists: panel.panelists.map((p) => ({ name: p.name, isChair: p.isChair, isSecretary: p.isSecretary })),
-    candidates: rows.filter((r) => r.roundStatus === 'Scheduled').map((r) => {
+    // EXCO sent the report back: why, for every panelist to see.
+    reopened: panel.reopenedAt ? { at: panel.reopenedAt, reason: panel.reopenReason } : null,
+    candidates: rows.filter(onList(panel)).map((r) => {
       const mine = mineOf(r, panelist);
       return {
         roundId: r.roundId,
@@ -188,7 +192,7 @@ async function loadRow(req, res, panelist) {
   const roundId = Number(req.params.roundId);
   if (!Number.isInteger(roundId)) { res.status(404).json({ error: 'That candidate is not on this panel\'s list' }); return null; }
   const rows = await computeResults(panelist.panel);
-  const row = rows.find((r) => r.roundId === roundId && r.roundStatus === 'Scheduled');
+  const row = rows.find((r) => r.roundId === roundId && onList(panelist.panel)(r));
   if (!row) { res.status(404).json({ error: 'That candidate is not on this panel\'s list' }); return null; }
   return row;
 }
@@ -229,7 +233,8 @@ async function candidate(req, res) {
       scores: row.scores.filter((s) => s.submitted && !s.conflict).map((s) => ({ name: s.name, total: s.total, marks: s.marks, comment: s.comment, changes: s.changes })),
       oral: row.oral, spread: row.spread, flagged: row.flagged, needsReview: row.needsReview,
       review: row.reviewed ? { note: row.panelReviewNote, by: row.panelReviewedBy, at: row.panelReviewedAt } : null,
-      canRevise: row.needsReview && Boolean(mine?.submitted),
+      // At EXCO's review any submitted marks may change, not only far-apart ones.
+      canRevise: (row.needsReview || Boolean(panel.reopenedAt)) && Boolean(mine?.submitted),
       canConfirm: row.needsReview && confirmer?.id === panelist.id,
       confirmer: confirmer?.name || null
     } : null
@@ -328,7 +333,10 @@ async function revise(req, res) {
   const row = await loadRow(req, res, panelist);
   if (!row) return;
   const mine = mineOf(row, panelist);
-  if (!row.panelDone || !row.needsReview) return res.status(422).json({ error: 'Marks are changed only at the panel\'s review of a result whose totals are far apart' });
+  // At EXCO's review (a reopened panel) any submitted marks may change.
+  if (!row.panelDone || !(row.needsReview || panelist.panel.reopenedAt)) {
+    return res.status(422).json({ error: 'Marks are changed only at the panel\'s review of a result whose totals are far apart' });
+  }
   if (!mine?.submitted || mine.conflict) return res.status(422).json({ error: 'Only a panelist whose submitted marks count can change them' });
   const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 2000) : '';
   if (reason.length < MIN_REASON) return res.status(400).json({ error: 'Say why you are changing your marks (10 characters or more)' });

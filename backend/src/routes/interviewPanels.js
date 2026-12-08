@@ -33,6 +33,9 @@ router.post('/vacancies/:vacancyId/panelists/:panelistId/link', ...write, vacanc
 router.post('/vacancies/:vacancyId/open', ...write, vacancy, controller.openScoring);
 router.put('/vacancies/:vacancyId/rounds/:roundId/competency', ...record, vacancy, uploadSupportingDocument.single('sheet'), controller.recordCompetency);
 router.post('/vacancies/:vacancyId/close', ...write, vacancy, controller.close);
-router.post('/vacancies/:vacancyId/exco-approval', ...record, vacancy, uploadSupportingDocument.single('document'), controller.attachExco);
+// EXCO's decision on the interview report (approve, with changes, or reject).
+router.post('/vacancies/:vacancyId/exco-decision', ...record, vacancy, uploadSupportingDocument.single('document'), controller.decideExco);
+// The earlier address - an approval.
+router.post('/vacancies/:vacancyId/exco-approval', ...record, vacancy, uploadSupportingDocument.single('document'), controller.decideExco);
 
 module.exports = router;
