@@ -28,7 +28,22 @@ const { STAFF_DEPARTMENTS, HR_DEPARTMENT, parseStaffDepartment, isHrDepartment }
 
 const ROLES = Object.keys(ROLE_RANK);
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const AUDIT_FIELDS = ['name', 'email', 'role', 'department', 'isSystemAdmin', 'active'];
+const AUDIT_FIELDS = ['name', 'email', 'role', 'department', 'isSystemAdmin', 'isAuditor', 'auditAccessExpiresAt', 'active'];
+
+// Audit & QA (UAT, 8 Dec 2026): read-only accounts, kept apart from HR roles
+// and system administration (separation of duties), with an optional date
+// their access ends. Returns { error } or { auditAccessExpiresAt }.
+const AUDITOR_SEPARATE = {
+  error: 'An Audit & QA account can’t also have an HR role or system administrator rights - keep the duties separate.',
+  code: 'AUDITOR_SEPARATE'
+};
+function parseAccessEnd(value) {
+  if (value == null || value === '') return { auditAccessExpiresAt: null };
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return { error: 'Enter a valid date for when the Audit & QA access ends' };
+  if (d <= new Date()) return { error: 'The Audit & QA access end must be in the future' };
+  return { auditAccessExpiresAt: d };
+}
 
 function normaliseEmail(email) {
   return typeof email === 'string' ? email.trim().toLowerCase() : '';
@@ -53,7 +68,8 @@ const groupView = (result) => ({ configured: result.configured, state: result.st
 
 const accountView = (staff) => ({
   id: staff.id, name: staff.name, email: staff.email, role: staff.role,
-  department: staff.department, isSystemAdmin: staff.isSystemAdmin, active: staff.active
+  department: staff.department, isSystemAdmin: staff.isSystemAdmin, isAuditor: Boolean(staff.isAuditor),
+  auditAccessExpiresAt: staff.auditAccessExpiresAt || null, active: staff.active
 });
 
 async function create(req, res) {
@@ -70,9 +86,13 @@ async function create(req, res) {
     return res.status(400).json({ error: 'Staff accounts must use a UCAA email address - it is the Microsoft account they sign in with' });
   }
   if (role === undefined) return res.status(400).json({ error: `Role must be one of: ${ROLES.join(', ')}, or none` });
-  if (!role && !isSystemAdmin) {
-    return res.status(400).json({ error: 'Give the account an HR role, make it a system administrator, or both' });
+  const isAuditor = req.body.isAuditor === true;
+  if (isAuditor && (role || isSystemAdmin)) return res.status(400).json(AUDITOR_SEPARATE);
+  if (!role && !isSystemAdmin && !isAuditor) {
+    return res.status(400).json({ error: 'Give the account an HR role, make it a system administrator, or both - or make it an Audit & QA account' });
   }
+  const accessEnd = isAuditor ? parseAccessEnd(req.body.auditAccessExpiresAt) : { auditAccessExpiresAt: null };
+  if (accessEnd.error) return res.status(400).json({ error: accessEnd.error });
 
   // Picked from the directory (or the "Waiting for a role" list): the
   // person's Microsoft object id, so the account is linked to them from
@@ -99,7 +119,8 @@ async function create(req, res) {
   if (existing) return res.status(409).json({ error: 'A staff account with this email already exists' });
 
   const staff = await staffModel.create({
-    name, email, role, isSystemAdmin, department, departmentId: await departmentIdFor(department), entraObjectId
+    name, email, role, isSystemAdmin, isAuditor, auditAccessExpiresAt: accessEnd.auditAccessExpiresAt,
+    department, departmentId: await departmentIdFor(department), entraObjectId
   });
   await audit.record({
     entityType: 'StaffUser', entityId: staff.id, action: 'Created', actor: audit.actorFrom(req),
@@ -133,6 +154,12 @@ async function update(req, res) {
     data.role = role;
   }
   if ('isSystemAdmin' in req.body) data.isSystemAdmin = req.body.isSystemAdmin === true;
+  if ('isAuditor' in req.body) data.isAuditor = req.body.isAuditor === true;
+  if ('auditAccessExpiresAt' in req.body) {
+    const accessEnd = parseAccessEnd(req.body.auditAccessExpiresAt);
+    if (accessEnd.error) return res.status(400).json({ error: accessEnd.error });
+    data.auditAccessExpiresAt = accessEnd.auditAccessExpiresAt;
+  }
   if ('active' in req.body) data.active = req.body.active === true;
   if ('department' in req.body) {
     const department = parseStaffDepartment(req.body.department);
@@ -143,9 +170,12 @@ async function update(req, res) {
   if (!Object.keys(data).length) return res.status(400).json({ error: 'Nothing to change' });
 
   const next = { ...staff, ...data };
-  if (!next.role && !next.isSystemAdmin) {
-    return res.status(400).json({ error: 'An account needs an HR role, system administrator rights, or both' });
+  if (next.isAuditor && (next.role || next.isSystemAdmin)) return res.status(400).json(AUDITOR_SEPARATE);
+  if (!next.role && !next.isSystemAdmin && !next.isAuditor) {
+    return res.status(400).json({ error: 'An account needs an HR role, system administrator rights, or both - or Audit & QA access' });
   }
+  // The access end belongs to Audit & QA access only.
+  if (!next.isAuditor && next.auditAccessExpiresAt) data.auditAccessExpiresAt = null;
   const losesAdmin = staff.isSystemAdmin && staff.active && (!next.isSystemAdmin || !next.active);
   if (losesAdmin && (await staffModel.countActiveAdmins()) <= 1) {
     return res.status(409).json({ error: 'This is the last active system administrator - add another one first' });
@@ -222,6 +252,7 @@ const assignableRoles = (me) => ROLES.filter((r) => ROLE_RANK[r] < ROLE_RANK[me.
 function lockedReason(me, account) {
   if (account.id === me.id) return 'This is your own account.';
   if (account.isSystemAdmin) return "A system administrator's account - only a system administrator can change it.";
+  if (account.isAuditor) return 'An Audit & QA account - it can’t have an HR role.';
   if (!account.role || ROLE_RANK[account.role] >= ROLE_RANK[me.role]) return 'Ranked the same as you or above.';
   return null;
 }

@@ -41,12 +41,13 @@ export default function StaffLogin() {
   const navigate = useNavigate();
 
   // Already signed in - see the same check in CandidateLogin.jsx.
-  if (staff && (staff.role || staff.isSystemAdmin)) {
+  if (staff && (staff.role || staff.isSystemAdmin || staff.isAuditor)) {
     return <Navigate to={staffHome(staff)} replace />;
   }
 
   const startSession = (data) => {
-    loginStaff(data.token, data.role, data.name, data.email, data.isSystemAdmin, data.department);
+    loginStaff(data.token, data.role, data.name, data.email, data.isSystemAdmin, data.department,
+      { isAuditor: data.isAuditor, auditAccessExpiresAt: data.auditAccessExpiresAt });
     // `replace: true` - this login page must not stay in browser history
     // once login succeeds, or Back from inside the dashboard lands back on
     // the (now-stale) login form instead of leaving the app.

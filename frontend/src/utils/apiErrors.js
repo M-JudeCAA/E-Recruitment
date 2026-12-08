@@ -6,6 +6,14 @@
 
 // code -> { title, next }: next is the "what now" line under the message.
 export const BLOCKING_ERRORS = {
+  READ_ONLY: {
+    title: 'Read-only access',
+    next: 'Your Audit & QA account can see everything but not change anything. Ask HR to make the change.'
+  },
+  AUDITOR_SEPARATE: {
+    title: 'Keep the duties separate',
+    next: 'An Audit & QA account has no HR role and no system administrator rights. Use a separate account for each.'
+  },
   SCORED_BY_PANEL: {
     title: 'Scored by the interview panel',
     next: 'This interview is scored in the system by the vacancy’s interview panel. Its result is written when HR closes the panel, on the vacancy’s Interviews tab.'

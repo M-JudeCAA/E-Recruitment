@@ -2,7 +2,7 @@ const prisma = require('../config/db');
 
 const ADMIN_LIST_FIELDS = {
   id: true, name: true, email: true, role: true, department: true,
-  isSystemAdmin: true, active: true, lastLoginAt: true, entraObjectId: true, createdAt: true,
+  isSystemAdmin: true, isAuditor: true, auditAccessExpiresAt: true, active: true, lastLoginAt: true, entraObjectId: true, createdAt: true,
   entraGroupState: true, entraGroupError: true, entraGroupCheckedAt: true
 };
 
@@ -18,7 +18,7 @@ module.exports = {
   // session token expires.
   findAuthState: (id) => prisma.staffUser.findUnique({
     where: { id },
-    select: { id: true, role: true, isSystemAdmin: true, active: true }
+    select: { id: true, role: true, isSystemAdmin: true, isAuditor: true, auditAccessExpiresAt: true, active: true }
   }),
 
   // The HR directory - for delegation and the like. Only active staff

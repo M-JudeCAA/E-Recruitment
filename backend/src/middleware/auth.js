@@ -2,6 +2,20 @@ const jwt = require('jsonwebtoken');
 const { externalSiteOpen, refuseClosed } = require('../config/externalSite');
 const { sessionRefusal } = require('./siteStamp');
 
+// Audit & QA accounts (StaffUser.isAuditor, UAT 8 Dec 2026) are read-only.
+// Enforced here, where every staff session is checked, so no route can be
+// missed: an Audit & QA session reads (READ_METHODS) whatever HR staff can
+// (requireStaffRole lets it past every tier, logging what it opens) and
+// changes nothing - except these, which only touch their own notices.
+const READ_METHODS = ['GET', 'HEAD', 'OPTIONS'];
+const AUDITOR_WRITES = [/^\/api\/notifications\/read-all$/, /^\/api\/notifications\/\d+\/read$/];
+const READ_ONLY = { error: 'Your Audit & QA access is read-only - you can view everything, but not change anything.', code: 'READ_ONLY' };
+const isRead = (req) => READ_METHODS.includes(req.method);
+const auditorMayWrite = (req) => AUDITOR_WRITES.some((re) => re.test(String(req.originalUrl || req.url || '').split('?')[0]));
+
+// An Audit & QA account whose access end has passed works no more.
+const auditAccessEnded = (staff, now = new Date()) => Boolean(staff?.isAuditor && staff.auditAccessExpiresAt && new Date(staff.auditAccessExpiresAt) <= now);
+
 function authenticate(req, res, next) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : null;
@@ -15,6 +29,14 @@ function authenticate(req, res, next) {
   // A staff session off the HR site, an employee's on the public site (middleware/siteStamp.js).
   const refused = sessionRefusal(req.site, req.user);
   if (refused) return res.status(401).json({ error: refused, code: 'WRONG_SITE' });
+  // A staff change: refused outright for an Audit & QA account, whatever
+  // the route (one read of the account, for staff writes only).
+  if (req.user.type === 'staff' && !isRead(req) && !auditorMayWrite(req)) {
+    const staffModel = require('../models/staffModel');
+    return Promise.resolve(staffModel.findAuthState(req.user.id))
+      .then((current) => (current?.isAuditor ? res.status(403).json(READ_ONLY) : next()))
+      .catch(next);
+  }
   next();
 }
 
@@ -44,9 +66,30 @@ async function loadCurrentStaff(req, res) {
     res.status(401).json({ error: 'Your staff account is no longer active' });
     return false;
   }
+  if (auditAccessEnded(current)) {
+    res.status(401).json({ error: 'Your Audit & QA access has ended. Contact the system administrator if you still need it.', code: 'AUDIT_ACCESS_ENDED' });
+    return false;
+  }
   req.user.role = current.role;
   req.user.isSystemAdmin = current.isSystemAdmin;
+  req.user.isAuditor = Boolean(current.isAuditor);
   return true;
+}
+
+// An Audit & QA session past a staff gate: a read goes through (and what it
+// opened is recorded - their own activity is auditable too); anything else
+// is refused (authenticate already stopped it - this is the second lock).
+async function auditorGate(req, res, next) {
+  if (!isRead(req)) return auditorMayWrite(req) ? next() : res.status(403).json(READ_ONLY);
+  const accessLog = require('../services/accessLogService');
+  const id = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
+  await accessLog.record(req, {
+    action: 'Audit & QA viewed',
+    vacancyId: id(req.params?.vacancyId),
+    applicationId: id(req.params?.applicationId),
+    detail: { path: String(req.originalUrl || '').split('?')[0] }
+  });
+  return next();
 }
 
 function requireStaffRole(minRole) {
@@ -55,6 +98,7 @@ function requireStaffRole(minRole) {
       return res.status(403).json({ error: 'Staff access required' });
     }
     if (!(await loadCurrentStaff(req, res))) return;
+    if (req.user.isAuditor) return auditorGate(req, res, next);
 
     const ownRank = ROLE_RANK[req.user.role] || 0;
     const minRank = ROLE_RANK[minRole] || 0;
@@ -108,6 +152,18 @@ function requireSystemAdmin() {
     if (!req.user.isSystemAdmin) {
       return res.status(403).json({ error: 'Only a system administrator can do this' });
     }
+    next();
+  };
+}
+
+// The audit log (adminAuditController): system administrators, and Audit &
+// QA accounts, read-only.
+function requireSystemAdminOrAuditor() {
+  return async (req, res, next) => {
+    if (req.user.type !== 'staff') return res.status(403).json({ error: 'Staff access required' });
+    if (!(await loadCurrentStaff(req, res))) return;
+    if (req.user.isAuditor) return auditorGate(req, res, next);
+    if (!req.user.isSystemAdmin) return res.status(403).json({ error: 'Only a system administrator or Audit & QA can see this' });
     next();
   };
 }
@@ -187,4 +243,7 @@ function optionalAuthenticate(req, res, next) {
   next();
 }
 
-module.exports = { authenticate, optionalAuthenticate, requireStaffRole, hasRankOrDelegation, requireSystemAdmin, requireSystemAdminOrRole, requireCandidate, loadCurrentCandidate, ROLE_RANK };
+module.exports = {
+  authenticate, optionalAuthenticate, requireStaffRole, hasRankOrDelegation, requireSystemAdmin, requireSystemAdminOrAuditor, requireSystemAdminOrRole,
+  requireCandidate, loadCurrentCandidate, auditAccessEnded, ROLE_RANK, READ_ONLY
+};

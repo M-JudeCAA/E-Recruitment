@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import {
   GuestPortGate, InternalPortGate, RequireCandidate, RequireInternalCandidate, RequireStaff, RequireStaffPort,
-  RequireSystemAdmin, RequireSystemAdminOrRole, staffHome
+  RequireSystemAdmin, RequireSystemAdminOrAuditor, RequireSystemAdminOrRole, staffHome
 } from '../../src/components/ProtectedRoute';
 import { useAuth } from '../../src/models/AuthContext';
 import { isStaffPort } from '../../src/staffPort';
@@ -87,6 +87,40 @@ describe('RequireStaff', () => {
     signedIn({ candidate: { candidateType: 'External' } });
     at('HR_Officer');
     expect(landedOn()).toBe('/staff/login');
+  });
+});
+
+// Audit & QA (UAT, 8 Dec 2026): reads every staff page and the audit log,
+// never the staff accounts; starts on the vacancies (no Inbox).
+describe('Audit & QA', () => {
+  const auditor = { role: null, isSystemAdmin: false, isAuditor: true };
+
+  test('starts on the vacancies', () => {
+    expect(staffHome(auditor)).toBe('/hr');
+  });
+
+  test('opens any staff page, Director-only pages included', () => {
+    signedIn({ staff: auditor });
+    renderAt('/hr/dashboard', <RequireStaff minRole="Director">{PAGE}</RequireStaff>);
+    expect(screen.getByText('The page')).toBeInTheDocument();
+  });
+
+  test('opens the audit log and the settings, but not the staff accounts', () => {
+    signedIn({ staff: auditor });
+    const { unmount } = renderAt('/hr/audit-log', <RequireSystemAdminOrAuditor>{PAGE}</RequireSystemAdminOrAuditor>);
+    expect(screen.getByText('The page')).toBeInTheDocument();
+    unmount();
+    const settings = renderAt('/hr/settings', <RequireSystemAdminOrRole minRole="Manager">{PAGE}</RequireSystemAdminOrRole>);
+    expect(screen.getByText('The page')).toBeInTheDocument();
+    settings.unmount();
+    renderAt('/hr/staff-accounts', <RequireSystemAdmin>{PAGE}</RequireSystemAdmin>);
+    expect(landedOn()).toBe('/hr');
+  });
+
+  test('HR staff can’t open the audit log', () => {
+    signedIn({ staff: { role: 'Director', isSystemAdmin: false } });
+    renderAt('/hr/audit-log', <RequireSystemAdminOrAuditor>{PAGE}</RequireSystemAdminOrAuditor>);
+    expect(landedOn()).toBe('/hr/inbox');
   });
 });
 
