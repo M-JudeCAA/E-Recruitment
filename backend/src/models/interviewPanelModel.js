@@ -70,6 +70,8 @@ module.exports = {
     where: { panelId: null, status: 'Scheduled', resultsRecordedAt: null, application: { vacancyId } },
     data: { panelId }
   }),
+  // How many interviews the panel scores.
+  countRounds: (panelId) => prisma.interviewRound.count({ where: { panelId, ...LIVE_ROUND } }),
   updateRound: (id, data) => prisma.interviewRound.update({ where: { id }, data }),
 
   // --- scores ---

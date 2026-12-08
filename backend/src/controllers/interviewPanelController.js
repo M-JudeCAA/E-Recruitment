@@ -510,16 +510,18 @@ async function openScoring(req, res) {
   }
   const moved = await model.move(panel.id, { status: 'Setup' }, { status: 'Scoring', scoringOpenedAt: new Date(), scoringOpenedById: req.user.id });
   if (moved.count === 0) return res.status(409).json({ error: 'Scoring has already been opened' });
-  const attached = await model.attachRounds(panel.id, panel.vacancyId);
+  // Viewing the panel already attaches booked rounds, so report them all.
+  await model.attachRounds(panel.id, panel.vacancyId);
+  const interviews = await model.countRounds(panel.id);
   const vacancy = await vacancyModel.findById(panel.vacancyId);
   const links = [];
   for (const p of panel.panelists) {
     const emailed = await emailPanelist(p, vacancy, panel);
     links.push({ panelistId: p.id, name: p.name, emailed, url: emailed ? undefined : linkFor(p) });
   }
-  await audit(panel.vacancyId, 'Interview panel scoring opened', req.user.id, { panelists: panel.panelists.length, interviews: attached.count });
+  await audit(panel.vacancyId, 'Interview panel scoring opened', req.user.id, { panelists: panel.panelists.length, interviews });
   broadcastDashboardEvent('InterviewPanelUpdated', { vacancyId: panel.vacancyId });
-  res.json({ interviews: attached.count, links });
+  res.json({ interviews, links });
 }
 
 function discard(file) {

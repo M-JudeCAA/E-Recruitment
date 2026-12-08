@@ -107,7 +107,7 @@ describe('the DHRA approves the panel', () => {
 
   test('opening scoring takes on the booked interviews and emails every panelist their link', async () => {
     prisma.interviewPanel.findUnique.mockResolvedValue(panel({ status: 'Setup' }));
-    prisma.interviewRound.updateMany.mockResolvedValue({ count: 4 });
+    prisma.interviewRound.count.mockResolvedValue(4);
     const res = await call(hr.openScoring, { user: hro });
     expect(prisma.interviewRound.updateMany).toHaveBeenCalledWith({
       where: { panelId: null, status: 'Scheduled', resultsRecordedAt: null, application: { vacancyId: 3 } }, data: { panelId: 9 }
