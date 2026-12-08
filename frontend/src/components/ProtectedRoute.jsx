@@ -10,6 +10,8 @@ const ROLE_RANK = { HR_Officer: 1, Senior_HR_Officer: 2, Principal_HR_Officer: 3
 // Overview, other HR roles on the operational Home, and an accounts-only
 // system administrator (no HR role) on Staff accounts.
 export function staffHome(staff) {
+  // Audit & QA has nothing waiting for them - they start on the vacancies.
+  if (staff?.isAuditor) return '/hr';
   if (!staff?.role) return staff?.isSystemAdmin ? '/hr/staff-accounts' : '/staff/login';
   // Every HR role lands on the Inbox - what is waiting for them.
   return '/hr/inbox';
@@ -60,7 +62,8 @@ export function RequireInternalCandidate({ children }) {
 export function RequireStaff({ minRole = 'HR_Officer', children }) {
   const { staff } = useAuth();
   if (!staff) return <Navigate to="/staff/login" replace />;
-  if ((ROLE_RANK[staff.role] || 0) < (ROLE_RANK[minRole] || 0)) {
+  // Audit & QA reads every staff page (the server refuses any change).
+  if (!staff.isAuditor && (ROLE_RANK[staff.role] || 0) < (ROLE_RANK[minRole] || 0)) {
     // Browser history is a per-tab stack of URLs, not per-account - it has
     // no idea a different, higher-privileged account was signed in when a
     // page like this was last visited. Back (or a stale bookmark, or a
@@ -86,10 +89,19 @@ export function RequireSystemAdmin({ children }) {
 
 // Settings & data - a system administrator, or Manager+ (backend:
 // requireSystemAdminOrRole).
+// The audit log - system administrators and Audit & QA (backend:
+// requireSystemAdminOrAuditor).
+export function RequireSystemAdminOrAuditor({ children }) {
+  const { staff } = useAuth();
+  if (!staff) return <Navigate to="/staff/login" replace />;
+  if (!staff.isSystemAdmin && !staff.isAuditor) return <Navigate to={staffHome(staff)} replace />;
+  return children;
+}
+
 export function RequireSystemAdminOrRole({ minRole, children }) {
   const { staff } = useAuth();
   if (!staff) return <Navigate to="/staff/login" replace />;
-  if (!staff.isSystemAdmin && (ROLE_RANK[staff.role] || 0) < (ROLE_RANK[minRole] || 0)) return <Navigate to={staffHome(staff)} replace />;
+  if (!staff.isSystemAdmin && !staff.isAuditor && (ROLE_RANK[staff.role] || 0) < (ROLE_RANK[minRole] || 0)) return <Navigate to={staffHome(staff)} replace />;
   return children;
 }
 

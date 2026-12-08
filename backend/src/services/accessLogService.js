@@ -40,7 +40,8 @@ function alreadyRecorded(key, now) {
 async function record(req, { action, vacancyId = null, applicationId = null, candidateIds = [], detail, committeeMember } = {}) {
   const actor = actorOf(req, committeeMember);
   const ids = [...new Set(candidateIds.filter(Number.isInteger))].sort((a, b) => a - b);
-  const key = JSON.stringify([actor.actorType, actor.staffUserId, actor.actorLabel, action, vacancyId, applicationId, ids, detail?.filename]);
+  // The page path counts too - Audit & QA views (middleware/auth.js) differ only by it.
+  const key = JSON.stringify([actor.actorType, actor.staffUserId, actor.actorLabel, action, vacancyId, applicationId, ids, detail?.filename, detail?.path]);
   if (alreadyRecorded(key, Date.now())) return;
   try {
     await prisma.dataAccessLog.create({

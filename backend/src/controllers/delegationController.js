@@ -54,7 +54,8 @@ async function create(req, res) {
 // everyone else (Senior HR Officer, who can also reach this feature)
 // only sees delegations they made themselves.
 async function list(req, res) {
-  const isOversight = (ROLE_RANK[req.user.role] || 0) >= ROLE_RANK.Principal_HR_Officer;
+  // Audit & QA sees the full history too (read-only).
+  const isOversight = Boolean(req.user.isAuditor) || (ROLE_RANK[req.user.role] || 0) >= ROLE_RANK.Principal_HR_Officer;
   const delegations = isOversight
     ? await delegationModel.findAll()
     : await delegationModel.findAllByDelegator(req.user.id);

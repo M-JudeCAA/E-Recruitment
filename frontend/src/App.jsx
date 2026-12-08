@@ -52,7 +52,7 @@ import PrivacyNotice from "./views/PrivacyNotice";
 import ExternalSiteClosed from "./views/ExternalSiteClosed";
 import EmailPreferences from "./views/EmailPreferences";
 import { useExternalSiteOpen } from "./models/siteStatus";
-import { RequireCandidate, RequireStaff, RequireSystemAdmin, RequireSystemAdminOrRole, RequireStaffPort, GuestPortGate, InternalPortGate, RequireInternalCandidate } from "./components/ProtectedRoute";
+import { RequireCandidate, RequireStaff, RequireSystemAdmin, RequireSystemAdminOrAuditor, RequireSystemAdminOrRole, RequireStaffPort, GuestPortGate, InternalPortGate, RequireInternalCandidate } from "./components/ProtectedRoute";
 
 // Padding lives here, not on the app shell - Navbar/Footer render outside
 // this entirely, full width with no inset. Only routes nested under this
@@ -290,9 +290,9 @@ export default function App() {
           <Route
             path="/hr/audit-log"
             element={
-              <RequireSystemAdmin>
+              <RequireSystemAdminOrAuditor>
                 <AuditLogPage />
-              </RequireSystemAdmin>
+              </RequireSystemAdminOrAuditor>
             }
           />
           <Route
