@@ -5,6 +5,7 @@ import staffClient from '../models/staffApiClient';
 import { useConfirm } from './ConfirmDialog';
 import Card from './Card';
 import Button from './Button';
+import { showDateTime } from '../utils/dates';
 
 // The signed-in staff member's unfinished New Listing drafts
 // (/api/vacancy-drafts - private to them), with Continue and Delete.
@@ -47,7 +48,7 @@ export default function VacancyDraftsList() {
         }}>
           <div style={{ minWidth: 0 }}>
             <div style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{d.title || 'Untitled listing'}</div>
-            <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>Last saved {new Date(d.updatedAt).toLocaleString()}</div>
+            <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>Last saved {showDateTime(d.updatedAt)}</div>
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
             <Button variant="ghost" style={{ padding: '4px 10px', color: 'var(--color-danger)' }} onClick={() => remove(d)}>Delete</Button>

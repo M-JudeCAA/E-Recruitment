@@ -9,6 +9,7 @@ import MonthlyMetricChart from '../components/charts/MonthlyMetricChart';
 import MonthlyStackedBarChart from '../components/charts/MonthlyStackedBarChart';
 import { CHART_SERIES } from '../theme/chartPalette';
 import { debounce } from '../utils/debounce';
+import { showDateTime } from '../utils/dates';
 
 
 // SLA compliance reads green/amber/red against the same duration-based
@@ -87,7 +88,7 @@ function DelegationActivityList({ rows, loading }) {
                 <strong>{r.delegateName}</strong> acted for <strong>{r.delegatorName}</strong>
               </div>
               <div style={{ fontSize: 11, color: 'var(--color-text-muted)', marginTop: 2 }}>
-                {r.action} &middot; {new Date(r.usedAt).toLocaleString()}
+                {r.action} &middot; {showDateTime(r.usedAt)}
               </div>
             </div>
           ))}

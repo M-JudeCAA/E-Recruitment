@@ -634,12 +634,23 @@ async function close(req, res) {
   if (disputed.length) {
     return res.status(422).json({ error: `The chair still has ${disputed.length} disputed applicant(s) to settle`, disputed: disputed.map((r) => r.candidateName) });
   }
-  const moved = await model.moveExercise(exercise.id, 'Moderation', { status: 'Closed', closedAt: new Date(), closedById: req.user.id });
-  if (moved.count === 0) return res.status(409).json({ error: 'The exercise has already been closed' });
-  await prisma.$transaction(rows.map((r) => prisma.application.update({
-    where: { id: r.applicationId },
-    data: { committeeRank: r.rank, committeeBand: r.band, committeeScore: r.score, committeeAgreement: r.agreement }
-  })));
+  // One transaction: the exercise closes only together with the ranking on
+  // every application, so a failed write leaves it in Moderation to retry.
+  const closed = await prisma.$transaction(async (tx) => {
+    const moved = await tx.shortlistExercise.updateMany({
+      where: { id: exercise.id, status: 'Moderation' },
+      data: { status: 'Closed', closedAt: new Date(), closedById: req.user.id }
+    });
+    if (moved.count === 0) return false;
+    for (const r of rows) {
+      await tx.application.update({
+        where: { id: r.applicationId },
+        data: { committeeRank: r.rank, committeeBand: r.band, committeeScore: r.score, committeeAgreement: r.agreement }
+      });
+    }
+    return true;
+  });
+  if (!closed) return res.status(409).json({ error: 'The exercise has already been closed' });
   await audit(exercise.vacancyId, 'Shortlisting committee closed', req.user.id, {
     ranking: rows.map((r) => ({
       applicationId: r.applicationId, rank: r.rank, band: r.band, score: r.score,

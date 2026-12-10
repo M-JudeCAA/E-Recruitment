@@ -14,6 +14,7 @@ import Modal from '../components/Modal';
 import StatusBadge from '../components/StatusBadge';
 import Pagination, { usePagination } from '../components/Pagination';
 import { useConfirm } from '../components/ConfirmDialog';
+import { showDate, showDateTime } from '../utils/dates';
 
 // Settings (a system administrator or HR Manager+) and candidates' data:
 // erasure requests to complete or refuse, and the log of every erasure
@@ -47,7 +48,7 @@ function SettingRow({ setting, onSaved }) {
       </div>
       <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>
         {setting.help} Allowed: {setting.min}-{setting.max}; default {setting.default}.
-        {setting.updatedBy && ` Last changed by ${setting.updatedBy.name} on ${new Date(setting.updatedAt).toLocaleDateString()}.`}
+        {setting.updatedBy && ` Last changed by ${setting.updatedBy.name} on ${showDate(setting.updatedAt)}.`}
       </div>
       {error && <div style={{ color: 'var(--color-danger)', fontSize: 13 }}>{error}</div>}
     </div>
@@ -131,7 +132,7 @@ export default function SettingsAndData() {
                     <strong>{r.candidate.fullName}</strong>
                     {!r.candidate.purgedAt && <span style={{ color: 'var(--color-text-muted)', fontSize: 13 }}>{r.candidate.email}</span>}
                     <StatusBadge status={r.status === 'Refused' ? 'Rejected' : r.status} label={r.status} />
-                    <span style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>asked {new Date(r.createdAt).toLocaleDateString()}</span>
+                    <span style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>asked {showDate(r.createdAt)}</span>
                   </div>
                   {r.reason && <div style={{ fontSize: 13, fontStyle: 'italic' }}>"{r.reason}"</div>}
                   {r.candidate.applications?.length > 0 && !r.candidate.purgedAt && (
@@ -148,7 +149,7 @@ export default function SettingsAndData() {
                     </div>
                   ) : (
                     <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>
-                      {r.status} {r.decidedAt ? `on ${new Date(r.decidedAt).toLocaleDateString()}` : ''}{r.decidedBy ? ` by ${r.decidedBy.name}` : ''}
+                      {r.status} {r.decidedAt ? `on ${showDate(r.decidedAt)}` : ''}{r.decidedBy ? ` by ${r.decidedBy.name}` : ''}
                       {r.decisionReason ? ` - ${r.decisionReason}` : ''}
                     </div>
                   )}
@@ -166,7 +167,7 @@ export default function SettingsAndData() {
                   <tbody>
                     {purgePager.pageRows.map((p) => (
                       <tr key={p.id}>
-                        <td style={{ padding: '6px 8px' }}>{new Date(p.at).toLocaleString()}</td>
+                        <td style={{ padding: '6px 8px' }}>{showDateTime(p.at)}</td>
                         <td style={{ padding: '6px 8px' }}>#{p.candidateId}</td>
                         <td style={{ padding: '6px 8px' }}>{p.reason === 'ErasureRequest' ? 'Candidate\'s request' : 'Retention period passed'}</td>
                         <td style={{ padding: '6px 8px' }}>

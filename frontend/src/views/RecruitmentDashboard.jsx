@@ -22,6 +22,7 @@ import CsvDownloadButton from '../components/CsvDownloadButton';
 import Pagination, { usePagination } from '../components/Pagination';
 import { POSITION_LEVELS } from '../utils/positionLevels';
 import { printDocument, escapeHtml } from '../utils/printDocument';
+import { showDateTime } from '../utils/dates';
 
 // The recruitment dashboard (FR-ATS-070 to 074; backend
 // recruitmentMetricsService): every metric with its formula, data source and
@@ -202,7 +203,7 @@ export default function RecruitmentDashboard() {
 
   const print = () => {
     const described = FILTER_KEYS.filter((k) => filters[k]).map((k) => `${k}: ${filters[k]}`).join(', ') || 'none';
-    const body = `<h1>UCAA recruitment dashboard</h1><p>Generated ${escapeHtml(new Date(report.generatedAt).toLocaleString())}. Filters: ${escapeHtml(described)}. ${report.vacancies} vacancy(ies) in range.</p>`
+    const body = `<h1>UCAA recruitment dashboard</h1><p>Generated ${escapeHtml(showDateTime(report.generatedAt))}. Filters: ${escapeHtml(described)}. ${report.vacancies} vacancy(ies) in range.</p>`
       + '<table><thead><tr><th>Metric</th><th>Value</th><th>In brief</th><th>How it is worked out</th></tr></thead><tbody>'
       + report.metrics.map((m) => `<tr><td>${escapeHtml(m.label)}</td><td>${escapeHtml(display(m))}</td><td>${escapeHtml(m.summary)}</td><td>${escapeHtml(m.formula)}</td></tr>`).join('')
       + '</tbody></table>'

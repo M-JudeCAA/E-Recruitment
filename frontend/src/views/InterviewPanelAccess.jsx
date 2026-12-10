@@ -10,7 +10,7 @@ import TextArea from '../components/TextArea';
 import Skeleton from '../components/Skeleton';
 import { useConfirm } from '../components/ConfirmDialog';
 import { Profile, AdvertPane, CodeSignIn, MicrosoftSignIn } from '../components/panel/PanelShared';
-import { totalOf, complete, validMark, formatScore, TOTAL_MARKS } from '../utils/interviewPanel';
+import { totalOf, complete, validMark, formatScore, groupChanges, TOTAL_MARKS } from '../utils/interviewPanel';
 
 // Public page - an interview panelist's private link (UAT, 8 Dec 2026:
 // interviews scored in the system instead of on paper). The panelist scores
@@ -23,7 +23,7 @@ import { totalOf, complete, validMark, formatScore, TOTAL_MARKS } from '../utils
 // interviewPanelistController.js.
 
 const muted = { fontSize: 13, color: 'var(--color-text-muted)' };
-const when = (d) => (d ? new Date(d).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Time to be confirmed');
+const when = (d) => (d ? new Date(d).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Time to be confirmed');
 const STATE = {
   notStarted: { label: 'Not scored', icon: <Circle size={16} color="var(--color-border)" /> },
   draft: { label: 'Saved, not submitted', icon: <CircleDot size={16} color="var(--color-warning, #b7791f)" /> },
@@ -218,8 +218,11 @@ function PanelScores({ apiBase, data, onChanged }) {
         <div style={{ marginTop: 12 }}>
           <strong style={{ fontSize: 14 }}>Changes at the review</strong>
           <ul style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: 13 }}>
-            {history.map((h, i) => (
-              <li key={i}>{h.name}: {data.criteria.find((c) => c.id === h.criterionId)?.label || h.criterionId} {formatScore(h.from)} → {formatScore(h.to)} - {h.reason}</li>
+            {groupChanges(history).map((g, i) => (
+              <li key={i}>
+                {g.name}: {g.marks.map((h) => `${data.criteria.find((c) => c.id === h.criterionId)?.label || h.criterionId} ${formatScore(h.from)} → ${formatScore(h.to)}`).join('; ')}
+                <span style={{ display: 'block', color: 'var(--color-text-muted)' }}>Reason: {g.reason}</span>
+              </li>
             ))}
           </ul>
         </div>

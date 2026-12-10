@@ -1,5 +1,6 @@
 import React from 'react';
 import { experienceTotal } from '../utils/experienceYears';
+import { qualificationText } from '../utils/qualificationText';
 
 // A CV generated on demand for HR, straight from the same structured data
 // the candidate entered across the apply wizard (Profile step's education/
@@ -17,7 +18,7 @@ const rowStyle = { display: 'flex', justifyContent: 'space-between', gap: 12, pa
 const RELOCATE_LABELS = { Yes: 'Yes', No: 'No', Depends: 'Depends on the offer' };
 
 function formatDate(d) {
-  return d ? new Date(d).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : null;
+  return d ? new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : null;
 }
 
 export default function GeneratedCvPrintLayout({ candidate, application, vacancyTitle, vacancyJobRef }) {
@@ -49,7 +50,7 @@ export default function GeneratedCvPrintLayout({ candidate, application, vacancy
       {(c.education || []).length === 0 && <p style={{ color: '#777' }}>None on file.</p>}
       {(c.education || []).map((e) => (
         <div key={e.id} style={rowStyle}>
-          <span><strong>{e.qualificationLevel || e.qualificationLevelText}</strong> in {e.fieldOfStudy} &mdash; {e.institution}{e.cgpa ? `, CGPA ${e.cgpa}` : ''}</span>
+          <span><strong>{qualificationText(e)}</strong> &mdash; {e.institution}{e.cgpa ? `, CGPA ${e.cgpa}` : ''}</span>
           <span style={{ color: '#555', whiteSpace: 'nowrap' }}>{e.yearCompleted || 'In progress'}</span>
         </div>
       ))}

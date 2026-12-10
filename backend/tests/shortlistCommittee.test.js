@@ -60,7 +60,7 @@ beforeEach(() => {
   prisma.shortlistAssignment.findMany.mockResolvedValue([]);
   prisma.staffUser.findFirst.mockResolvedValue(null);
   prisma.application.findFirst.mockResolvedValue(null);
-  prisma.$transaction = jest.fn((ops) => Promise.all(ops));
+  prisma.$transaction = jest.fn((arg) => (typeof arg === 'function' ? arg(prisma) : Promise.all(arg)));
   sendMail.mockResolvedValue({ messageId: 'x' });
 });
 

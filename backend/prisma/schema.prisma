@@ -1166,6 +1166,10 @@ enum ShortlistBand {
   Majority // every essential criterion met by majority (or the chair's decision)
   Disputed // an essential criterion with no clear majority - the chair must decide
   NotQualified // an essential criterion a majority (or the chair) found not met
+  // Scoring 2 (3 Dec 2026, shortlistCommitteeService.computeResults): 70
+  // points or more on the 70/30 sheet passes.
+  Passed
+  Failed // below the pass mark
 }
 
 // A vacancy's shortlisting exercise: a committee of people outside HR (HR

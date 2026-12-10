@@ -13,7 +13,7 @@ const samePerson = (a, b) => (a.email && b.email
 // never the same person). Panelists don't
 // need system accounts. `suggestions` are people who sat on this vacancy's
 // panels before - one click adds them back.
-export default function PanelEditor({ value, onChange, suggestions = [] }) {
+export default function PanelEditor({ value, onChange, suggestions = [], scoredInSystem = false }) {
   const panel = value.length ? value : [emptyPanelist()];
 
   const update = (index, field, v) => onChange(panel.map((p, i) => (i === index ? { ...p, [field]: v } : p)));
@@ -31,7 +31,9 @@ export default function PanelEditor({ value, onChange, suggestions = [] }) {
     <div>
       <span style={sectionLabel}>Interview panel</span>
       <p style={{ ...hintText, margin: '0 0 8px' }}>
-        Mark the chair (crown) and the secretary (pen). No system account needed. Panelists with an email get a calendar invitation for their interviews, kept up to date if anything changes. They score on the paper score sheet.
+        Mark the chair (crown) and the secretary (pen). No system account needed. Panelists with an email get a calendar invitation for their interviews, kept up to date if anything changes. {scoredInSystem
+          ? 'The vacancy\'s interview panel scores each candidate in the system, through their own links.'
+          : 'They score on the paper score sheet.'}
       </p>
       {unused.length > 0 && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10, alignItems: 'center' }}>

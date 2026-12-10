@@ -15,6 +15,7 @@ import { AddMemberForm } from './ShortlistCommittee';
 import { inputStyle, sectionLabel, hintText, chipStyle } from './interviews/formStyles';
 import { printFromApi } from '../utils/printDocument';
 import { sheetTotal, formatScore, finalScore, TOTAL_MARKS, MAX_COMPETENCY_WEIGHT } from '../utils/interviewPanel';
+import { showDate } from '../utils/dates';
 
 // HR's side of a vacancy's interview panel (backend interviewPanelController.js,
 // UAT 8 Dec 2026 - interviews scored in the system instead of on paper).
@@ -31,7 +32,7 @@ import { sheetTotal, formatScore, finalScore, TOTAL_MARKS, MAX_COMPETENCY_WEIGHT
 const ROLE_RANK = { HR_Officer: 1, Senior_HR_Officer: 2, Principal_HR_Officer: 3, Manager: 4, Director: 5 };
 const NOMINATION_TEXT = { Draft: 'Not yet sent to the DHRA.', Submitted: 'With the DHRA for approval.', Approved: 'Approved by the DHRA.', Returned: 'Returned by the DHRA.' };
 const STAGE_TEXT = { Setup: 'Setting up', Scoring: 'Scoring', Closed: 'Closed' };
-const when = (d) => (d ? new Date(d).toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Time to be confirmed');
+const when = (d) => (d ? new Date(d).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Time to be confirmed');
 const cell = { padding: '8px 10px', borderBottom: '1px solid var(--color-border)', textAlign: 'left', verticalAlign: 'top', fontSize: 13 };
 
 function SheetEditor({ criteria, competencyWeight, editable, onSave, busy }) {
@@ -117,14 +118,14 @@ function Nomination({ panel, canEdit, isDhra, busy, onSubmit, onApprove, onRetur
   const s = panel.nominationStatus;
   const tone = s === 'Approved' ? 'var(--color-accent)' : s === 'Returned' ? 'var(--color-danger)' : s === 'Submitted' ? 'var(--color-warning)' : 'var(--color-border)';
   return (
-    <div style={{ border: `1px solid ${tone}`, borderLeftWidth: 4, borderRadius: 'var(--radius-sm)', padding: '10px 12px', margin: '12px 0' }}>
+    <div style={{ borderStyle: 'solid', borderColor: tone, borderWidth: '1px 1px 1px 4px', borderRadius: 'var(--radius-sm)', padding: '10px 12px', margin: '12px 0' }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         <ShieldCheck size={16} /> <strong>Panel approval</strong> <span style={{ fontSize: 13 }}>{NOMINATION_TEXT[s]}</span>
       </div>
       <div style={{ ...hintText, marginTop: 4 }}>
         {panel.nominationSubmittedAt && `Submitted ${when(panel.nominationSubmittedAt)}${panel.nominationSubmittedBy ? ` by ${panel.nominationSubmittedBy.name}` : ''}. `}
         {panel.nominationDecidedAt && `${s === 'Returned' ? 'Returned' : 'Approved'} ${when(panel.nominationDecidedAt)}${panel.nominationDecidedBy ? ` by ${panel.nominationDecidedBy.name}` : ''}.`}
-        {s === 'Submitted' && panel.nominationSubmittedByYou && ' You submitted it, so another Director approves or returns it.'}
+        {s === 'Submitted' && panel.nominationSubmittedByYou && (isDhra ? ' You submitted it, so another Director approves or returns it.' : ' The DHRA approves or returns it - it is in their Inbox.')}
         {s === 'Submitted' && !panel.nominationSubmittedByYou && (isDhra ? ' You can change the panel below before approving - every change is recorded.' : ' The panel can\'t be changed while it is with the DHRA.')}
         {s === 'Approved' && ' Changing the panel now sends it back for approval.'}
       </div>
@@ -286,8 +287,8 @@ function ExcoReport({ panel, base, vacancyId, canRecord, onChanged, reportError 
           <ShieldCheck size={14} color="var(--color-accent)" /> EXCO approved the report:{' '}
           <DocumentLink url={panel.excoDocumentUrl} name={panel.excoDocumentName} style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}><FileText size={13} /> {panel.excoDocumentName}</DocumentLink>
           {panel.excoReference && <> · {panel.excoReference}</>}
-          {panel.excoApprovedOn && <> · approved {new Date(panel.excoApprovedOn).toLocaleDateString()}</>}
-          {panel.excoUploadedBy && <span style={{ display: 'block', ...hintText }}>Recorded by {panel.excoUploadedBy.name} on {new Date(panel.excoUploadedAt).toLocaleDateString()}. The merit list can now be proposed.</span>}
+          {panel.excoApprovedOn && <> · approved {showDate(panel.excoApprovedOn)}</>}
+          {panel.excoUploadedBy && <span style={{ display: 'block', ...hintText }}>Recorded by {panel.excoUploadedBy.name} on {showDate(panel.excoUploadedAt)}. The merit list can now be proposed.</span>}
         </p>
       ) : canRecord ? (
         <>
@@ -300,7 +301,8 @@ function ExcoReport({ panel, base, vacancyId, canRecord, onChanged, reportError 
   );
 }
 
-export default function InterviewPanel({ vacancy, staffRole, onChanged }) {
+// onPanel(panel | null) tells the page around it where the panel stands.
+export default function InterviewPanel({ vacancy, staffRole, onChanged, onPanel }) {
   const confirm = useConfirm();
   const reportError = useReportError();
   const rank = ROLE_RANK[staffRole] || 0;
@@ -318,6 +320,7 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged }) {
   const load = useCallback(() => staffClient.get(base).then((res) => setData(res.data))
     .catch((err) => setError(err.response?.data?.error || 'Could not load the interview panel')), [base]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { if (data) onPanel?.(data.panel || null); }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
   // Panelists' scores arrive while HR watches.
   useDashboardEvents(useCallback((event, payload) => {
     if (event === 'InterviewPanelUpdated' && payload?.vacancyId === vacancy.id) load();
@@ -422,7 +425,7 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged }) {
 
       <SheetEditor criteria={panel.criteria} competencyWeight={panel.competencyWeight} editable={canEdit && setup} busy={busy}
         onSave={(criteria, competencyWeight) => run(() => staffClient.patch(base, { criteria, competencyWeight }), 'Score sheet saved.')} />
-      <Panelists panel={panel} editable={editable} canManage={canEdit} busy={busy} internalDomains={data.internalDomains}
+      <Panelists panel={panel} editable={editable} canManage={setup ? editable : canEdit} busy={busy} internalDomains={data.internalDomains}
         onAdd={addPanelist} onRemove={removePanelist} onReissue={reissue}
         onChair={(p) => run(() => staffClient.patch(`${base}/panelists/${p.id}`, { isChair: true }), `${p.name} now chairs the panel.`)}
         onSecretary={(p, on) => run(() => staffClient.patch(`${base}/panelists/${p.id}`, { isSecretary: on }), on ? `${p.name} is now the panel secretary.` : `${p.name} is no longer the secretary.`)} />

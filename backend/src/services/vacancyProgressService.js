@@ -173,7 +173,7 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
           `${plural(resultsDue, 'interview')} held with no results recorded. Record them from the panel’s signed score sheet.`, 'record results', 'interviews');
       } else if (awaitingExco.length) {
         next = step('attachExco', 'HR_Officer',
-          `${plural(awaitingExco.length, 'candidate')} on the interview shortlist still need EXCO’s approval. Print the shortlist for EXCO and attach the signed copy.`,
+          `${plural(awaitingExco.length, 'candidate')} on the interview shortlist still need EXCO’s approval. Print the shortlist for EXCO and record EXCO’s decision with the signed minute.`,
           'EXCO approval', 'interviews', EXCO_STEP);
       } else if (shortlisted.length) {
         next = step('scheduleInterviews', 'Senior_HR_Officer',
@@ -182,7 +182,7 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
         next = step('interviewsBooked', null, `${plural(scheduled, 'interview')} booked.`, 'interviews', 'interviews', { who: 'Interview panel' });
       } else if (panel && panel.status === 'Closed' && !panel.excoDocumentUrl) {
         next = step('attachExcoReport', 'HR_Officer',
-          'The interview panel has closed. Print the interview report for EXCO and attach the signed copy - the merit list follows it.', 'EXCO report approval', 'interviews');
+          'The interview panel has closed. Print the interview report for EXCO and record EXCO’s decision with the signed minute - the merit list follows it.', 'EXCO decision on the report', 'interviews');
       } else {
         next = step('proposeMerit', 'Senior_HR_Officer',
           'Every interview has a verdict. Rank the candidates on the merit list and propose it.', 'propose merit list', 'merit');
@@ -191,7 +191,7 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
       stepIndex = 3;
       stage = { label: 'EXCO approval', tone: 'warn' };
       next = step('attachExco', 'HR_Officer',
-        `Print the interview shortlist for EXCO and attach the signed copy (${plural(awaitingExco.length, 'candidate')}).`, 'EXCO approval', 'interviews', EXCO_STEP);
+        `Print the shortlist for EXCO and record EXCO’s decision with the signed minute (${plural(awaitingExco.length, 'candidate')}).`, 'EXCO approval', 'interviews', EXCO_STEP);
     } else if (shortlisted.length) {
       stepIndex = 4;
       stage = { label: 'Interviews', tone: 'info' };

@@ -23,6 +23,7 @@ import DocumentLink from './DocumentLink';
 import GeneratedCvLink, { uploadedCv } from './GeneratedCvLink';
 import { useEmploymentCheckRequired } from '../models/siteStatus';
 import { experienceTotal } from '../utils/experienceYears';
+import { showDate } from '../utils/dates';
 
 // Matches backend/src/middleware/auth.js's 5-tier ROLE_RANK - used so
 // "Recommend for offer" (Principal HR Officer+), "Approve offer"
@@ -211,7 +212,7 @@ export default function ApplicationReviewCard({
 
       {app.status === 'Rejected' && (
         <div style={{ fontSize: 13, color: 'var(--color-danger)', margin: '6px 0' }}>
-          Rejected{app.rejectedBy?.name ? ` by ${app.rejectedBy.name}` : ''}{app.rejectedAt ? ` on ${new Date(app.rejectedAt).toLocaleDateString()}` : ''}
+          Rejected{app.rejectedBy?.name ? ` by ${app.rejectedBy.name}` : ''}{app.rejectedAt ? ` on ${showDate(app.rejectedAt)}` : ''}
           {app.rejectionReason ? `: "${app.rejectionReason}"` : ''}
           {' '}
           <button type="button" onClick={async () => { const problem = await printFromApi(staffClient, `/api/documents/applications/${app.id}/regret-letter`); if (problem) setError(problem); }}

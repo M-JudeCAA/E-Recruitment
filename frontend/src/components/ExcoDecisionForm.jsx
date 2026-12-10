@@ -6,6 +6,7 @@ import TextField from './TextField';
 import TextArea from './TextArea';
 import DocumentLink from './DocumentLink';
 import { hintText, sectionLabel } from './interviews/formStyles';
+import { showDate } from '../utils/dates';
 
 // EXCO's decision on a report, as HR records it from the signed minute (UAT,
 // 8 Dec 2026; backend services/excoDecisionService.js): Approved, Approved
@@ -174,7 +175,7 @@ export function ExcoDecisionHistory({ decisions }) {
         <div key={d.id} style={{ fontSize: 13, padding: '6px 0', borderTop: '1px solid var(--color-border)' }}>
           <Gavel size={13} /> <strong>{DECISION_WORDS[d.decision]}</strong>
           {d.excoReference && <> · {d.excoReference}</>}
-          {d.decidedOn && <> · {new Date(d.decidedOn).toLocaleDateString()}</>}
+          {d.decidedOn && <> · {showDate(d.decidedOn)}</>}
           {' · '}<DocumentLink url={d.documentUrl} name={d.documentName} style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}><FileText size={13} /> {d.documentName}</DocumentLink>
           {d.nextStep && <div style={hintText}>Next: {STEP_LABELS[d.nextStep]}</div>}
           {d.comments && <div style={{ ...hintText, whiteSpace: 'pre-wrap' }}>EXCO: {d.comments}</div>}
@@ -185,7 +186,7 @@ export function ExcoDecisionHistory({ decisions }) {
               {d.changes.reorderReason && <> - {d.changes.reorderReason}</>}
             </div>
           )}
-          <div style={hintText}>Recorded by {d.recordedBy?.name || 'HR'} on {new Date(d.recordedAt).toLocaleDateString()}</div>
+          <div style={hintText}>Recorded by {d.recordedBy?.name || 'HR'} on {showDate(d.recordedAt)}</div>
         </div>
       ))}
     </div>

@@ -99,3 +99,35 @@ test("members' links stop working once their access end has passed", async () =>
   // Past the access end, even a signed-in member is turned away.
   expectStatus(await api().get(`/api/shortlist-panel/${member.token}`).set('Cookie', cookie), 410);
 });
+
+// Found in the 10 Dec 2026 clickthrough: closing a scoring-2 committee wrote
+// the bands "Passed"/"Failed", which the database didn't accept, and had
+// already marked the exercise Closed - leaving it closed with no ranking.
+test('closing a scoring-2 committee snapshots Passed and Failed onto the applications', async () => {
+  expectStatus(await api(tokens.shro).patch(base, { criteria: [
+    { kind: 'Essential', label: 'Relevant degree', weight: 1 },
+    { kind: 'Desirable', label: 'HR information system', weight: 1 }
+  ] }), 200);
+  expectStatus(await api(tokens.shro).post(`${base}/nomination/submit`, {}), 200);
+  expectStatus(await api(tokens.dhra).post(`${base}/nomination/approve`, {}), 200);
+  const apps = [];
+  for (const name of ['Ann Strong', 'Bob Weak']) {
+    apps.push(await prisma.application.create({ data: { candidate: { create: { fullName: name, email: `${name.split(' ')[0].toLowerCase()}@example.com`, candidateType: 'External' } }, vacancy: { connect: { id: vacancy.id } }, status: 'UnderReview', submittedDate: new Date() } }));
+  }
+  expectStatus(await api(tokens.shro).post(`${base}/open`, {}), 200);
+  const exercise = await prisma.shortlistExercise.findUnique({ where: { vacancyId: vacancy.id } });
+  expect(exercise.scoring).toBe(2);
+  const [degree, hris] = exercise.criteria;
+  for (const member of await prisma.shortlistMember.findMany()) {
+    const cookie = `${verification.COOKIE}=${verification.sessionValue(member)}`;
+    const rate = (app, ratings) => api().put(`/api/shortlist-panel/${member.token}/applicants/${app.id}/ratings`).set('Cookie', cookie).send({ ratings });
+    expectStatus(await rate(apps[0], [{ criterionId: degree.id, value: 2 }, { criterionId: hris.id, value: 4 }]), 200);
+    expectStatus(await rate(apps[1], [{ criterionId: degree.id, value: 0, comment: 'Diploma only' }, { criterionId: hris.id, value: 5 }]), 200);
+    expectStatus(await api().post(`/api/shortlist-panel/${member.token}/submit`).set('Cookie', cookie).send({}), 200);
+  }
+  expectStatus(await api(tokens.shro).post(`${base}/moderation`, {}), 200);
+  expect(expectStatus(await api(tokens.shro).post(`${base}/close`, {}), 200).body.exercise.status).toBe('Closed');
+  const [ann, bob] = await prisma.application.findMany({ orderBy: { id: 'asc' } });
+  expect(ann).toEqual(expect.objectContaining({ committeeRank: 1, committeeBand: 'Passed', committeeScore: 94 }));
+  expect(bob).toEqual(expect.objectContaining({ committeeRank: 2, committeeBand: 'Failed', committeeScore: 30 }));
+});

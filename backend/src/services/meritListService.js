@@ -168,6 +168,7 @@ async function getBoard(vacancyId) {
   const lastApproval = latest(onList.filter((a) => a.meritStatus === 'Approved'), 'meritApprovedAt');
   const locked = applications.some((a) => a.offer && ACTIVE_OFFER_STATUSES.includes(a.offer.status));
   const excoOrder = await excoOrderFor(vacancyId);
+  const gate = state === 'NotStarted' ? await panelGate(vacancyId) : null;
   // The reserve list's retention (reservePoolService): reserves can be moved
   // up only until then.
   const reservePoolMonths = await reservePool.months();
@@ -190,9 +191,26 @@ async function getBoard(vacancyId) {
     // EXCO changed the order of appointment on the interview report: the
     // merit list follows it (propose refuses another order), with its reason.
     excoOrder,
+    // The interview panel still to close ('panel') or EXCO's decision on its
+    // report still to record ('exco') - proposing is refused until then.
+    waitingFor: gate ? { step: gate.waitingFor, message: gate.message } : null,
     suggestedOrder: [...entries.filter((e) => e.status === 'Interviewed'), ...eligible]
       .sort((a, b) => byExco(excoOrder, a) - byExco(excoOrder, b) || compareByResult(a, b)).map((r) => r.applicationId)
   };
+}
+
+// Interviews scored by the interview panel (8 Dec 2026): the merit list
+// follows the panel's report, once EXCO has approved it. What it is still
+// waiting for, or null.
+const PANEL_GATES = {
+  panel: { code: 'PANEL_NOT_CLOSED', message: 'The interview panel is still scoring - close it first, then record EXCO’s decision on its report' },
+  exco: { code: 'EXCO_REPORT_APPROVAL_REQUIRED', message: 'Record EXCO’s decision on the interview report before proposing the merit list' }
+};
+async function panelGate(vacancyId) {
+  const panel = await prisma.interviewPanel.findUnique({ where: { vacancyId }, select: { status: true, excoDocumentUrl: true } });
+  if (panel && panel.status !== 'Closed') return { waitingFor: 'panel', ...PANEL_GATES.panel };
+  if (panel && !panel.excoDocumentUrl) return { waitingFor: 'exco', ...PANEL_GATES.exco };
+  return null;
 }
 
 // Position in EXCO's order (those it didn't place come after).
@@ -213,15 +231,8 @@ const excoOrderFor = (vacancyId) => require('./excoDecisionService').excoOrder(v
 async function propose(vacancyId, applicationIds, applicationRankVersions, proposedById) {
   const vacancy = await prisma.vacancy.findUnique({ where: { id: vacancyId } });
   if (!vacancy) throw new AppError('Vacancy not found', 404);
-  // Interviews scored by the interview panel (8 Dec 2026): the merit list
-  // follows the panel's report, once EXCO has approved it.
-  const panel = await prisma.interviewPanel.findUnique({ where: { vacancyId }, select: { status: true, excoDocumentUrl: true } });
-  if (panel && panel.status !== 'Closed') {
-    throw new AppError('The interview panel is still scoring - close it first, then attach EXCO’s approval of its report', 409, 'PANEL_NOT_CLOSED');
-  }
-  if (panel && !panel.excoDocumentUrl) {
-    throw new AppError('Attach the interview report as EXCO approved it before proposing the merit list', 409, 'EXCO_REPORT_APPROVAL_REQUIRED');
-  }
+  const waiting = await panelGate(vacancyId);
+  if (waiting) throw new AppError(waiting.message, 409, waiting.code);
 
   const all = await prisma.application.findMany({
     where: { vacancyId },

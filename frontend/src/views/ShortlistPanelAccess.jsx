@@ -14,6 +14,7 @@ import { essentialOptions, desirableLabels, desirableValues, ratingLabel, format
 import Pagination, { usePagination } from '../components/Pagination';
 import { Chips } from '../components/workspace/ui';
 import { Profile, AdvertPane, CodeSignIn, MicrosoftSignIn } from '../components/panel/PanelShared';
+import { showDateTime } from '../utils/dates';
 
 // Public page - a shortlisting committee member's private link (no account;
 // committee members are never HR staff). They rate each applicant assigned
@@ -249,7 +250,7 @@ function Disputes({ token, disputes, onChanged }) {
                   <div style={{ ...muted, marginBottom: 6 }}>
                     {item.history.map((h) => (
                       <div key={`${h.name}-${h.at}`}>
-                        {h.name} changed their vote: {ratingLabel(criterion, h.from)} to {ratingLabel(criterion, h.to)} - "{h.reason}" ({new Date(h.at).toLocaleString()})
+                        {h.name} changed their vote: {ratingLabel(criterion, h.from)} to {ratingLabel(criterion, h.to)} - "{h.reason}" ({showDateTime(h.at)})
                       </div>
                     ))}
                   </div>
@@ -464,8 +465,8 @@ export default function ShortlistPanelAccess() {
     if (!(await confirm('Submit your ratings? You won\'t be able to change them afterwards.', { title: 'Submit ratings', confirmLabel: 'Submit' }))) return;
     setSubmitting(true); setError('');
     try {
-      const res = await client.post(`/api/shortlist-panel/${token}/submit`);
-      setMessage(res.data.message);
+      // The page then says they have submitted (ctx.submittedAt) - once.
+      await client.post(`/api/shortlist-panel/${token}/submit`);
       await load();
     } catch (err) {
       setError(err.response?.data?.error || 'Could not submit');
@@ -483,17 +484,17 @@ export default function ShortlistPanelAccess() {
       />
       <Alert type="error" message={error} />
       <Alert type="success" message={message} />
-      {(ctx.ratingDeadline || ctx.moderationDeadline) && ctx.stage !== 'Closed' && (
+      {((ctx.ratingDeadline && ctx.stage === 'Rating') || ctx.moderationDeadline) && ctx.stage !== 'Closed' && (
         <Alert type="info" message={[
-          ctx.ratingDeadline && `Your own ratings are due by ${new Date(ctx.ratingDeadline).toLocaleString()}.`,
-          ctx.moderationDeadline && `The committee's joint review (settling what members disagreed on) ends by ${new Date(ctx.moderationDeadline).toLocaleString()}.`
+          ctx.ratingDeadline && ctx.stage === 'Rating' && `Your own ratings are due by ${showDateTime(ctx.ratingDeadline)}.`,
+          ctx.moderationDeadline && `The committee's joint review (settling what members disagreed on) ends by ${showDateTime(ctx.moderationDeadline)}.`
         ].filter(Boolean).join(' ')} />
       )}
       {ctx.submittedAt && <Alert type="success" message="You have submitted your ratings. Thank you." />}
       {ctx.stage === 'Moderation' && !ctx.isChair && (
         <Alert type="info" message={(ctx.disputes || []).some((d) => d.canRule)
           ? 'Rating has closed. HR has asked you to rule, in the chair\'s place, on an applicant the chair stood down from - see "Disputed items".'
-          : 'Rating has closed. The chair is settling the items the committee disagreed on - follow the rulings under "Disputed items".'} />
+          : 'Rating has closed. At the joint review you may change your own vote on a disputed item, giving your reason, under "Disputed items" - the chair then rules on what is still split.'} />
       )}
 
       <div role="tablist" style={{ display: 'flex', gap: 4, borderBottom: '1px solid var(--color-border)', marginBottom: 12 }}>

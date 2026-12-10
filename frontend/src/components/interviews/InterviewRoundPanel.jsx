@@ -377,7 +377,9 @@ export default function InterviewRoundPanel({ roundId, onClose, onChanged }) {
       <div>
         {resultsBlock}
         <p style={{ ...hintText, marginTop: 0 }}>
-          Panelists with an email get a calendar invitation for their interviews that day, updated if anything changes. They score on the paper score sheet.
+          Panelists with an email get a calendar invitation for their interviews that day, updated if anything changes. {panelScored
+            ? 'The vacancy\'s interview panel scores this interview in the system, through their own links.'
+            : 'They score on the paper score sheet.'}
         </p>
         {round.panelMembers.length === 0 && <p style={hintText}>No panel yet. Add who will sit on it.</p>}
         {round.panelMembers.map((m) => (
