@@ -16,6 +16,7 @@ import ReasonDialog from './ReasonDialog';
 import { printFromApi } from '../utils/printDocument';
 import { inputStyle, sectionLabel, hintText, chipStyle } from './interviews/formStyles';
 import { BAND_LABELS, CONSENSUS_LABELS, QUALIFIED_BANDS, STAGE_LABELS, PASS_MARK, ratingLabel, sheetPoints, formatPoints } from '../utils/shortlistCommittee';
+import { showDateTime } from '../utils/dates';
 
 // HR's side of a vacancy's shortlisting committee (backend
 // shortlistCommitteeController.js). Setup: the assessment sheet (generated
@@ -82,7 +83,7 @@ function CriteriaEditor({ criteria, onSave, saving }) {
             <option value="Desirable">Desirable</option>
           </select>
           <input aria-label="Criterion" value={c.label} onChange={(e) => set(i, { label: e.target.value })} style={{ ...inputStyle, flex: '1 1 260px' }} />
-          <select aria-label="Weight" value={c.weight} onChange={(e) => set(i, { weight: Number(e.target.value) })} style={{ ...inputStyle, width: 90 }}>
+          <select aria-label="Weight" value={c.weight} onChange={(e) => set(i, { weight: Number(e.target.value) })} style={{ ...inputStyle, width: 110, flex: '0 0 110px' }}>
             {[1, 2, 3, 4, 5].map((w) => <option key={w} value={w}>Weight {w}</option>)}
           </select>
           <span style={{ ...hintText, width: 70, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }} title="Points this criterion is worth">
@@ -245,7 +246,7 @@ function ResultsTable({ exercise, canEdit, onActingChair, busy }) {
   const num = { padding: '8px 10px', fontVariantNumeric: 'tabular-nums' };
   return (
     <div style={{ border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)', marginBottom: 12, overflowX: 'auto' }}>
-      {v2 && <p style={{ ...hintText, margin: 0, padding: '8px 10px' }}>Pass mark {PASS_MARK}. While an essential criterion is disputed it earns nothing, so a disputed applicant's score is what is settled so far.</p>}
+      {v2 && <p style={{ ...hintText, margin: 0, padding: '8px 10px' }}>Pass mark {PASS_MARK}.{exercise.status === 'Closed' ? '' : ' While an essential criterion is disputed it earns nothing, so a disputed applicant\'s score is what is settled so far.'}</p>}
       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
         <thead>
           <tr style={{ background: 'var(--color-bg-subtle)', textAlign: 'left' }}>
@@ -306,7 +307,7 @@ function ResultsTable({ exercise, canEdit, onActingChair, busy }) {
                           {c.kind === 'Desirable' && result.average != null && <> · average {result.average}/5</>}
                           {(exercise.ratingChanges || []).filter((h) => h.applicationId === r.applicationId && h.criterionId === c.id).map((h) => (
                             <div key={`${h.name}-${h.at}`} style={{ ...hintText, color: 'var(--color-primary)' }}>
-                              {h.name} changed their vote at the review: {ratingLabel(c, h.from)} to {ratingLabel(c, h.to)} - "{h.reason}" ({new Date(h.at).toLocaleString()})
+                              {h.name} changed their vote at the review: {ratingLabel(c, h.from)} to {ratingLabel(c, h.to)} - "{h.reason}" ({showDateTime(h.at)})
                             </div>
                           ))}
                           {v2 && points[c.id] != null && <span style={hintText}> · {formatPoints(Math.round(points[c.id] * (result.credit || 0) * 10) / 10)} of {formatPoints(points[c.id])} pts</span>}
@@ -341,10 +342,10 @@ const NOMINATION_TEXT = {
 // returns them with a reason, or changes them first.
 function NominationPanel({ exercise, canEdit, isDhra, busy, onSubmit, onApprove, onReturn }) {
   const s = exercise.nominationStatus;
-  const when = (d) => (d ? new Date(d).toLocaleString() : '');
+  const when = (d) => (d ? showDateTime(d) : '');
   const tone = s === 'Approved' ? 'var(--color-accent)' : s === 'Returned' ? 'var(--color-danger)' : s === 'Submitted' ? 'var(--color-warning)' : 'var(--color-border)';
   return (
-    <div style={{ border: `1px solid ${tone}`, borderLeftWidth: 4, borderRadius: 'var(--radius-sm)', padding: '10px 12px', margin: '12px 0' }}>
+    <div style={{ borderStyle: 'solid', borderColor: tone, borderWidth: '1px 1px 1px 4px', borderRadius: 'var(--radius-sm)', padding: '10px 12px', margin: '12px 0' }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         <ShieldCheck size={16} /> <strong>Committee approval</strong>
         <span style={{ fontSize: 13 }}>{NOMINATION_TEXT[s]}</span>
@@ -352,7 +353,7 @@ function NominationPanel({ exercise, canEdit, isDhra, busy, onSubmit, onApprove,
       <div style={{ ...hintText, marginTop: 4 }}>
         {exercise.nominationSubmittedAt && `Submitted ${when(exercise.nominationSubmittedAt)}${exercise.nominationSubmittedBy ? ` by ${exercise.nominationSubmittedBy.name}` : ''}. `}
         {exercise.nominationDecidedAt && `${s === 'Returned' ? 'Returned' : 'Approved'} ${when(exercise.nominationDecidedAt)}${exercise.nominationDecidedBy ? ` by ${exercise.nominationDecidedBy.name}` : ''}.`}
-        {s === 'Submitted' && exercise.nominationSubmittedByYou && ' You submitted it, so another Director approves or returns it - it is in their Inbox.'}
+        {s === 'Submitted' && exercise.nominationSubmittedByYou && (isDhra ? ' You submitted it, so another Director approves or returns it - it is in their Inbox.' : ' The DHRA approves or returns it - it is in their Inbox.')}
         {s === 'Submitted' && !exercise.nominationSubmittedByYou && (isDhra ? ' You can change the members below before approving - every change is recorded.' : ' Members can\'t be changed while it is with the DHRA.')}
         {s === 'Approved' && ' Changing the members now sends the committee back for approval.'}
       </div>
@@ -441,7 +442,7 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
             <strong>Shortlisting committee</strong>
             <p style={{ ...hintText, fontSize: 13 }}>
               A committee of UCAA staff rates every screened applicant ({data.poolCount} now) against the job's requirements. The
-              system ranks them by how the committee agrees, and the interview shortlist is taken from the top - it can't be
+              system scores them out of 100 - 70 for the essential criteria, 30 for the desirable ones - and the interview shortlist is taken from the top - it can't be
               reordered by hand.
             </p>
           </div>
@@ -513,7 +514,7 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
     try {
       const res = await staffClient.post(`${base}/moderation`, { force });
       setData(res.data);
-      setMessage('Rating closed. The chair has been sent the disputed items to rule on.');
+      setMessage('Rating closed. The joint review is open: every member sees the scores and may change their own vote on a disputed item, with a reason; the chair rules on what is still split.');
       onChanged?.();
     } catch (err) {
       if (err.response?.data?.code === 'MEMBERS_NOT_SUBMITTED') {
@@ -617,8 +618,8 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
         <>
           <p style={{ ...hintText, fontSize: 13 }}>
             Members are rating through their private links, blind to each other. You'll see the ranking once rating closes.
-            {exercise.ratingDeadline && ` Ratings due: ${new Date(exercise.ratingDeadline).toLocaleString()}.`}
-            {exercise.moderationDeadline && ` Joint review ends: ${new Date(exercise.moderationDeadline).toLocaleString()}.`}
+            {exercise.ratingDeadline && ` Ratings due: ${showDateTime(exercise.ratingDeadline)}.`}
+            {exercise.moderationDeadline && ` Joint review ends: ${showDateTime(exercise.moderationDeadline)}.`}
           </p>
           <MembersEditor members={exercise.members} editable={false} busy={busy}
             onMakeChair={canEdit ? makeChair : null} onSetSecretary={canEdit ? setSecretary : null} onReissue={canEdit ? reissue : null} />
@@ -638,7 +639,7 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
             <>
               <p style={{ ...hintText, fontSize: 13 }}>
                 {exercise.disputedCount > 0
-                  ? `${exercise.disputedCount} applicant(s) have essential criteria the committee couldn't agree on, or too few raters. The chair rules on them from their link (or an acting chair you name, where the chair stood down); the ranking updates as they do.`
+                  ? `${exercise.disputedCount} applicant(s) have essential criteria the committee couldn't agree on, or too few raters. At the joint review members may change their own vote on a disputed item, with a reason; the chair rules on what is still split, from their link (or an acting chair you name, where the chair stood down). The ranking updates as they do.`
                   : 'Nothing is in dispute. Close the exercise to make the ranking final.'}
               </p>
               <MembersEditor members={exercise.members} editable={false} busy={busy}

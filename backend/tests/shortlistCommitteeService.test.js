@@ -164,6 +164,36 @@ describe('criteria', () => {
     ]);
   });
 
+  test('the advert\'s wording of a requirement the system checks replaces it, not a second criterion', () => {
+    const list = defaultCriteria({
+      minimumEducationLevel: 'Bachelors', minimumExperienceYears: 3, preferredFieldOfStudy: 'Human Resource Management',
+      essentialRequirements: [
+        'A Bachelor\'s degree in Human Resource Management or a related field',
+        'At least 3 years of experience in an HR role',
+        'Working knowledge of the Employment Act'
+      ],
+      desirableQualifications: ['A postgraduate qualification in Human Resource Management', 'Membership of HRMAU'],
+      specialSkills: ['Experience with an HRIS', 'Membership of HRMAU']
+    });
+    expect(list.map((c) => [c.kind, c.label, c.autoKey || null])).toEqual([
+      ['Essential', 'A Bachelor\'s degree in Human Resource Management or a related field', 'education'],
+      ['Essential', 'At least 3 years of experience in an HR role', 'experience'],
+      ['Essential', 'Working knowledge of the Employment Act', null],
+      ['Desirable', 'A postgraduate qualification in Human Resource Management', null],
+      ['Desirable', 'Membership of HRMAU', null],
+      ['Desirable', 'Experience with an HRIS', null]
+    ]);
+    expect(list.every((c) => !('fromAdvert' in c))).toBe(true);
+  });
+
+  test('a requirement asking for something else than the system check stays a criterion of its own', () => {
+    const list = defaultCriteria({
+      minimumEducationLevel: 'Bachelors', minimumExperienceYears: 3,
+      essentialRequirements: ['A Master\'s degree in Economics', '5 years of experience in management']
+    });
+    expect(list.map((c) => c.autoKey || null)).toEqual(['education', 'experience', null, null]);
+  });
+
   test('HR edits are validated and keep existing ids', () => {
     const out = normalizeCriteria([{ id: 'abcdef12', kind: 'Essential', label: 'Degree in aviation', weight: 2, autoKey: 'education' }, { kind: 'Desirable', label: 'Masters' }]);
     expect(out[0]).toEqual({ id: 'abcdef12', kind: 'Essential', label: 'Degree in aviation', weight: 2, autoKey: 'education' });

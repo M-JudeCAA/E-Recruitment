@@ -19,6 +19,7 @@ import { hintText } from './interviews/formStyles';
 import { errorMessage } from '../utils/interviews';
 import DocumentLink from './DocumentLink';
 import { useShowIfBlocking } from './ErrorDialog';
+import { showDate } from '../utils/dates';
 
 // ===========================================================================
 // Step three of selection: the post-interview merit list (backend
@@ -89,7 +90,7 @@ const iconButton = {
 };
 
 function StateBanner({ board }) {
-  const fmt = (at) => (at ? new Date(at).toLocaleDateString() : '');
+  const fmt = (at) => (at ? showDate(at) : '');
   if (board.state === 'NotStarted') {
     return <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Clock size={14} /> Not proposed yet</span>;
   }
@@ -263,7 +264,7 @@ export default function MeritListBoard({ vacancy, staffRole, reloadKey, onChange
                   <RotateCcw size={14} /> Order by interview results
                 </Button>
                 {dirty && <Button variant="ghost" onClick={discard} disabled={!!busy} style={{ padding: '6px 12px', fontSize: 13 }}>Discard changes</Button>}
-                {(dirty || board.state === 'NotStarted') && (
+                {(dirty || board.state === 'NotStarted') && !board.waitingFor && (
                   <Button onClick={propose} loading={busy === 'propose'} loadingText="Proposing..."
                     disabled={!!busy || rows.length === 0 || !!holdAboveShortlist}>
                     Propose merit list ({rows.length})
@@ -283,6 +284,15 @@ export default function MeritListBoard({ vacancy, staffRole, reloadKey, onChange
             <Lock size={12} /> Offers have been made from this list, so it can no longer be re-ranked. A declined offer moves the next reserve up automatically.
           </div>
         )}
+        {/* The interview panel's report comes first (backend meritListService.panelGate). */}
+        {board.waitingFor && (
+          <div style={{ ...hintText, marginTop: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Clock size={12} />
+            {board.waitingFor.step === 'panel'
+              ? 'The merit list waits for the interview panel to close and for EXCO\'s decision on its report - the order below is only a preview.'
+              : 'The merit list waits for EXCO\'s decision on the interview report - record it on the Interviews & EXCO tab. The order below is only a preview.'}
+          </div>
+        )}
         {/* The reserve list's retention (backend reservePoolService): reserves move up only until then. */}
         {/* EXCO changed the order of appointment on the interview report (backend excoDecisionService). */}
         {board.excoOrder && (
@@ -295,8 +305,8 @@ export default function MeritListBoard({ vacancy, staffRole, reloadKey, onChange
           <div style={{ ...hintText, marginTop: 8, display: 'flex', alignItems: 'center', gap: 6, color: board.reserveListLapsed ? 'var(--color-danger)' : undefined }}>
             <Clock size={12} />
             {board.reserveListLapsed
-              ? `The reserve list closed on ${new Date(board.reserveListExpiresAt).toLocaleDateString()} (${board.reservePoolMonths} months after approval) - nobody more is moved up from it, and the remaining reserves have been told their applications ended.`
-              : `Reserves can be moved up until ${new Date(board.reserveListExpiresAt).toLocaleDateString()} (${board.reservePoolMonths} months after approval). Then the reserve list closes and the remaining reserves are told.`}
+              ? `The reserve list closed on ${showDate(board.reserveListExpiresAt)} (${board.reservePoolMonths} months after approval) - nobody more is moved up from it, and the remaining reserves have been told their applications ended.`
+              : `Reserves can be moved up until ${showDate(board.reserveListExpiresAt)} (${board.reservePoolMonths} months after approval). Then the reserve list closes and the remaining reserves are told.`}
           </div>
         )}
       </Card>

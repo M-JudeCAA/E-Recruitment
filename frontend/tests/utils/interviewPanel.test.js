@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { validMark, totalOf, complete, sheetTotal, finalScore, formatScore } from '../../src/utils/interviewPanel';
+import { validMark, totalOf, complete, sheetTotal, finalScore, formatScore, groupChanges } from '../../src/utils/interviewPanel';
 
 // Mirrors backend services/interviewPanelService.js (tests/interviewPanelService.test.js).
 
@@ -32,5 +32,19 @@ describe('interview score sheet', () => {
     expect(finalScore(79, null, 0)).toBe(79);
     expect(formatScore(73.25)).toBe('73.3');
     expect(formatScore(null)).toBe('-');
+  });
+
+  test('one change of marks at the review is shown once, with its reason', () => {
+    const at = '2026-12-10T13:15:00Z';
+    const groups = groupChanges([
+      { name: 'Robert', criterionId: 'a', from: 15, to: 18, reason: 'Under-marked', changedAt: at },
+      { name: 'Robert', criterionId: 'b', from: 10, to: 12, reason: 'Under-marked', changedAt: at },
+      { name: 'Esther', criterionId: 'a', from: 20, to: 21, reason: 'Agreed', changedAt: at },
+      { name: 'Robert', criterionId: 'a', from: 18, to: 19, reason: 'Second look', changedAt: '2026-12-10T14:00:00Z' }
+    ]);
+    expect(groups.map((g) => [g.name, g.reason, g.marks.length])).toEqual([
+      ['Robert', 'Under-marked', 2], ['Esther', 'Agreed', 1], ['Robert', 'Second look', 1]
+    ]);
+    expect(groupChanges()).toEqual([]);
   });
 });

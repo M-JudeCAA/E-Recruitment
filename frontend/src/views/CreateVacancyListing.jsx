@@ -300,7 +300,7 @@ export default function CreateVacancyListing() {
   const draftStatusText = {
     unsaved: 'Unsaved changes',
     saving: 'Saving draft...',
-    saved: draft.savedAt ? `Draft saved ${draft.savedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'Draft saved',
+    saved: draft.savedAt ? `Draft saved ${draft.savedAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}` : 'Draft saved',
     error: 'Draft not saved - it will try again when you next make a change',
     conflict: 'Not saved - this draft was saved from another window. Reload it (link at the top) to continue.'
   }[draft.status];

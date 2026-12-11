@@ -58,9 +58,9 @@ function canTakeStep(role, staffRole, upTo) {
 const ACTION_LABELS = {
   resubmitVacancy: 'Edit and resubmit', approveCommittee: 'Review committee', reviseCommittee: 'Change the committee',
   committeeSetup: 'Set up the committee', openRating: 'Open rating', proposeShortlist: 'Propose shortlist',
-  approveShortlist: 'Review the shortlist', beginReview: 'Begin review', attachExco: 'Attach EXCO approval',
+  approveShortlist: 'Review the shortlist', beginReview: 'Begin review', attachExco: 'Record EXCO\'s decision',
   scheduleInterviews: 'Schedule interviews', recordResults: 'Record results', proposeMerit: 'Propose merit list',
-  closePanel: 'Open the interview panel', attachExcoReport: 'Attach EXCO report approval',
+  closePanel: 'Open the interview panel', attachExcoReport: 'Record EXCO\'s decision',
   approveMerit: 'Review the merit list', draftOffer: 'Draft offer', reviseOffer: 'Revise offer',
   checkOffer: 'Check offers', approveOffer: 'Review offers', markHired: 'Mark as hired', noApplicants: 'Readvertise or close'
 };
@@ -138,6 +138,16 @@ export default function VacancyWorkspace() {
     const next = new URLSearchParams(searchParams);
     if (key === 'overview') next.delete('tab'); else next.set('tab', key);
     setSearchParams(next, { replace: false });
+  };
+  // The header's next-step button: opens the step's tab and brings it into
+  // view - also when that tab is already open, where switching to it alone
+  // did nothing visible. Scheduling opens the scheduler itself.
+  const tabsRef = useRef(null);
+  const [scheduleRequest, setScheduleRequest] = useState(0);
+  const goToStep = (step) => {
+    if (step.kind === 'scheduleInterviews') setScheduleRequest((n) => n + 1);
+    if (step.tab !== tab) setTab(step.tab);
+    requestAnimationFrame(() => tabsRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }));
   };
 
   const [vacancy, setVacancy] = useState(null);
@@ -228,7 +238,7 @@ export default function VacancyWorkspace() {
       }}>Approve</Button>
     );
   } else if (next && canTakeStep(next.role, staff?.role, next.upTo) && !next.excludeStaffIds?.includes(currentStaffId()) && next.kind !== 'approveVacancy') {
-    primary = <Button onClick={() => (next.kind === 'beginReview' ? beginReview() : setTab(next.tab))} loading={beginning}>{ACTION_LABELS[next.kind] || 'Open'}</Button>;
+    primary = <Button onClick={() => (next.kind === 'beginReview' ? beginReview() : goToStep(next))} loading={beginning}>{ACTION_LABELS[next.kind] || 'Open'}</Button>;
   }
 
   const body = !v ? null : {
@@ -284,7 +294,7 @@ export default function VacancyWorkspace() {
       </>
     )),
     interviews: () => (unpublished ? <div className="ws-panel ws-empty">Interviews are booked after EXCO approves the interview shortlist.</div> : (
-      <VacancyInterviewsPanel vacancy={v} applications={apps} staffRole={staff?.role} onUpdated={() => changed()} onGoToMeritList={() => setTab('merit')} />
+      <VacancyInterviewsPanel vacancy={v} applications={apps} staffRole={staff?.role} onUpdated={() => changed()} onGoToMeritList={() => setTab('merit')} scheduleRequest={scheduleRequest} onScheduleRequestHandled={() => setScheduleRequest(0)} />
     )),
     merit: () => (unpublished ? <div className="ws-panel ws-empty">The merit list is drawn up once interview results are recorded.</div> : (
       <MeritListBoard vacancy={v} staffRole={staff?.role} reloadKey={reloadKey} onChanged={() => changed()} />
@@ -346,7 +356,7 @@ export default function VacancyWorkspace() {
               </div>
             ) : null}
 
-            <div className="ws-tabs" role="tablist">
+            <div className="ws-tabs" role="tablist" ref={tabsRef}>
               {TABS.map(([key, label]) => (
                 <button key={key} type="button" role="tab" aria-selected={tab === key} className={`ws-tab${tab === key ? ' on' : ''}`} onClick={() => setTab(key)}>
                   {label}{key === 'applicants' && <span className="n">{apps.length}</span>}

@@ -11,6 +11,7 @@ import DocumentLink from '../DocumentLink';
 import VacancyAdvert from '../VacancyAdvert';
 import { experienceTotal } from '../../utils/experienceYears';
 import { orgLabel } from '../../utils/orgNames';
+import { qualificationText } from '../../utils/qualificationText';
 
 // What the shortlisting committee's page (views/ShortlistPanelAccess.jsx)
 // and the interview panel's page (views/InterviewPanelAccess.jsx) share: the
@@ -33,7 +34,7 @@ export function Profile({ applicant }) {
     <Card>
       <h3 style={{ marginTop: 0 }}>{c.fullName}</h3>
       <p style={muted}>{c.candidateType} applicant{c.location ? ` · ${c.location}` : ''}{c.flyingHours != null ? ` · ${c.flyingHours} flying hours` : ''}</p>
-      {section('Education', (c.education || []).map((e) => `${e.qualificationLevel || e.qualificationLevelText || ''} in ${e.fieldOfStudy} - ${e.institution}${e.yearCompleted ? ` (${e.yearCompleted})` : ''}${e.cgpa ? `, CGPA ${e.cgpa}` : ''}`))}
+      {section('Education', (c.education || []).map((e) => `${qualificationText(e)} - ${e.institution}${e.yearCompleted ? ` (${e.yearCompleted})` : ''}${e.cgpa ? `, CGPA ${e.cgpa}` : ''}`))}
       {section(`Work experience${experienceTotal(c.workExperience) ? ` - ${experienceTotal(c.workExperience)}` : ''}`, (c.workExperience || []).map((w) => `${w.jobTitle}, ${w.employer} (${yearOf(w.startDate)} - ${w.endDate ? yearOf(w.endDate) : 'present'})`))}
       {section('Exam grades', (c.examGrades || []).map((g) => `${g.level === 'OLevel' ? 'O-Level' : 'A-Level'} ${g.subject}: ${g.grade}`))}
       {section('Certificates and licences', (c.certificates || []).map((x) => `${x.name} - ${x.issuingOrganization}`))}

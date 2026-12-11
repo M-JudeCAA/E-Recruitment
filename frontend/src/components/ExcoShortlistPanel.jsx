@@ -8,6 +8,7 @@ import Alert from './Alert';
 import ExcoDecisionForm, { ExcoDecisionHistory } from './ExcoDecisionForm';
 import { hintText, sectionLabel } from './interviews/formStyles';
 import DocumentLink from './DocumentLink';
+import { showDate } from '../utils/dates';
 
 // EXCO decides on the interview shortlist outside the system. Once a
 // Principal HR Officer has approved it here, HR prints the shortlisting
@@ -97,10 +98,10 @@ export default function ExcoShortlistPanel({ vacancyId, staffRole, onChanged }) 
                 <FileText size={13} /> {a.documentName}
               </DocumentLink>
               {a.excoReference && <> &middot; {a.excoReference}</>}
-              {a.approvedOn && <> &middot; approved {new Date(a.approvedOn).toLocaleDateString()}</>}
+              {a.approvedOn && <> &middot; approved {showDate(a.approvedOn)}</>}
               <div style={hintText}>
                 {a.approved.length} approved{a.struckOff.length ? `, struck off: ${a.struckOff.map((x) => x.candidateName).join(', ')}` : ''}
-                {' '}&middot; attached by {a.uploadedBy?.name} on {new Date(a.uploadedAt).toLocaleDateString()}
+                {' '}&middot; attached by {a.uploadedBy?.name} on {showDate(a.uploadedAt)}
               </div>
             </div>
           ))}

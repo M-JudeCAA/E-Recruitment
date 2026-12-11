@@ -16,12 +16,13 @@ import { useConfirm } from '../components/ConfirmDialog';
 import DirectoryPersonField from '../components/DirectoryPersonField';
 import { searchDirectory } from '../models/directorySearch';
 import { STAFF_DEPARTMENTS, HR_DEPARTMENT } from '../utils/staffDepartments';
+import { showDate, showDateTime } from '../utils/dates';
 
 // The five HR roles - matches ROLE_RANK in backend/src/middleware/auth.js.
 const ROLES = ['HR_Officer', 'Senior_HR_Officer', 'Principal_HR_Officer', 'Manager', 'Director'];
 const roleLabel = (role) => (role ? role.replace(/_/g, ' ') : 'No HR role');
 const emptyForm = { name: '', email: '', role: 'HR_Officer', department: 'HR', isSystemAdmin: false, entraObjectId: null, isAuditor: false, auditAccessExpiresAt: '' };
-const dayOf = (d) => (d ? new Date(d).toLocaleDateString() : '');
+const dayOf = (d) => (d ? showDate(d) : '');
 const RECENT_DAYS = 7;
 
 
@@ -278,7 +279,7 @@ export default function StaffAccounts() {
     {
       key: 'signin', label: 'Last sign-in', render: (a) => (
         <span title={a.linked ? 'Linked to a Microsoft account' : 'Not signed in yet'}>
-          {a.lastLoginAt ? new Date(a.lastLoginAt).toLocaleString() : 'Never'}
+          {a.lastLoginAt ? showDateTime(a.lastLoginAt) : 'Never'}
         </span>
       )
     },
@@ -337,7 +338,7 @@ export default function StaffAccounts() {
                     {
                       key: 'assigned', label: 'Added in Entra', render: (p) => (
                         <span>
-                          {new Date(p.assignedAt).toLocaleDateString()}
+                          {showDate(p.assignedAt)}
                           {recent(p.assignedAt) && <> <StatusBadge status="New" /></>}
                           {p.via && <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>through {p.via}</div>}
                         </span>

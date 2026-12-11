@@ -16,6 +16,7 @@ import { HEAD_OFFICE_CONTACTS } from '../components/HowToApplyBlock';
 import { FAQ_ITEMS } from '../data/faqItems';
 import FaqChatWidget from '../components/FaqChatWidget';
 import { EMPLOYMENT_LABELS } from '../utils/employmentCategories';
+import { showDate } from '../utils/dates';
 
 // A vacancy whose deadline has passed is still shown here (see
 // vacancyController.listPublic's own comment - Vacancy.status is never
@@ -102,7 +103,7 @@ const uniqueSorted = (values) => [...new Set(values.filter(Boolean))].sort((a, b
 function ClosingBadge({ deadline }) {
   if (!deadline) return null;
   const days = daysUntil(deadline);
-  let text = `Closes ${new Date(deadline).toLocaleDateString()}`;
+  let text = `Closes ${showDate(deadline)}`;
   let color = 'var(--color-text-muted)';
   if (days <= 0) { text = 'Closes today'; color = 'var(--color-danger)'; }
   else if (days === 1) { text = 'Closes tomorrow'; color = 'var(--color-danger)'; }
@@ -290,7 +291,7 @@ function PositionRow({ v, onDownload, downloading }) {
       <div className="position-row__deadline" style={{ flex: '0 0 auto', minWidth: 150, fontSize: 13 }}>
         {closed ? (
           <span style={{ ...metaItemStyle, color: 'var(--color-text-muted)' }}>
-            <Calendar size={14} /> Closed {new Date(v.deadline).toLocaleDateString()}
+            <Calendar size={14} /> Closed {showDate(v.deadline)}
           </span>
         ) : v.deadline ? (
           <ClosingBadge deadline={v.deadline} />

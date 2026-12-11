@@ -5,6 +5,7 @@ import Button from '../Button';
 import Modal from '../Modal';
 import ReasonDialog from '../ReasonDialog';
 import { errorMessage } from '../../utils/interviews';
+import { showDate } from '../../utils/dates';
 
 // "Mark as Hired" on an accepted offer (backend hireController): a Principal
 // HR Officer+ attaches the signed appointing instrument and the system opens
@@ -117,7 +118,7 @@ export default function HireSection({ offer, staffRole, onChanged, onHire }) {
         <BadgeCheck size={15} color="var(--color-accent)" />
         <strong>Hired</strong> &middot; onboarding case {hire.caseRef}
         <span style={{ color: 'var(--color-text-muted)' }}>
-          {new Date(hire.hiredAt).toLocaleDateString()}{hire.hiredBy ? ` by ${hire.hiredBy.name}` : ''}
+          {showDate(hire.hiredAt)}{hire.hiredBy ? ` by ${hire.hiredBy.name}` : ''}
           {hire.onboardingCaseId ? ` · HRIS case ${hire.onboardingCaseId}` : ''}
         </span>
       </div>

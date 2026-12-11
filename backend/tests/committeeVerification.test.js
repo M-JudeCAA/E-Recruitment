@@ -56,7 +56,9 @@ test('a code is emailed to the member, and only its hash is kept', async () => {
   expect(res.status).not.toHaveBeenCalled();
   const mail = sendMail.mock.calls[0][0];
   expect(mail.to).toBe('two@caa.co.ug');
-  const code = /(\d{6})/.exec(mail.subject)[1];
+  // The code is in the body only - never the subject, which lock screens show.
+  expect(mail.subject).not.toMatch(/\d{6}/);
+  const code = />(\d{6})</.exec(mail.html)[1];
   const saved = prisma.shortlistMember.update.mock.calls[0][0].data;
   expect(saved.codeHash).toBeTruthy();
   expect(JSON.stringify(saved)).not.toContain(code);

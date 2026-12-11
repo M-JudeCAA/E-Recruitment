@@ -77,6 +77,8 @@ export default function InterviewScheduler({ onClose, onScheduled, presetVacancy
   const [internalNotes, setInternalNotes] = useState('');
 
   const [panel, setPanel] = useState([emptyPanelist()]);
+  // The vacancy has an interview panel that scores in the system.
+  const [panelScores, setPanelScores] = useState(false);
 
   const [plan, setPlan] = useState(null);
   const [planning, setPlanning] = useState(false);
@@ -123,6 +125,7 @@ export default function InterviewScheduler({ onClose, onScheduled, presetVacancy
     staffClient.get(`/api/interview-panels/vacancies/${vacancyId}`)
       .then((res) => {
         const panelists = res.data?.panel?.panelists || [];
+        setPanelScores(Boolean(res.data?.panel) && res.data.panel.status !== 'Closed');
         if (panelists.length && res.data.panel.status !== 'Closed') {
           setPanel((current) => (cleanPanel(current).length ? current
             : panelists.map((x) => ({ name: x.name, trade: x.title || '', email: x.email, isChair: x.isChair, isSecretary: x.isSecretary }))));
@@ -370,7 +373,7 @@ export default function InterviewScheduler({ onClose, onScheduled, presetVacancy
 
       {step === 2 && (
         <div style={{ display: 'grid', gap: 24 }}>
-          <PanelEditor value={panel} onChange={setPanel} suggestions={context?.previousPanelists} />
+          <PanelEditor value={panel} onChange={setPanel} suggestions={context?.previousPanelists} scoredInSystem={panelScores} />
         </div>
       )}
 

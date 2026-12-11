@@ -39,3 +39,16 @@ export function finalScore(oral, competency, competencyWeight) {
 }
 
 export const formatScore = (n) => (n == null ? '-' : String(round1(n)));
+
+// The panel's review: one change of marks is a row per criterion, all with
+// the same panelist and reason - shown once, with the marks it changed.
+export function groupChanges(changes = []) {
+  const groups = [];
+  for (const c of changes) {
+    const at = c.at || c.changedAt || '';
+    const last = groups[groups.length - 1];
+    if (last && last.name === c.name && last.reason === c.reason && last.at === at) last.marks.push(c);
+    else groups.push({ name: c.name, reason: c.reason, at, marks: [c] });
+  }
+  return groups;
+}

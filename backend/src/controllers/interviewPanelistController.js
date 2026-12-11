@@ -70,7 +70,7 @@ async function sendCode(req, res) {
   const sent = await sendMail({
     from: 'public',
     to: panelist.email,
-    subject: `Your sign-in code: ${code}`,
+    subject: 'Your sign-in code for the interview panel',
     html: `<p>Dear ${escapeHtml(panelist.name)},</p>
 <p>Your code to open the interview panel page for <strong>${escapeHtml(vacancy.jobRef || '')} ${escapeHtml(vacancy.title || '')}</strong> is:</p>
 <p style="font-size:28px;font-weight:700;letter-spacing:6px;margin:12px 0">${code}</p>

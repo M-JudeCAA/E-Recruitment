@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const { AppError } = require('../utils/errorResponse');
+const { levelsIn, yearsIn } = require('../utils/screeningSuggestions');
 
 // The shortlisting committee's rules - pure functions, no database.
 //
@@ -70,6 +71,15 @@ function asList(value) {
   return Array.isArray(value) ? value : [];
 }
 
+// Whether an essential requirement in the advert's words asks for what the
+// system check autoKey already checks: the same education level, or the
+// same years of experience.
+function sameRequirement(autoKey, text, vacancy) {
+  if (autoKey === 'education') return levelsIn(text).includes(vacancy.minimumEducationLevel);
+  if (autoKey === 'experience') return yearsIn(text) === vacancy.minimumExperienceYears;
+  return false;
+}
+
 /**
  * The assessment sheet a new exercise starts from, built from the vacancy's
  * own person specification. autoKey links a criterion to the matching
@@ -98,7 +108,13 @@ function defaultCriteria(vacancy) {
     add('Essential', `${g.level === 'OLevel' ? 'O-Level' : 'A-Level'} ${g.subject}: ${g.minGrade} or better`, { autoKey: `examGrade-${g.id}` });
   }
   for (const text of asList(vacancy.essentialRequirements)) {
-    if (typeof text === 'string' && text.trim()) add('Essential', text.trim());
+    if (typeof text !== 'string' || !text.trim()) continue;
+    // The advert's own words for a requirement the system already checks
+    // ("A Bachelor's degree in HRM", "3 years' experience in HR") replace the
+    // system's wording rather than counting it twice.
+    const same = list.find((c) => c.autoKey && !c.fromAdvert && sameRequirement(c.autoKey, text, vacancy));
+    if (same) Object.assign(same, { label: text.trim(), fromAdvert: true });
+    else add('Essential', text.trim());
   }
   for (const q of asList(vacancy.desirableRequirements)) {
     if (q?.text?.trim()) add('Desirable', q.text.trim(), { question: q.id });
@@ -106,10 +122,12 @@ function defaultCriteria(vacancy) {
   if (vacancy.preferredFieldOfStudy && !vacancy.minimumEducationLevel) {
     add('Desirable', `Qualification in ${vacancy.preferredFieldOfStudy}`);
   }
-  for (const text of [...asList(vacancy.specialSkills), ...asList(vacancy.generalKnowledge)]) {
-    if (typeof text === 'string' && text.trim()) add('Desirable', text.trim());
+  // The requisition's Desirable items (postgraduate study, membership of a
+  // professional body) as well as the skills and knowledge.
+  for (const text of [...asList(vacancy.desirableQualifications), ...asList(vacancy.specialSkills), ...asList(vacancy.generalKnowledge)]) {
+    if (typeof text === 'string' && text.trim() && !list.some((c) => c.label.toLowerCase() === text.trim().toLowerCase())) add('Desirable', text.trim());
   }
-  return list;
+  return list.map(({ fromAdvert, ...c }) => c);
 }
 
 /**

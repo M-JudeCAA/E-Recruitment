@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import staffClient from '../models/staffApiClient';
+import { showDateTime } from '../utils/dates';
 
 // The audit history of one vacancy, application, offer or interview round
 // (GET /api/audit/:entityType/:entityId): who did what and when, the values
@@ -24,7 +25,7 @@ function describeValue(value, words) {
     if (said != null) return said;
   }
   if (value === null || value === undefined || value === '') return '—';
-  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value)) return new Date(value).toLocaleString();
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value)) return showDateTime(value);
   const text = typeof value === 'string' ? value.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() : JSON.stringify(value);
   return text.length > MAX_VALUE_LENGTH ? `${text.slice(0, MAX_VALUE_LENGTH)}…` : text;
 }
@@ -84,7 +85,7 @@ export default function AuditTrail({ entityType, entityId, label = 'History', de
                 <li key={row.id} style={{ padding: '0 0 var(--spacing-sm) var(--spacing-md)' }}>
                   <div>
                     <strong>{row.action}</strong>
-                    <span style={{ color: 'var(--color-text-muted)' }}> — {describeActor(row)}, {new Date(row.timestamp).toLocaleString()}</span>
+                    <span style={{ color: 'var(--color-text-muted)' }}> — {describeActor(row)}, {showDateTime(row.timestamp)}</span>
                   </div>
                   {row.changes && (
                     <ul style={{ margin: '2px 0 0', paddingLeft: 18, color: 'var(--color-text-muted)' }}>
