@@ -133,15 +133,13 @@ test('panelists score in the system; closing writes the results; the merit list 
 
   const closed = expectStatus(await api(tokens.shro).post(`${base}/close`, {}), 200).body.panel;
   expect(closed.status).toBe('Closed');
-  // Ann: 88 x 0.7 + 80 x 0.3 = 85.6 -> Interviewed. Bob: (50 + 55 + 66) / 3 = 57, 57 x 0.7 + 60 x 0.3 = 57.9 -> rejected.
+  // Ann: 88 x 0.7 + 80 x 0.3 = 85.6 -> Interviewed. Bob: (50 + 55 + 66) / 3 = 57, 57 x 0.7 + 60 x 0.3 = 57.9 -> not successful, but nobody is told until EXCO decides.
   const after = await prisma.interviewRound.findMany({ orderBy: { id: 'asc' }, include: { application: true } });
   expect(after[0]).toEqual(expect.objectContaining({ status: 'Completed', oralScore: 88, score: 85.6, recommendation: 'Shortlist' }));
   expect(after[0].application.status).toBe('Interviewed');
   expect(after[1]).toEqual(expect.objectContaining({ oralScore: 57, score: 57.9, recommendation: 'Reject' }));
-  expect(after[1].application.status).toBe('Rejected');
-  // One notice (stored per channel - counted in-app), and none for Ann, who passed.
-  expect(await prisma.candidateNotification.count({ where: { candidateId: apps[1].candidateId, type: 'ApplicationRejected', channel: 'InApp' } })).toBe(1);
-  expect(await prisma.candidateNotification.count({ where: { candidateId: apps[0].candidateId, type: 'ApplicationRejected' } })).toBe(0);
+  expect(after[1].application.status).toBe('Interviewed');
+  expect(await prisma.candidateNotification.count({ where: { type: 'ApplicationRejected' } })).toBe(0);
   // The link has closed.
   expectStatus(await as(panelists[0]).get(), 410);
 
@@ -159,6 +157,10 @@ test('panelists score in the system; closing writes the results; the merit list 
   expect(expectStatus(res, 409).body.code).toBe('EXCO_REPORT_APPROVAL_REQUIRED');
   expectStatus(await request(app).post(`${base}/exco-approval`).set('Authorization', `Bearer ${tokens.hro}`)
     .field('excoReference', 'EXCO 51/2026').attach('document', Buffer.from('%PDF-1.4 signed report'), { filename: 'Report.pdf', contentType: 'application/pdf' }), 201);
+  // EXCO's approval settles Bob: rejected and thanked (one notice, stored per channel - counted in-app); none for Ann.
+  expect((await prisma.application.findUnique({ where: { id: apps[1].id } })).status).toBe('Rejected');
+  expect(await prisma.candidateNotification.count({ where: { candidateId: apps[1].candidateId, type: 'ApplicationRejected', channel: 'InApp' } })).toBe(1);
+  expect(await prisma.candidateNotification.count({ where: { candidateId: apps[0].candidateId, type: 'ApplicationRejected' } })).toBe(0);
   res = await api(tokens.shro).post(`/api/applications/vacancies/${vacancy.id}/merit-list`, {
     applicationIds: [apps[0].id], applicationRankVersions: { [apps[0].id]: 0 }
   });

@@ -170,7 +170,7 @@ async function interviewReport(vacancyId) {
   const [rounds, exercise, excoShortlist] = await Promise.all([
     prisma.interviewRound.findMany({
       where: { panelId: panel.id, status: { not: 'Cancelled' } },
-      include: { panelScores: true, application: { select: { candidateId: true, candidate: { select: { fullName: true } } } } },
+      include: { panelScores: { include: { changes: { orderBy: { changedAt: 'asc' } } } }, application: { select: { candidateId: true, candidate: { select: { fullName: true } } } } },
       orderBy: [{ scheduledDate: 'asc' }, { id: 'asc' }]
     }),
     prisma.shortlistExercise.findUnique({ where: { vacancyId }, select: { ratingOpenedAt: true, closedAt: true } }),
@@ -227,9 +227,31 @@ async function interviewReport(vacancyId) {
     analysis.push(`<p>${e(name(ranked[0]))} had the highest final score, ${fmt(ranked[0].score)}%${gap}.</p>`);
   }
   const reviewed = held.filter((r) => r.panelReviewedAt);
+  // Each change of marks at the review: who, their total before and after,
+  // and why (one change of several marks is one line).
+  const reviewChanges = (r) => r.panelScores.flatMap((sc) => {
+    const panelist = panel.panelists.find((p) => p.id === sc.panelistId);
+    const groups = [];
+    for (const c of sc.changes || []) {
+      const last = groups[groups.length - 1];
+      if (last && last.reason === c.reason && +last.at === +c.changedAt) last.delta += Number(c.toValue) - Number(c.fromValue ?? 0);
+      else groups.push({ reason: c.reason, at: c.changedAt, delta: Number(c.toValue) - Number(c.fromValue ?? 0) });
+    }
+    let total = panelRules.totalOf(criteria, sc.marks);
+    const lines = [];
+    for (const g of groups.reverse()) {
+      lines.unshift(`${e(panelist?.name || 'A panelist')} changed their total from ${fmt(total - g.delta)} to ${fmt(total)}: ${e(g.reason)}`);
+      total -= g.delta;
+    }
+    return lines;
+  });
   const reviewNotes = reviewed.length
     ? `<p>The panelists' scores for the following candidate(s) were more than ${panelRules.REVIEW_GAP} marks apart; the panel discussed them and the chair confirmed the result:</p><ul>`
-      + reviewed.map((r) => `<li>${e(name(r))}: ${e(r.panelReviewNote)} (${e(r.panelReviewedBy)})</li>`).join('') + '</ul>'
+      + reviewed.map((r) => {
+        const changes = reviewChanges(r);
+        return `<li>${e(name(r))}: ${e(r.panelReviewNote)} (${e(r.panelReviewedBy)})`
+          + (changes.length ? `<ul>${changes.map((t) => `<li>${t}</li>`).join('')}</ul>` : '') + '</li>';
+      }).join('') + '</ul>'
     : '';
   const items = [];
   if (appoint.length) items.push(`That ${appoint.map((r) => `<strong>${e(name(r))}</strong> (${fmt(r.score)}%)`).join(', ')} be appointed to the position of ${e(vacancy.title)}.`);

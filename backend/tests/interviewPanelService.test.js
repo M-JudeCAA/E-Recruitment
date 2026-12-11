@@ -90,6 +90,16 @@ describe('a candidate\'s result', () => {
     expect(confirmed.final).toBe(80);
   });
 
+  test('a review once started lasts until the chair confirms, even once the totals are closer', () => {
+    const scores = [scored(1, 50, 35), scored(2, 45, 35)]; // 85 and 80: 5 apart after changes
+    const started = rules.resultFor(SHEET, 0, { panelReviewRequiredAt: new Date() }, scores, 2);
+    expect(started.needsReview).toBe(true);
+    expect(started.final).toBeNull();
+    const confirmed = rules.resultFor(SHEET, 0, { panelReviewRequiredAt: new Date(), panelReviewedAt: new Date() }, scores, 2);
+    expect(confirmed.needsReview).toBe(false);
+    expect(confirmed.final).toBe(82.5);
+  });
+
   test('exactly 15 apart needs no review', () => {
     const r = rules.resultFor(SHEET, 0, {}, [scored(1, 50, 35), scored(2, 40, 30)], 2);
     expect(r.spread).toBe(15);

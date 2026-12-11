@@ -159,7 +159,7 @@ describe('closing the panel', () => {
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'SCORES_NOT_SUBMITTED', drafts: ['Member Three (Candidate 1)'] }));
   });
 
-  test('writes each final score onto its round: 70 or more Interviewed, below rejected and told', async () => {
+  test('writes each final score onto its round; everyone Interviewed, nobody told until EXCO decides', async () => {
     prisma.interviewRound.findMany.mockResolvedValue(ready);
     prisma.interviewRound.updateMany.mockResolvedValue({ count: 1 });
     prisma.interviewRound.findFirst.mockResolvedValue(null);
@@ -174,9 +174,8 @@ describe('closing the panel', () => {
       where: { id: 2, status: 'Scheduled' }, data: expect.objectContaining({ score: 53.5, recommendation: 'Reject' })
     });
     expect(prisma.application.update).toHaveBeenCalledWith({ where: { id: 10 }, data: { status: 'Interviewed' } });
-    expect(prisma.application.update).toHaveBeenCalledWith({ where: { id: 20 }, data: expect.objectContaining({ status: 'Rejected', statusBeforeRejection: 'InterviewScheduled' }) });
-    expect(notifyCandidate).toHaveBeenCalledTimes(1);
-    expect(notifyCandidate).toHaveBeenCalledWith(200, 'ApplicationRejected', expect.any(String));
+    expect(prisma.application.update).toHaveBeenCalledWith({ where: { id: 20 }, data: { status: 'Interviewed' } });
+    expect(notifyCandidate).not.toHaveBeenCalled();
   });
 
   test('the competency score needs the signed result sheet the first time', async () => {
@@ -257,6 +256,15 @@ describe('a panelist\'s link', () => {
         expect.objectContaining({ scoreId: 102, criterionId: 'b', fromValue: 25, toValue: 30 })
       ]
     });
+    // The review is marked as started: it lasts until the chair confirms, however close the totals get.
+    expect(prisma.interviewRound.updateMany).toHaveBeenCalledWith({ where: { id: 1, panelReviewRequiredAt: null }, data: { panelReviewRequiredAt: expect.any(Date) } });
+  });
+
+  test('a review once started still waits for the chair when the totals come closer', async () => {
+    prisma.interviewRound.findMany.mockResolvedValue([round(1, [score(1, 50, 30), score(2, 48, 30), score(3, 50, 32)], { panelReviewRequiredAt: new Date() })]);
+    const res = await linkCall(link.confirm, 1, { body: { note: 'The panel agreed the result stands' } });
+    expect(res.status).not.toHaveBeenCalled();
+    expect(prisma.interviewRound.update).toHaveBeenCalledWith({ where: { id: 1 }, data: expect.objectContaining({ panelReviewedBy: 'Chair Person' }) });
   });
 
   test('marks can\'t be changed when the totals agree', async () => {

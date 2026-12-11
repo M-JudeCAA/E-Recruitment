@@ -181,10 +181,32 @@ describe('the interview report', () => {
       : { status: 'Rejected', rejectionReason: 'Not recommended following the interview panel\'s assessment.' }));
     const res = mockRes();
     await panelHr.close({ user: hr, params: { vacancyId: '3' }, body: {} }, res);
-    expect(prisma.application.update).toHaveBeenCalledWith({ where: { id: 10 }, data: expect.objectContaining({ status: 'Rejected', statusBeforeRejection: 'Interviewed' }) });
+    // Now failing: stays Interviewed, told when EXCO decides on the report again.
+    expect(prisma.application.update).not.toHaveBeenCalledWith(expect.objectContaining({ where: { id: 10 } }));
     expect(prisma.application.update).toHaveBeenCalledWith({ where: { id: 20 }, data: expect.objectContaining({ status: 'Interviewed', rejectionReason: null }) });
-    expect(notifyCandidate).toHaveBeenCalledWith(100, 'ApplicationRejected', expect.stringMatching(/^Thank you/));
+    expect(notifyCandidate).not.toHaveBeenCalledWith(100, expect.anything(), expect.anything());
     expect(notifyCandidate).toHaveBeenCalledWith(200, 'ApplicationReinstated', expect.any(String));
+  });
+
+  test('approving the report rejects and thanks those below the pass mark', async () => {
+    prisma.interviewRound.findMany.mockResolvedValue([round(1, 85), round(2, 55), round(3, 60, 'Rejected')]);
+    prisma.application.updateMany.mockResolvedValue({ count: 1 });
+    const res = await call({ decision: 'Approved', excoReference: 'EXCO 12/2026' });
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(prisma.application.updateMany).toHaveBeenCalledTimes(1);
+    expect(prisma.application.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: [20] }, status: 'Interviewed' },
+      data: expect.objectContaining({ status: 'Rejected', rejectionReason: 'Your application was not successful on this occasion.', statusBeforeRejection: 'Interviewed' })
+    });
+    expect(notifyCandidate).toHaveBeenCalledTimes(1);
+    expect(notifyCandidate).toHaveBeenCalledWith(200, 'ApplicationRejected', expect.stringMatching(/^Thank you/));
+  });
+
+  test('sent back to the panel: those below the pass mark are not told', async () => {
+    prisma.interviewRound.findMany.mockResolvedValue([round(1, 85), round(2, 55)]);
+    await call({ decision: 'Rejected', nextStep: 'ReopenPanel', comments: 'Review the marks for communication' });
+    expect(prisma.application.updateMany).not.toHaveBeenCalled();
+    expect(notifyCandidate).not.toHaveBeenCalled();
   });
 });
 

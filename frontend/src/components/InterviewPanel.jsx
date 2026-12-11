@@ -381,7 +381,7 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged, onPanel 
     if (result?.links) setLinks(result.links.filter((l) => !l.emailed));
   };
   const closePanel = async (force = false) => {
-    if (!force && !(await confirm('Close the panel? Each candidate\'s final score and result are written onto their interview: 70 or more goes to the merit list, below 70 is not successful and the candidate is told.', { title: 'Close the interview panel', confirmLabel: 'Close panel' }))) return;
+    if (!force && !(await confirm('Close the panel? Each candidate\'s final score and result are written onto their interview: 70 or more goes to the merit list, below 70 is not successful. Candidates below 70 are told once EXCO approves the interview report.', { title: 'Close the interview panel', confirmLabel: 'Close panel' }))) return;
     setBusy(true); setError(''); setMessage('');
     try {
       const res = await staffClient.post(`${base}/close`, { force });
@@ -403,7 +403,7 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged, onPanel 
   const blockers = b ? [
     b.notScored.length && `Not scored yet: ${b.notScored.join(', ')} - or mark the interview as a no-show, or cancel it.`,
     b.tooFew.length && `Scored by fewer than two panelists: ${b.tooFew.join(', ')}.`,
-    b.review.length && `Totals more than ${data.reviewGap} apart, waiting for the chair to confirm: ${b.review.join(', ')}.`,
+    b.review.length && `Under the panel's review (totals more than ${data.reviewGap} apart), waiting for the chair to confirm: ${b.review.join(', ')}.`,
     b.competency.length && `No competency score: ${b.competency.join(', ')}.`
   ].filter(Boolean) : [];
 
