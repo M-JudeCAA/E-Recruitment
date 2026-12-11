@@ -18,6 +18,8 @@ module.exports = {
   }),
   create: (data) => prisma.candidate.create({ data }),
   update: (id, data) => prisma.candidate.update({ where: { id }, data }),
+  // Marks the profile complete only if nobody has yet - true for the one call that did.
+  markProfileCompleted: async (id) => (await prisma.candidate.updateMany({ where: { id, profileCompletedAt: null }, data: { profileCompletedAt: new Date() } })).count === 1,
   // internalProfile is included alongside education/workExperience so this
   // one query can back isProfileComplete() (which needs all three) as well
   // as screening - not just the two fields screening itself reads.

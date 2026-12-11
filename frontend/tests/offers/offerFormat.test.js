@@ -70,6 +70,8 @@ describe('time left to answer', () => {
     expect(deadlineInfo(hoursFromNow(24 * 5 + 1), NOW)).toEqual({ label: '5 days left', urgent: false, passed: false });
     expect(deadlineInfo(hoursFromNow(24 * 2 + 1), NOW)).toEqual({ label: '2 days left', urgent: true, passed: false });
     expect(deadlineInfo(hoursFromNow(25), NOW).label).toBe('1 day left');
+    // Issued a moment ago with 14 days to answer.
+    expect(deadlineInfo(hoursFromNow(24 * 14 - 0.01), NOW).label).toBe('14 days left');
   });
 
   test('in hours on the last day - never "0 hours"', () => {

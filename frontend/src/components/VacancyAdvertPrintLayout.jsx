@@ -2,6 +2,7 @@ import React from 'react';
 import { formatDeadlineDay, formatDeadlineTime } from '../utils/deadline';
 import { EMPLOYMENT_LABELS as EMPLOYMENT_CATEGORY_LABELS } from '../utils/employmentCategories';
 import { howToApply } from '../data/howToApply';
+import { essentialRequirementItems } from '../utils/advertRequirements';
 
 // Matches UCAA's actual printed/PDF job-advertisement layout (plain
 // letterhead, colon-style facts, Person Specification table) as closely
@@ -68,24 +69,17 @@ export default function VacancyAdvertPrintLayout({
   ];
   const { steps: howToApplySteps } = howToApply(postingType);
 
-  const ageRequirementText = [minimumAge ? `${minimumAge}+` : null, maximumAge ? `${maximumAge} or under` : null].filter(Boolean).join(', ');
-
   // Minimum education/experience/age/flying-hours/exam-grades and
   // preferred field of study are the structured, actually-screened half
   // of Essential Requirements (see VacancyAdvert's own comment on the
   // same split) - folded into the same numbered list here as the
   // free-text essentialRequirements bullets, so the Person Specification
   // table reads as one coherent list.
-  const essentialItems = [
-    ...(minimumEducationLevel ? [`Minimum education: ${minimumEducationLevel}`] : []),
-    ...(minimumExperienceYears ? [`Minimum experience: ${minimumExperienceYears} year(s)`] : []),
-    ...(ageRequirementText ? [`Age: ${ageRequirementText} years`] : []),
-    ...(minimumFlyingHours ? [`Minimum flying hours: ${minimumFlyingHours}`] : []),
-    ...(minimumCGPA ? [`Minimum CGPA: ${minimumCGPA}`] : []),
-    ...((requiredExamGrades || []).map((r) => `${r.level === 'ALevel' ? 'A-Level' : 'O-Level'} ${r.subject}: grade ${r.minGrade} or better`)),
-    ...(preferredFieldOfStudy ? [`Preferred field of study: ${preferredFieldOfStudy}`] : []),
-    ...(essentialRequirements || [])
-  ];
+  // (Once each: a check the requisition's wording already states isn't repeated - utils/advertRequirements.js.)
+  const essentialItems = essentialRequirementItems({
+    minimumEducationLevel, minimumExperienceYears, minimumAge, maximumAge, minimumFlyingHours, minimumCGPA,
+    requiredExamGrades, preferredFieldOfStudy, essentialRequirements
+  });
 
   // The closing time as set on the vacancy - 5:00pm unless HR changed it.
   const deadlineText = deadline ? `${formatDeadlineTime(deadline)}, ${formatDeadlineDay(deadline)}` : null;

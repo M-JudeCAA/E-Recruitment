@@ -66,8 +66,11 @@ describe('the shortlisting report', () => {
     await shortlist.attach({ user: hr, params: { id: '3' }, body, file: signedCopy() }, res);
     return res;
   };
+  // Those waiting for EXCO, and (asked with committeeBand) the applicants the committee did not pass.
+  let notPassed = [];
   beforeEach(() => {
-    prisma.application.findMany.mockResolvedValue([awaiting(1, 'Ann Strong'), awaiting(2, 'Bob Weak')]);
+    notPassed = [];
+    prisma.application.findMany.mockImplementation(({ where }) => Promise.resolve(where.committeeBand ? notPassed : [awaiting(1, 'Ann Strong'), awaiting(2, 'Bob Weak')]));
     prisma.application.updateMany.mockResolvedValue({ count: 2 });
   });
 
@@ -107,6 +110,30 @@ describe('the shortlisting report', () => {
     expect(prisma.excoDecision.create).toHaveBeenCalledWith({ data: expect.objectContaining({
       decision: 'ApprovedWithChanges', excoShortlistApprovalId: 8, changes: { struckOff: [{ applicationId: 2, candidateName: 'Bob Weak' }] }
     }) });
+  });
+
+  test('approved: applicants the committee did not pass are thanked too - they will not be interviewed', async () => {
+    notPassed = [{ id: 7, status: 'UnderReview', candidateId: 70 }];
+    prisma.excoShortlistApproval.create.mockResolvedValue({ id: 9, documentName: 'EXCO minute.pdf' });
+    // Both shortlisted linked to the approval; then the one applicant thanked.
+    prisma.application.updateMany.mockImplementation(({ where }) => Promise.resolve({ count: typeof where.id === 'number' ? 1 : 2 }));
+    const res = await call({ decision: 'Approved' });
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(prisma.application.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { vacancyId: 3, status: { in: ['Submitted', 'UnderReview'] }, committeeBand: { in: ['Failed', 'NotQualified'] } }
+    }));
+    expect(prisma.application.updateMany).toHaveBeenCalledWith({
+      where: { id: 7, status: 'UnderReview' },
+      data: expect.objectContaining({ status: 'Rejected', rejectedById: 50, statusBeforeRejection: 'UnderReview' })
+    });
+    expect(notifyCandidate).toHaveBeenCalledWith(70, 'ApplicationRejected', expect.stringMatching(/^Thank you for your interest in the position of Accountant/));
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ notPassedThanked: 1 }));
+  });
+
+  test('rejected: nobody in the pool is told anything', async () => {
+    notPassed = [{ id: 7, status: 'UnderReview', candidateId: 70 }];
+    await call({ decision: 'Rejected', nextStep: 'ReviseShortlist', comments: 'Interview more candidates' });
+    expect(notifyCandidate).not.toHaveBeenCalled();
   });
 });
 

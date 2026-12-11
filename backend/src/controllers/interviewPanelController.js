@@ -590,7 +590,7 @@ async function close(req, res) {
   const problems = [
     b.notScored.length && `not scored yet - score them, or mark the interview as a no-show or cancel it: ${b.notScored.join(', ')}`,
     b.tooFew.length && `scored by fewer than ${rules.MIN_SCORES} panelists: ${b.tooFew.join(', ')}`,
-    b.review.length && `panelists' totals more than ${rules.REVIEW_GAP} marks apart, waiting for the chair to confirm: ${b.review.join(', ')}`,
+    b.review.length && `under the panel's review (the totals were more than ${rules.REVIEW_GAP} marks apart), waiting for the chair to confirm: ${b.review.join(', ')}`,
     b.competency.length && `no competency assessment score: ${b.competency.join(', ')}`
   ].filter(Boolean);
   if (problems.length) return res.status(422).json({ error: `The panel can't close yet. ${problems.join('. ')}.`, code: 'PANEL_NOT_READY', blockers: b });

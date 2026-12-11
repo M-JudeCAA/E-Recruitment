@@ -1803,6 +1803,10 @@ enum SlaTaskType {
   // (applicationController.declineOffer), naming the reserve candidate the
   // decline promoted, or saying none is left.
   OfferDeclined
+  // A candidate accepted an offer - to the Principal_HR_Officers and whoever
+  // recommended it (not applicants for the vacancy), so someone marks them
+  // hired (offerController.acceptOffer). taskId is the offer id.
+  OfferAccepted
   // Sent to every Principal_HR_Officer when a vacancy is Filled while other
   // offers on it are still Recommended/Approved, or when a candidate's
   // acceptance is refused because every position is already taken - those

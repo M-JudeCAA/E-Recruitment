@@ -3,6 +3,7 @@ import HowToApplyBlock from './HowToApplyBlock';
 import StatusBadge from './StatusBadge';
 import { formatDeadline } from '../utils/deadline';
 import { EMPLOYMENT_LABELS as EMPLOYMENT_CATEGORY_LABELS } from '../utils/employmentCategories';
+import { essentialRequirementItems } from '../utils/advertRequirements';
 
 // Renders a vacancy in UCAA's standard job-advertisement layout (header
 // facts, Job Purpose, Person Specification, How to Apply). Shared between
@@ -44,8 +45,6 @@ export default function VacancyAdvert({
     ['Vacancies', positionsRequired],
     ['Application Deadline', deadline ? formatDeadline(deadline) : null],
   ].filter(([, value]) => value);
-
-  const ageRequirementText = [minimumAge ? `${minimumAge}+` : null, maximumAge ? `${maximumAge} or under` : null].filter(Boolean).join(', ');
 
   // Boolean(...) rather than a bare `||` chain - the chain can bottom out
   // at a numeric 0 (from .length on an empty array), and `{0 && <div>}"`
@@ -93,16 +92,11 @@ export default function VacancyAdvert({
         <div style={{ marginBottom: 14 }}>
           <strong style={{ fontSize: 13, color: 'var(--color-primary-dark)' }}>Essential Requirements</strong>
           <ul style={{ marginTop: 6, marginBottom: 0, paddingLeft: 20, fontSize: 13 }}>
-            {minimumEducationLevel && <li>Minimum education: {minimumEducationLevel}</li>}
-            {minimumExperienceYears ? <li>Minimum experience: {minimumExperienceYears} year(s)</li> : null}
-            {ageRequirementText && <li>Age: {ageRequirementText} years</li>}
-            {minimumFlyingHours ? <li>Minimum flying hours: {minimumFlyingHours}</li> : null}
-            {minimumCGPA ? <li>Minimum CGPA: {minimumCGPA}</li> : null}
-            {(requiredExamGrades || []).map((r) => (
-              <li key={r.id}>{r.level === 'ALevel' ? 'A-Level' : 'O-Level'} {r.subject}: grade {r.minGrade} or better</li>
-            ))}
-            {preferredFieldOfStudy && <li>Preferred field of study: {preferredFieldOfStudy}</li>}
-            {(essentialRequirements || []).map((r, i) => <li key={i}>{r}</li>)}
+            {/* Once each: a check the requisition's wording already states isn't repeated. */}
+            {essentialRequirementItems({
+              minimumEducationLevel, minimumExperienceYears, minimumAge, maximumAge, minimumFlyingHours, minimumCGPA,
+              requiredExamGrades, preferredFieldOfStudy, essentialRequirements
+            }).map((text, i) => <li key={i}>{text}</li>)}
           </ul>
         </div>
       )}

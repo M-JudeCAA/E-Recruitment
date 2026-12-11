@@ -403,7 +403,7 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged, onPanel 
   const blockers = b ? [
     b.notScored.length && `Not scored yet: ${b.notScored.join(', ')} - or mark the interview as a no-show, or cancel it.`,
     b.tooFew.length && `Scored by fewer than two panelists: ${b.tooFew.join(', ')}.`,
-    b.review.length && `Under the panel's review (totals more than ${data.reviewGap} apart), waiting for the chair to confirm: ${b.review.join(', ')}.`,
+    b.review.length && `Under the panel's review (the totals were more than ${data.reviewGap} apart), waiting for the chair to confirm: ${b.review.join(', ')}.`,
     b.competency.length && `No competency score: ${b.competency.join(', ')}.`
   ].filter(Boolean) : [];
 

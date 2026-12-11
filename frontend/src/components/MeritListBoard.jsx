@@ -158,7 +158,10 @@ export default function MeritListBoard({ vacancy, staffRole, reloadKey, onChange
   // Before anything is changed, show what the server holds - a declined
   // offer's promotion moves a Reserve to Primary without re-ranking.
   const statusOf = (row, i) => (!dirty && board.state !== 'NotStarted' && row.meritListStatus ? row.meritListStatus : computed[i]);
-  const primaryCount = rows.filter((r, i) => statusOf(r, i) === 'Primary').length;
+  // A Primary whose offer was declined, expired or withdrawn no longer holds a post.
+  const offerClosed = (r) => ['Declined', 'Expired', 'Withdrawn'].includes(r.offer?.status);
+  const primaryCount = rows.filter((r, i) => statusOf(r, i) === 'Primary' && !offerClosed(r)).length;
+  const reserveCount = rows.filter((r, i) => statusOf(r, i) === 'Reserve').length;
   const lastPrimaryIndex = rows.reduce((last, r, i) => (statusOf(r, i) === 'Primary' ? i : last), -1);
   const unranked = board.eligible.filter((r) => !staging.includes(r.applicationId))
     .concat(board.entries.filter((r) => r.status === 'Interviewed' && !staging.includes(r.applicationId)));
@@ -244,7 +247,7 @@ export default function MeritListBoard({ vacancy, staffRole, reloadKey, onChange
             </div>
             <div style={{ fontSize: 13, marginTop: 4 }}><StateBanner board={board} /></div>
             <div style={{ ...hintText, marginTop: 4 }}>
-              {vacancy.positionsRequired} position{vacancy.positionsRequired === 1 ? '' : 's'} · {primaryCount} Primary · {rows.length - primaryCount} Reserve
+              {vacancy.positionsRequired} position{vacancy.positionsRequired === 1 ? '' : 's'} · {primaryCount} Primary · {reserveCount} Reserve
               {board.awaiting.length > 0 && ` · ${board.awaiting.length} still in interviews`}
               {offerCounts.total > 0 && ` · offers: ${[
                 offerCounts.Accepted && `${offerCounts.Accepted} accepted`,

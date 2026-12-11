@@ -186,6 +186,14 @@ describe('criteria', () => {
     expect(list.every((c) => !('fromAdvert' in c))).toBe(true);
   });
 
+  test('no age criterion - submission already checks it - nor the advert\'s age line', () => {
+    const list = defaultCriteria({
+      minimumExperienceYears: 3, maximumAge: 40,
+      essentialRequirements: ['Age: 40 years or below', 'Aged between 25 and 40 years', 'Knowledge of the Pensions Act and its age rules']
+    });
+    expect(list.map((c) => c.label)).toEqual(['At least 3 year(s) of relevant experience', 'Knowledge of the Pensions Act and its age rules']);
+  });
+
   test('a requirement asking for something else than the system check stays a criterion of its own', () => {
     const list = defaultCriteria({
       minimumEducationLevel: 'Bachelors', minimumExperienceYears: 3,
@@ -244,6 +252,19 @@ describe('scoring 2', () => {
     expect(byId[4].band).toBe('Failed');
     expect(byId[5].band).toBe('Failed');
     expect(rows.map((r) => r.applicationId)).toEqual([1, 3, 2, 4, 5]);
+  });
+
+  test('scores add up the exact points: three equal essentials met make 70, not 3 x 23.3 = 69.9', () => {
+    const three = [
+      { id: 'aaa000', kind: 'Essential', label: 'Degree', weight: 1 },
+      { id: 'bbb000', kind: 'Essential', label: 'Experience', weight: 1 },
+      { id: 'ccc000', kind: 'Essential', label: 'Membership', weight: 1 },
+      { id: 'ddd000', kind: 'Desirable', label: 'Masters', weight: 1 }
+    ];
+    expect(sheetPoints(three).points).toMatchObject({ aaa000: 23.3, bbb000: 23.3, ccc000: 23.3 });
+    const ratings = [0, 1].map(() => ({ memberSubmitted: true, conflict: false, values: { aaa000: MET, bbb000: MET, ccc000: MET, ddd000: 0 } }));
+    const [row] = computeCurrent(three, [{ applicationId: 1, experienceYears: 3, ratings }]);
+    expect(row).toMatchObject({ essentialPoints: 70, score: 70, band: 'Passed' });
   });
 
   test('0 means not held - no desirable points at all', () => {

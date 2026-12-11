@@ -53,7 +53,7 @@ export default function ExcoShortlistPanel({ vacancyId, staffRole, onChanged }) 
         ? (d.nextStep === 'EndRecruitment'
           ? 'EXCO’s rejection is recorded and the recruitment has been ended - the applicants have been told. The vacancy can now be readvertised.'
           : 'EXCO’s rejection is recorded. The shortlist is back under review - propose a new one on the Committee tab.')
-        : `EXCO’s decision is recorded: ${d.approved} approved for interview${d.struckOff ? `, ${d.struckOff} not taken forward and told` : ''}. The shortlisted candidates have been told, and their interviews can now be scheduled.`);
+        : `EXCO’s decision is recorded: ${d.approved} approved for interview${d.struckOff ? `, ${d.struckOff} not taken forward and told` : ''}${d.notPassedThanked ? `, and ${d.notPassedThanked} applicant${d.notPassedThanked === 1 ? '' : 's'} the committee did not pass thanked` : ''}. The shortlisted candidates have been told, and their interviews can now be scheduled.`);
       load();
       onChanged?.();
       return true;
@@ -75,6 +75,8 @@ export default function ExcoShortlistPanel({ vacancyId, staffRole, onChanged }) 
             <p style={{ ...hintText, fontSize: 13, margin: '4px 0 0' }}>
               {data.awaiting.length} candidate{data.awaiting.length === 1 ? ' is' : 's are'} waiting for EXCO. Print the {data.hasCommitteeReport ? 'shortlisting report' : 'shortlist'} for EXCO, then
               record EXCO&apos;s decision with the signed minute. Until then they aren&apos;t told they&apos;re shortlisted and can&apos;t be scheduled.
+              {data.notPassedToThank > 0 && <> When EXCO&apos;s approval is recorded, the {data.notPassedToThank} applicant{data.notPassedToThank === 1 ? '' : 's'} the
+                committee did not pass {data.notPassedToThank === 1 ? 'is' : 'are'} also thanked and told only that the application was not successful.</>}
             </p>
           ) : <p style={{ ...hintText, fontSize: 13, margin: '4px 0 0' }}>Nobody is waiting for EXCO.</p>}
         </div>

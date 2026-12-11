@@ -50,6 +50,7 @@ import InterviewPanelAccess from "./views/InterviewPanelAccess";
 import InterviewHub from "./views/InterviewHub";
 import PrivacyNotice from "./views/PrivacyNotice";
 import ExternalSiteClosed from "./views/ExternalSiteClosed";
+import NotFound from "./views/NotFound";
 import EmailPreferences from "./views/EmailPreferences";
 import { useExternalSiteOpen } from "./models/siteStatus";
 import { RequireCandidate, RequireStaff, RequireSystemAdmin, RequireSystemAdminOrAuditor, RequireSystemAdminOrRole, RequireStaffPort, GuestPortGate, InternalPortGate, RequireInternalCandidate } from "./components/ProtectedRoute";
@@ -452,6 +453,8 @@ export default function App() {
 
         {/* Internal Careers: an unknown address goes to its home rather than a blank page. */}
         {isInternalPort() && <Route path="*" element={<Navigate to="/careers" replace />} />}
+        {/* Anywhere else: say so rather than show a blank page. */}
+        {!isInternalPort() && <Route element={<PaddedLayout />}><Route path="*" element={<NotFound />} /></Route>}
       </Routes>
       )}
       </div>
