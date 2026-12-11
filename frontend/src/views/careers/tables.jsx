@@ -103,5 +103,9 @@ function nextFor(a) {
     return round.candidateResponse === 'Pending' ? `Confirm your interview: ${when}` : `Interview ${when}`;
   }
   if (['Rejected', 'Withdrawn'].includes(a.status) || a.offer) return '—';
+  // Interviewed (or the interview has been held): the results are not final until approved.
+  const interviewed = a.status === 'Interviewed'
+    || (a.interviewRounds || []).some((r) => r.status === 'Completed' || (r.status === 'Scheduled' && new Date(r.scheduledDate) <= new Date()));
+  if (interviewed) return 'Interview held - the results are being finalised';
   return 'HR is reviewing applications';
 }

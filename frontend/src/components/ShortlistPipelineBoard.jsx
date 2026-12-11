@@ -621,7 +621,9 @@ export default function ShortlistPipelineBoard({ vacancy, applications, staffRol
             {vacancy.positionsRequired} position{vacancy.positionsRequired === 1 ? '' : 's'} - around {suggestedSize} interviews leaves room for reserves.
             The order doesn't decide who is interviewed first - book the times in any order. Who gets the job is decided on the merit list.
           </p>
-          {shortlistApps.length === 0 && <p style={{ fontSize: 12, color: 'var(--color-text-muted)', padding: '0 4px' }}>Drag candidates here to invite them to interview.</p>}
+          {shortlistApps.length === 0 && <p style={{ fontSize: 12, color: 'var(--color-text-muted)', padding: '0 4px' }}>
+            {committeeManaged ? 'The shortlisting committee\'s proposal appears here once HR proposes it from the Committee tab.' : 'Drag candidates here to invite them to interview.'}
+          </p>}
           {shortlistApps.map((a, i) => (
             <PipelineCard
               key={a.id} app={a} draggable={canRank}

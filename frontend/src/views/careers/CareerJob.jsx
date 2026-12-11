@@ -13,6 +13,7 @@ import { evidenceRequirements } from '../../utils/screeningEvidence';
 import { orgLabel } from '../../utils/orgNames';
 import { SITE, CareerShell, useCareer, employmentFit, formatDay, daysLeft } from './careers';
 import { formatDeadlineTime } from '../../utils/deadline';
+import { ageRequirementText } from '../../utils/ageRequirement';
 
 // One vacancy (Internal Careers: /careers/vacancies/:id; public site, signed
 // in: /jobs/:id - guests get JobDetails.jsx): the advert on the left, the
@@ -30,7 +31,7 @@ function minimumsOf(v) {
   return [
     v.minimumEducationLevel && `Education: ${EDUCATION[v.minimumEducationLevel] || v.minimumEducationLevel} or higher`,
     v.minimumExperienceYears ? `Experience: ${v.minimumExperienceYears} year${v.minimumExperienceYears === 1 ? '' : 's'}` : null,
-    (v.minimumAge || v.maximumAge) && `Age: ${[v.minimumAge && `${v.minimumAge}+`, v.maximumAge && `${v.maximumAge} or under`].filter(Boolean).join(', ')}`,
+    ageRequirementText(v.minimumAge, v.maximumAge),
     v.minimumCGPA ? `CGPA: ${v.minimumCGPA}` : null,
     v.minimumFlyingHours ? `Flying hours: ${v.minimumFlyingHours}` : null,
     (v.requiredExamGrades || []).length ? 'O/A-Level grades as listed' : null

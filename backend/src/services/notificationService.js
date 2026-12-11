@@ -36,6 +36,7 @@ const SUBJECTS = {
   VacancyDeadlinePassed: 'Applications have closed',
   NewApplicationSubmitted: 'New application',
   OfferDeclined: 'Offer declined',
+  OfferAccepted: 'Offer accepted - mark as hired',
   OfferExpired: 'Offer expired',
   OfferReturned: 'Action needed: offer returned',
   VacancyReturned: 'Action needed: vacancy returned',

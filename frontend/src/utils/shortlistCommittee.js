@@ -72,16 +72,18 @@ export function sheetPoints(criteria) {
   const total = (kind) => list.filter((c) => c.kind === kind).reduce((s, c) => s + (Number(c.weight) || 1), 0);
   const essentialWeight = total('Essential');
   const desirableWeight = total('Desirable');
-  const points = {};
+  const exact = {};
   list.forEach((c, i) => {
     const [share, weight] = c.kind === 'Essential' ? [ESSENTIAL_SHARE, essentialWeight] : [DESIRABLE_SHARE, desirableWeight];
-    points[keyOf(c, i)] = weight ? round1(share * (Number(c.weight) || 1) / weight) : 0;
+    exact[keyOf(c, i)] = weight ? share * (Number(c.weight) || 1) / weight : 0;
   });
+  // Shown to one decimal; the API adds up the exact points, so three essentials of 23.3 still make 70.
+  const points = Object.fromEntries(Object.entries(exact).map(([k, p]) => [k, round1(p)]));
   const essentials = list.map((c, i) => [c, keyOf(c, i)]).filter(([c]) => c.kind === 'Essential');
   return {
     points,
-    mustMeet: essentials.filter(([, k]) => points[k] > DESIRABLE_SHARE).map(([, k]) => k),
-    canMiss: essentials.filter(([, k]) => points[k] <= DESIRABLE_SHARE).map(([, k]) => k)
+    mustMeet: essentials.filter(([, k]) => exact[k] > DESIRABLE_SHARE).map(([, k]) => k),
+    canMiss: essentials.filter(([, k]) => exact[k] <= DESIRABLE_SHARE).map(([, k]) => k)
   };
 }
 

@@ -94,6 +94,15 @@ export default function useVacancyDraft({ values, enabled, onCreated }) {
   }, []);
 
   const cancelPending = useCallback(() => clearTimeout(timer.current), []);
+  // No more auto-saves, and any save already on its way has landed: the draft
+  // id it returns is the one to delete (creating the vacancy sends it). Read
+  // from the ref - the id given at the last render can be older than a save
+  // still in flight, which left the draft behind.
+  const settle = useCallback(async () => {
+    clearTimeout(timer.current);
+    if (inFlight.current) await inFlight.current.catch(() => {});
+    return draftId.current;
+  }, []);
 
-  return { status, savedAt, error, draftId: draftId.current, saveNow: save, markLoaded, cancelPending };
+  return { status, savedAt, error, draftId: draftId.current, saveNow: save, markLoaded, cancelPending, settle };
 }

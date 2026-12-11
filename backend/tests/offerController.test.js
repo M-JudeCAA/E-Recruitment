@@ -479,6 +479,59 @@ describe('acceptOffer / declineOffer ownership check', () => {
     expect(prisma.notification.create).not.toHaveBeenCalled();
   });
 
+  // An acceptance on a vacancy with a post still free / the last post.
+  function acceptance(status) {
+    prisma.offer.findUnique
+      .mockResolvedValueOnce({ id: 20, status: 'Approved', recommendedById: 5, application: { candidateId: 7, vacancyId: 3 } })
+      .mockResolvedValueOnce({ id: 20, status: 'Accepted', approvedDate: new Date(), startDate: new Date('2099-01-15'), application: { candidateId: 7, vacancyId: 3, vacancy: { id: 3 } } });
+    prisma.$queryRaw.mockResolvedValue([{ positionsRequired: 2 }]);
+    prisma.offer.count.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
+    prisma.offer.updateMany.mockResolvedValue({ count: 1 });
+    prisma.vacancy.findUnique
+      .mockResolvedValueOnce({ id: 3, positionsRequired: 2, status: 'Open', filledAt: null })
+      .mockResolvedValue({ id: 3, status, jobRef: 'UCAA/ADV/EXT/001/2026', title: 'HR Analyst' });
+    prisma.offer.findMany.mockResolvedValue([]);
+    prisma.candidate.findUnique.mockResolvedValue({ fullName: 'David Ojong' });
+    prisma.staffUser.findUnique.mockResolvedValue({ id: 30, email: null });
+  }
+  const acceptedNotices = () => prisma.notification.create.mock.calls.map(([{ data }]) => data).filter((d) => d.taskType === 'OfferAccepted');
+
+  test('acceptOffer tells the Principal HR Officers and the recommender, so someone marks them hired - never an applicant', async () => {
+    acceptance('PartiallyFilled');
+    prisma.staffUser.findMany
+      .mockResolvedValueOnce([{ id: 30 }, { id: 31 }]) // Principal HR Officers
+      .mockResolvedValueOnce([{ id: 31 }]); // staff who applied for the vacancy
+    prisma.candidate.findMany.mockResolvedValue([{ email: 'pho2@caa.co.ug', entraObjectId: null }]);
+
+    await offerController.accept({ params: { offerId: '20' }, user: { id: 7 } }, mockRes());
+
+    const notices = acceptedNotices();
+    expect(notices.map((n) => n.recipientId).sort()).toEqual([30, 5]);
+    expect(notices[0]).toMatchObject({ taskId: 20, message: expect.stringMatching(/^David Ojong accepted the offer for .*HR Analyst.*, starting .*15 Jan 2099\. Mark them as hired/) });
+    expect(prisma.application.updateMany).not.toHaveBeenCalled(); // not filled - the pool waits
+  });
+
+  test('acceptOffer that fills the vacancy thanks whoever is still in the applicant pool, and says so', async () => {
+    acceptance('Filled');
+    prisma.shortlistExercise.findFirst.mockResolvedValue({ status: 'Closed' });
+    prisma.application.findMany.mockResolvedValue([{ id: 61, status: 'UnderReview', candidateId: 12 }, { id: 62, status: 'Submitted', candidateId: 13 }]);
+    prisma.application.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 }); // 62 changed meanwhile
+    prisma.staffUser.findMany.mockResolvedValue([{ id: 30 }]);
+    prisma.candidate.findMany.mockResolvedValue([]);
+    prisma.candidate.findUnique.mockResolvedValue({ id: 12, fullName: 'David Ojong', emailNotifications: true });
+
+    await offerController.accept({ params: { offerId: '20' }, user: { id: 7 } }, mockRes());
+
+    expect(prisma.application.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { vacancyId: 3, status: { in: ['Submitted', 'UnderReview'] } } }));
+    expect(prisma.application.updateMany).toHaveBeenCalledWith({
+      where: { id: 61, status: 'UnderReview' },
+      data: expect.objectContaining({ status: 'Rejected', rejectedById: null, statusBeforeRejection: 'UnderReview', rejectionReason: 'Your application was not successful on this occasion.' })
+    });
+    expect(prisma.candidateNotification.create).toHaveBeenCalledTimes(1);
+    expect(prisma.candidateNotification.create).toHaveBeenCalledWith({ data: expect.objectContaining({ candidateId: 12, type: 'ApplicationRejected' }) });
+    expect(acceptedNotices()[0].message).toMatch(/now filled, and the 1 applicant still in the pool was thanked/);
+  });
+
   test('acceptOffer succeeds for the actual owning candidate', async () => {
     prisma.offer.findUnique
       .mockResolvedValueOnce({ id: 20, status: 'Approved', application: { candidateId: 7, vacancyId: 3 } })

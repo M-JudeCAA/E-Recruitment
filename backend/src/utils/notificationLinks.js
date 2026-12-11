@@ -73,6 +73,7 @@ async function linkFor(taskType, taskId) {
       return vacancyTab(await vacancyIdOf('application', taskId), 'applicants');
     case 'OfferReturned':
     case 'OfferDeclined':
+    case 'OfferAccepted':
     case 'OfferExpired':
       return vacancyTab(await vacancyIdOf('offer', taskId), 'merit');
     case 'VacancyFilledWithOpenOffers':

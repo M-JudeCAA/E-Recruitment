@@ -74,6 +74,9 @@ function asList(value) {
 // Whether an essential requirement in the advert's words asks for what the
 // system check autoKey already checks: the same education level, or the
 // same years of experience.
+// An advert line that is only the age limit ("Age: 40 years or below").
+const AGE_WORDING = /\b(age|aged)\b/i;
+
 function sameRequirement(autoKey, text, vacancy) {
   if (autoKey === 'education') return levelsIn(text).includes(vacancy.minimumEducationLevel);
   if (autoKey === 'experience') return yearsIn(text) === vacancy.minimumExperienceYears;
@@ -98,10 +101,10 @@ function defaultCriteria(vacancy) {
   if (vacancy.minimumExperienceYears) {
     add('Essential', `At least ${vacancy.minimumExperienceYears} year(s) of relevant experience`, { autoKey: 'experience' });
   }
-  if (vacancy.minimumAge || vacancy.maximumAge) {
-    const bounds = [vacancy.minimumAge ? `at least ${vacancy.minimumAge}` : null, vacancy.maximumAge ? `at most ${vacancy.maximumAge}` : null];
-    add('Essential', `Age ${bounds.filter(Boolean).join(' and ')}`, { autoKey: 'age' });
-  }
+  // No age criterion: an age limit is checked from the date of birth (and the
+  // NIN filed as evidence) when the application is submitted, so nobody over
+  // it reaches the committee - rating it again would only add noise.
+  const hasAgeLimit = Boolean(vacancy.minimumAge || vacancy.maximumAge);
   if (vacancy.minimumFlyingHours) add('Essential', `At least ${vacancy.minimumFlyingHours} flying hours`, { autoKey: 'flyingHours' });
   if (vacancy.minimumCGPA) add('Essential', `CGPA of at least ${vacancy.minimumCGPA}`, { autoKey: 'cgpa' });
   for (const g of asList(vacancy.requiredExamGrades)) {
@@ -109,6 +112,7 @@ function defaultCriteria(vacancy) {
   }
   for (const text of asList(vacancy.essentialRequirements)) {
     if (typeof text !== 'string' || !text.trim()) continue;
+    if (hasAgeLimit && AGE_WORDING.test(text) && !/[a-z]{4,}/i.test(text.replace(AGE_WORDING, '').replace(/\b(years?|below|under|above|over|not|more|less|than|and|or|between)\b/gi, ''))) continue;
     // The advert's own words for a requirement the system already checks
     // ("A Bachelor's degree in HRM", "3 years' experience in HR") replace the
     // system's wording rather than counting it twice.
@@ -172,7 +176,9 @@ function validRating(criterion, value, scoring = SCORING) {
  * an essential criterion worth more than the whole desirable share can't be
  * made up by desirable points (mustMeet); one worth less can (canMiss).
  */
-function sheetPoints(criteria) {
+// Each criterion's exact worth - scores are added up from these, so three
+// essentials of 23.33... make 70, not 3 x 23.3 = 69.9. Rounded only to show.
+function exactPoints(criteria) {
   const list = asList(criteria);
   const total = (kind) => list.filter((c) => c.kind === kind).reduce((s, c) => s + (c.weight || 1), 0);
   const essentialWeight = total('Essential');
@@ -180,13 +186,20 @@ function sheetPoints(criteria) {
   const points = {};
   for (const c of list) {
     const [share, weight] = c.kind === 'Essential' ? [ESSENTIAL_SHARE, essentialWeight] : [DESIRABLE_SHARE, desirableWeight];
-    points[c.id] = weight ? round(share * (c.weight || 1) / weight, 1) : 0;
+    points[c.id] = weight ? share * (c.weight || 1) / weight : 0;
   }
+  return points;
+}
+
+function sheetPoints(criteria) {
+  const list = asList(criteria);
+  const exact = exactPoints(list);
+  const points = Object.fromEntries(Object.entries(exact).map(([id, p]) => [id, round(p, 1)]));
   const essentials = list.filter((c) => c.kind === 'Essential');
   return {
     points,
-    mustMeet: essentials.filter((c) => points[c.id] > DESIRABLE_SHARE).map((c) => c.id),
-    canMiss: essentials.filter((c) => points[c.id] <= DESIRABLE_SHARE).map((c) => c.id)
+    mustMeet: essentials.filter((c) => exact[c.id] > DESIRABLE_SHARE).map((c) => c.id),
+    canMiss: essentials.filter((c) => exact[c.id] <= DESIRABLE_SHARE).map((c) => c.id)
   };
 }
 
@@ -327,7 +340,7 @@ function rankRows(rows, key) {
  */
 function computeResultsV2(criteria, applicants, decisions = []) {
   const decisionOf = new Map(decisions.map((d) => [`${d.applicationId}|${d.criterionId}`, d]));
-  const { points } = sheetPoints(criteria);
+  const points = exactPoints(criteria);
   const rows = applicants.map((a) => {
     const counted = a.ratings.filter((r) => r.memberSubmitted && !r.conflict);
     const results = criteria.map((c) => criterionResultV2(
@@ -338,7 +351,8 @@ function computeResultsV2(criteria, applicants, decisions = []) {
     const sum = (kind) => criteria.reduce((s, c, i) => s + (c.kind === kind ? points[c.id] * results[i].credit : 0), 0);
     const essentialPoints = round(sum('Essential'), 1);
     const desirablePoints = round(sum('Desirable'), 1);
-    const score = round(essentialPoints + desirablePoints, 1);
+    // From the exact points: the score shown, and the pass mark is judged on it.
+    const score = round(sum('Essential') + sum('Desirable'), 1);
     const essentials = results.filter((r) => r.kind === 'Essential');
     const disputed = essentials.filter((r) => r.outcome === 'Disputed').map((r) => r.id);
     const band = disputed.length ? 'Disputed' : score >= PASS_MARK ? 'Passed' : 'Failed';

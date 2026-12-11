@@ -8,6 +8,7 @@ const hiringManagers = require('../services/hiringManagerService');
 const { broadcastDashboardEvent } = require('../realtime/dashboardSocket');
 const { computeExperienceYears, highestEducationLevel } = require('../services/screeningService');
 const excoDecisions = require('../services/excoDecisionService');
+const poolRegrets = require('../services/poolRegretService');
 const { sendError } = require('../utils/errorResponse');
 
 // EXCO approves the interview shortlist outside the system: once a
@@ -76,6 +77,8 @@ async function get(req, res) {
     decisions,
     // EXCO receives the shortlisting report when a committee ran (else the one-page sheet).
     hasCommitteeReport: Boolean(await prisma.shortlistExercise.findFirst({ where: { vacancyId, status: 'Closed' }, select: { id: true } })),
+    // Applicants the committee did not pass, still in the pool: thanked when EXCO's approval is recorded.
+    notPassedToThank: await poolRegrets.countToThank(vacancyId, 'committee'),
     vacancy: {
       id: vacancy.id, jobRef: vacancy.jobRef, title: vacancy.title, positionsRequired: vacancy.positionsRequired,
       deadline: vacancy.deadline, location: vacancy.location, salaryScale: vacancy.salaryScale
@@ -259,10 +262,12 @@ async function attach(req, res) {
         .catch((err) => console.error(`Shortlisted notice to candidate ${a.candidateId} failed:`, err));
     }
     await excoDecisions.tellStruckOff(struck, vacancy.title);
+    // Those the committee did not pass will not be interviewed - they hear now too.
+    const notPassed = await poolRegrets.thankPool(vacancy, 'committee', actor);
     await hiringManagers.notify(vacancy, 'shortlistApproved', { names: approved.map((a) => a.candidate.fullName) });
     await excoDecisions.announce(vacancy, 'Shortlisting', input.decision, struck.length ? `${struck.length} candidate(s) struck off.` : null);
     broadcastDashboardEvent('ShortlistApproved', { vacancyId, excoApproved: true });
-    res.status(201).json({ id: approval.id, decision: input.decision, approved: approved.length, struckOff: struck.length });
+    res.status(201).json({ id: approval.id, decision: input.decision, approved: approved.length, struckOff: struck.length, notPassedThanked: notPassed });
   } catch (err) {
     discard(req.file);
     throw err;

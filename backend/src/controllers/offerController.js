@@ -10,12 +10,13 @@ const audit = require('../services/auditService');
 const approvalNotices = require('../services/approvalNotificationService');
 const requesterNotices = require('../services/requesterNoticeService');
 const { notifyCandidate } = require('../services/candidateNotificationService');
+const poolRegrets = require('../services/poolRegretService');
 const { notify, notifyAllWithRole } = require('../services/notificationService');
 const { broadcastDashboardEvent } = require('../realtime/dashboardSocket');
 const { toPublicVacancy } = require('../utils/publicVacancy');
 const { sendError } = require('../utils/errorResponse');
 const { hasRankOrDelegation } = require('../middleware/auth');
-const { formatWhen, escapeHtml } = require('../utils/interviewFormat');
+const { formatWhen, formatDay, escapeHtml } = require('../utils/interviewFormat');
 
 // Offer management - see offerService.js for the lifecycle. Everything
 // here is downstream of an approved merit list (meritListController).
@@ -335,6 +336,26 @@ async function accept(req, res) {
     await notifyAllWithRole('Principal_HR_Officer', 'VacancyFilledWithOpenOffers', vacancy.id,
       `${describeVacancy(vacancy)} is now filled, but ${openOffers.length} other offer${openOffers.length === 1 ? ' is' : 's are'} still open: ${names}. `
       + 'They can no longer be accepted. Withdraw them, or raise the number of positions if more hires are wanted.');
+  });
+  // Filled: whoever is still in the applicant pool will not be interviewed - thank them.
+  let thanked = 0;
+  await safely(`thanking the pool after offer ${offerId}`, async () => {
+    const vacancy = await vacancyModel.findById(offer.application.vacancyId);
+    if (vacancy?.status === 'Filled') thanked = await poolRegrets.thankPool(vacancy, 'filled');
+  });
+  // HR hear of it, so someone marks them hired - the Principal HR Officers and
+  // whoever recommended the offer, never an applicant for the vacancy.
+  await safely(`acceptance notice for offer ${offerId}`, async () => {
+    const vacancy = await vacancyModel.findById(offer.application.vacancyId);
+    const phros = await prisma.staffUser.findMany({ where: { role: 'Principal_HR_Officer', active: true }, select: { id: true } });
+    const applied = new Set(await conflictOfInterest.staffIdsAppliedFor(vacancy.id));
+    const recipients = [...new Set([...phros.map((s) => s.id), existing.recommendedById].filter(Boolean))].filter((id) => !applied.has(id));
+    const name = await candidateName(offer.application.candidateId);
+    const message = `${name} accepted the offer for ${describeVacancy(vacancy)}${offer.startDate ? `, starting ${formatDay(new Date(offer.startDate).toISOString().slice(0, 10))}` : ''}. `
+      + 'Mark them as hired with the signed appointing instrument.'
+      + (vacancy.status === 'Filled' ? ' Every position on the vacancy is now filled' : '')
+      + (thanked ? `, and the ${thanked} applicant${thanked === 1 ? '' : 's'} still in the pool ${thanked === 1 ? 'was' : 'were'} thanked and told ${thanked === 1 ? 'their application was' : 'their applications were'} not successful.` : vacancy.status === 'Filled' ? '.' : '');
+    for (const id of recipients) await notify(id, 'OfferAccepted', offerId, message);
   });
   await safely(`hiring manager update for offer ${offerId}`, async () => {
     const vacancy = await vacancyModel.findById(offer.application.vacancyId);
