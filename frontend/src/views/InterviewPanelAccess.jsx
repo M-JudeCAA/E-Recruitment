@@ -188,7 +188,7 @@ function PanelScores({ apiBase, data, onChanged }) {
       </p>
       <Alert type="error" message={error} />
       {p.needsReview && (
-        <Alert type="warning" message={`The panelists' totals are more than 15 marks apart. Discuss this candidate together: any panelist may change their own marks, giving the reason, and ${p.confirmer || 'the chair'} then confirms the result.`} />
+        <Alert type="warning" message={`${p.spread > 15 ? 'The panelists\' totals are more than 15 marks apart.' : 'The panelists\' totals were more than 15 marks apart, so the panel is reviewing this result.'} Discuss this candidate together: any panelist may change their own marks, giving the reason, and ${p.confirmer || 'the chair'} then confirms the result - also once the totals are closer.`} />
       )}
       {p.review && <Alert type="success" message={`Result confirmed by ${p.review.by}: ${p.review.note}`} />}
       {p.canRevise && !revising && (

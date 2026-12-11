@@ -20,7 +20,7 @@ const mockDb = {
   internalProfile: { findUnique: jest.fn(), findMany: jest.fn(), create: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
   panelMember: { create: jest.fn(), createMany: jest.fn(), findMany: jest.fn(), findUnique: jest.fn(), update: jest.fn(), updateMany: jest.fn(), delete: jest.fn() },
   interviewRound: { create: jest.fn(), findUnique: jest.fn(), findFirst: jest.fn(), findMany: jest.fn(), update: jest.fn(), updateMany: jest.fn(), count: jest.fn() },
-  excoShortlistApproval: { create: jest.fn(), findMany: jest.fn() },
+  excoShortlistApproval: { create: jest.fn(), findMany: jest.fn(), findFirst: jest.fn() },
   excoDecision: { create: jest.fn(), findMany: jest.fn(), findFirst: jest.fn() },
   interviewPanel: { findUnique: jest.fn(), findMany: jest.fn(), create: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
   interviewPanelist: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn(), updateMany: jest.fn(), delete: jest.fn() },

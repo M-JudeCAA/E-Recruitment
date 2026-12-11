@@ -128,6 +128,7 @@ async function computeResults(panel) {
       panelReviewNote: r.panelReviewNote,
       panelReviewedAt: r.panelReviewedAt,
       panelReviewedBy: r.panelReviewedBy,
+      panelReviewRequiredAt: r.panelReviewRequiredAt,
       recordedScore: r.score,
       recommendation: r.recommendation,
       ...result
@@ -577,8 +578,9 @@ async function recordCompetency(req, res) {
 
 // POST close { force } - writes every result onto its interview round, as
 // recording results from a paper sheet did: the round Completed with the
-// final score and verdict, the application Interviewed (70 or more) or
-// Rejected - the candidate told. All or nothing.
+// final score and verdict, the application Interviewed. Nobody is told
+// yet: a candidate below 70 is rejected and thanked when EXCO approves the
+// interview report (decideExco). All or nothing.
 async function close(req, res) {
   const panel = await loadPanel(req, res, ['Scoring']);
   if (!panel) return;
@@ -600,7 +602,6 @@ async function close(req, res) {
   }
   const live = rows.filter(liveRound(panel)).sort((x, y) => x.applicationId - y.applicationId || x.roundNumber - y.roundNumber);
   const now = new Date();
-  const rejected = [];
   const reinstated = [];
   try {
     await prisma.$transaction(async (tx) => {
@@ -619,16 +620,11 @@ async function close(req, res) {
             data: { score: r.final, oralScore: r.oral, recommendation, conductedById: req.user.id, resultsRecordedAt: now }
           });
           const app = await tx.application.findUnique({ where: { id: r.applicationId }, select: { status: true, rejectionReason: true } });
-          if (recommendation === 'Reject' && app?.status === 'Interviewed') {
-            await tx.application.update({
-              where: { id: r.applicationId },
-              data: {
-                status: 'Rejected', rejectedAt: now, rejectedById: req.user.id, rejectionReason: PANEL_REASON, statusBeforeRejection: 'Interviewed',
-                rank: null, listStatus: null, ...CLEARED_MERIT, rankVersion: { increment: 1 }
-              }
-            });
-            rejected.push(r);
-          } else if (recommendation === 'Shortlist' && app?.status === 'Rejected' && app.rejectionReason === PANEL_REASON) {
+          // A candidate now below the pass mark stays Interviewed, like any
+          // other fail, until EXCO decides on the report. One the panel
+          // rejected at an earlier close (before 15 Dec 2026, when closing
+          // still told them) and who now passes goes forward again.
+          if (recommendation === 'Shortlist' && app?.status === 'Rejected' && app.rejectionReason === PANEL_REASON) {
             await tx.application.update({
               where: { id: r.applicationId },
               data: { status: 'Interviewed', rejectedAt: null, rejectedById: null, rejectionReason: null, statusBeforeRejection: null, rankVersion: { increment: 1 } }
@@ -652,15 +648,9 @@ async function close(req, res) {
         if (!FINALIZABLE_STATUSES.includes(application?.status)) {
           throw Object.assign(new Error(`${r.candidateName}'s application is at "${application?.status}" and can no longer take interview results`), { status: 409 });
         }
-        const data = recommendation === 'Reject'
-          ? {
-            status: 'Rejected', rejectedAt: now, rejectedById: req.user.id,
-            rejectionReason: PANEL_REASON,
-            statusBeforeRejection: application.status, rank: null, listStatus: null, ...CLEARED_MERIT, rankVersion: { increment: 1 }
-          }
-          : { status: 'Interviewed' };
-        await tx.application.update({ where: { id: r.applicationId }, data });
-        if (recommendation === 'Reject') rejected.push(r);
+        // Below the pass mark too: rejected and told only once EXCO has
+        // decided on the interview report (decideExco).
+        await tx.application.update({ where: { id: r.applicationId }, data: { status: 'Interviewed' } });
       }
     }, { timeout: 30000, maxWait: 5000 });
   } catch (err) {
@@ -668,10 +658,6 @@ async function close(req, res) {
     throw err;
   }
   const vacancy = await vacancyModel.findById(panel.vacancyId);
-  for (const r of rejected) {
-    await notifyCandidate(r.candidateId, 'ApplicationRejected', excoDecisions.thankYou(vacancy.title))
-      .catch((err) => console.error(`Rejection notice to candidate ${r.candidateId} failed:`, err));
-  }
   // Passed on the panel's review after EXCO sent it back, having been told they had not.
   for (const r of reinstated) {
     await notifyCandidate(r.candidateId, 'ApplicationReinstated',
@@ -681,7 +667,7 @@ async function close(req, res) {
   const actor = auditService.actorFrom(req);
   await auditService.recordMany(live.map((r) => ({
     entityType: 'Application', entityId: r.applicationId, actor,
-    action: rules.verdictFor(r.final) === 'Reject' ? 'Application rejected (interview panel)' : 'Interview results recorded by the interview panel: Shortlist',
+    action: `Interview results recorded by the interview panel: ${rules.verdictFor(r.final)}`,
     after: { score: r.final, oralScore: r.oral, competencyScore: r.competency, recommendation: rules.verdictFor(r.final) },
     fields: ['score', 'oralScore', 'competencyScore', 'recommendation'], details: { interviewRoundId: r.roundId }
   })));
@@ -749,7 +735,7 @@ async function decideExco(req, res) {
             data: { status: 'Scoring', reopenedAt: new Date(), reopenReason: input.comments, closedAt: null, closedById: null }
           });
           if (moved.count === 0) return false;
-          await tx.interviewRound.updateMany({ where: { panelId: panel.id }, data: { panelReviewNote: null, panelReviewedAt: null, panelReviewedBy: null } });
+          await tx.interviewRound.updateMany({ where: { panelId: panel.id }, data: { panelReviewNote: null, panelReviewedAt: null, panelReviewedBy: null, panelReviewRequiredAt: null } });
           await excoDecisions.record(tx, base);
           return true;
         });
@@ -766,7 +752,17 @@ async function decideExco(req, res) {
     }
 
     // Who the panel passed, in the panel's order (highest final score first).
-    const passed = (await model.findRounds(panel.id))
+    const rounds = await model.findRounds(panel.id);
+    // Who it didn't: still Interviewed (the panel's close told nobody), their
+    // latest round the panel scored a fail. EXCO's approval settles them.
+    const latest = new Map();
+    for (const r of rounds.filter((x) => x.status === 'Completed')) {
+      if ((latest.get(r.applicationId)?.roundNumber ?? 0) < r.roundNumber) latest.set(r.applicationId, r);
+    }
+    const failed = [...latest.values()]
+      .filter((r) => r.recommendation === 'Reject' && r.application.status === 'Interviewed')
+      .map((r) => ({ applicationId: r.applicationId, candidateName: r.application.candidate.fullName, candidateId: r.application.candidateId }));
+    const passed = rounds
       .filter((r) => r.status === 'Completed' && r.recommendation === 'Shortlist' && r.application.status === 'Interviewed')
       .sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || a.id - b.id);
     const byApp = new Map(passed.map((r) => [r.applicationId, r]));
@@ -814,6 +810,16 @@ async function decideExco(req, res) {
         });
         if (rejected.count !== struck.length) throw Object.assign(new Error('changed'), { code: 'CHANGED' });
       }
+      if (failed.length) {
+        const rejected = await tx.application.updateMany({
+          where: { id: { in: failed.map((f) => f.applicationId) }, status: 'Interviewed' },
+          data: {
+            status: 'Rejected', rejectedAt: now, rejectedById: req.user.id, rejectionReason: excoDecisions.CANDIDATE_REASON,
+            statusBeforeRejection: 'Interviewed', rank: null, listStatus: null, ...CLEARED_MERIT, rankVersion: { increment: 1 }
+          }
+        });
+        if (rejected.count !== failed.length) throw Object.assign(new Error('changed'), { code: 'CHANGED' });
+      }
       await excoDecisions.record(tx, { ...base, changes });
       return true;
     }).catch((err) => {
@@ -834,9 +840,14 @@ async function decideExco(req, res) {
       entityType: 'Application', entityId: s.applicationId, action: 'Application rejected (not approved for appointment by EXCO)', actor,
       before: { status: 'Interviewed' }, after: { status: 'Rejected' }, fields: ['status'], comment: input.comments || null
     })));
-    await excoDecisions.tellStruckOff(struck, vacancy.title);
+    await auditService.recordMany(failed.map((f) => ({
+      entityType: 'Application', entityId: f.applicationId, action: 'Application rejected (below the interview pass mark, EXCO approved the report)', actor,
+      before: { status: 'Interviewed' }, after: { status: 'Rejected' }, fields: ['status']
+    })));
+    await excoDecisions.tellStruckOff([...struck, ...failed], vacancy.title);
     await excoDecisions.announce(vacancy, 'Interview', input.decision, [
       struck.length && `${struck.length} candidate(s) struck off.`,
+      failed.length && `${failed.length} candidate(s) below the pass mark have been told their application was not successful.`,
       reordered.length && 'The order of appointment was changed - the merit list follows EXCO’s order.'
     ].filter(Boolean).join(' ') || null);
     broadcastDashboardEvent('InterviewPanelUpdated', { vacancyId: panel.vacancyId });

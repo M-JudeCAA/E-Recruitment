@@ -103,7 +103,7 @@ function finalScore(oral, competency, competencyWeight) {
 /**
  * One candidate's result from the panel's scores.
  * scores: [{ panelistId, name, submitted, conflict, marks }]
- * round: { competencyScore, panelReviewedAt }
+ * round: { competencyScore, panelReviewedAt, panelReviewRequiredAt }
  * Returns { scores (with totals), counted, oral, spread, needsReview,
  * reviewed, panelDone, insufficient, competency, final, outcome }.
  * panelDone: every panelist who hasn't stood down has submitted.
@@ -117,7 +117,9 @@ function resultFor(criteria, competencyWeight, round, scores, panelistCount) {
   const spread = totals.length >= 2 ? round1(Math.max(...totals) - Math.min(...totals)) : 0;
   const reviewed = Boolean(round.panelReviewedAt);
   const panelDone = panelistCount != null && counted.length > 0 && counted.length + stoodDown >= panelistCount;
-  const needsReview = counted.length >= MIN_SCORES && spread > REVIEW_GAP && !reviewed;
+  // A review, once started (panelReviewRequiredAt), lasts until the chair
+  // confirms - a panelist's change bringing the totals closer doesn't end it.
+  const needsReview = counted.length >= MIN_SCORES && (spread > REVIEW_GAP || Boolean(round.panelReviewRequiredAt)) && !reviewed;
   const competency = round.competencyScore ?? null;
   const final = needsReview ? null : finalScore(oral, competency, competencyWeight);
   return {

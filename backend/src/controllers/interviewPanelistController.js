@@ -188,6 +188,14 @@ async function view(req, res) {
   });
 }
 
+// After a panelist's marks change: once everyone has scored a candidate and
+// the totals are more than REVIEW_GAP apart, the panel's review starts -
+// recorded on the round, so it lasts until the chair confirms the result.
+async function startReviewIfFar(panel, roundId) {
+  const row = (await computeResults(panel)).find((r) => r.roundId === roundId);
+  if (row && row.panelDone && row.flagged && !row.panelReviewRequiredAt && !row.reviewed) await model.startReview(roundId, new Date());
+}
+
 async function loadRow(req, res, panelist) {
   const roundId = Number(req.params.roundId);
   if (!Number.isInteger(roundId)) { res.status(404).json({ error: 'That candidate is not on this panel\'s list' }); return null; }
@@ -303,6 +311,7 @@ async function submit(req, res) {
   if (!score || !rules.complete(criteria, score.marks)) return res.status(422).json({ error: 'Give a mark for every criterion before you submit' });
   const result = await model.submitScore(score.id, new Date());
   if (result.count === 0) return res.status(409).json({ error: 'You have already submitted your marks for this candidate' });
+  await startReviewIfFar(panelist.panel, row.roundId);
   broadcastDashboardEvent('InterviewPanelUpdated', { vacancyId: panelist.panel.vacancyId });
   res.json({ message: 'Your marks have been submitted.' });
 }
@@ -320,6 +329,7 @@ async function declareConflict(req, res) {
   const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 1000) : '';
   if (reason.length < 3) return res.status(400).json({ error: 'Please say briefly why' });
   await model.saveScore(panelist.id, row.roundId, { marks: {}, comments: null, comment: null, conflictAt: new Date(), conflictReason: reason });
+  await startReviewIfFar(panelist.panel, row.roundId);
   broadcastDashboardEvent('InterviewPanelUpdated', { vacancyId: panelist.panel.vacancyId });
   res.json({ message: 'Recorded. You won\'t score this candidate.' });
 }
@@ -348,6 +358,7 @@ async function revise(req, res) {
     .map((c) => ({ criterionId: c.id, fromValue: mine.marks?.[c.id] ?? null, toValue: marks[c.id], reason, panelistName: panelist.name }));
   if (changes.length === 0) return res.status(422).json({ error: 'Those are already your marks' });
   await model.reviseScore(mine.scoreId, marks, changes);
+  await startReviewIfFar(panelist.panel, row.roundId);
   broadcastDashboardEvent('InterviewPanelUpdated', { vacancyId: panelist.panel.vacancyId });
   res.json({ message: 'Your marks have been changed.' });
 }

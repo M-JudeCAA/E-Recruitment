@@ -13,7 +13,7 @@ const LIVE_ROUND = { status: { in: ['Scheduled', 'Completed'] } };
 const ROUND_SELECT = {
   id: true, applicationId: true, roundNumber: true, scheduledDate: true, durationMinutes: true, status: true,
   oralScore: true, score: true, recommendation: true, competencyScore: true, competencySheetUrl: true, competencySheetName: true,
-  competencyRecordedAt: true, panelReviewNote: true, panelReviewedAt: true, panelReviewedBy: true, resultsRecordedAt: true,
+  competencyRecordedAt: true, panelReviewNote: true, panelReviewedAt: true, panelReviewedBy: true, panelReviewRequiredAt: true, resultsRecordedAt: true,
   application: { select: { id: true, status: true, candidateId: true, candidate: { select: { fullName: true, candidateType: true } } } },
   panelScores: {
     select: {
@@ -73,6 +73,8 @@ module.exports = {
   // How many interviews the panel scores.
   countRounds: (panelId) => prisma.interviewRound.count({ where: { panelId, ...LIVE_ROUND } }),
   updateRound: (id, data) => prisma.interviewRound.update({ where: { id }, data }),
+  // The panel's review starts once - the first time is kept.
+  startReview: (id, at) => prisma.interviewRound.updateMany({ where: { id, panelReviewRequiredAt: null }, data: { panelReviewRequiredAt: at } }),
 
   // --- scores ---
   findScore: (panelistId, interviewRoundId) => prisma.interviewScore.findUnique({

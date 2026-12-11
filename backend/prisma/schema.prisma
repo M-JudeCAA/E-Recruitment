@@ -1412,6 +1412,10 @@ model InterviewRound {
   panelReviewNote        String?                    @db.Text
   panelReviewedAt        DateTime?
   panelReviewedBy        String? // name snapshot
+  // When the totals were first found more than REVIEW_GAP apart, with every
+  // panelist done: from then the result needs the chair's confirmation,
+  // even if a change at the review brings the totals closer.
+  panelReviewRequiredAt  DateTime?
   panelScores            InterviewScore[]
   createdAt              DateTime                   @default(now())
   updatedAt              DateTime                   @default(now()) @updatedAt
