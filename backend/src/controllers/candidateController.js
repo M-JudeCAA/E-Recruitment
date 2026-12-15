@@ -430,6 +430,30 @@ function candidateStatus(application, candidateOffer) {
 
 // Each application embeds its full Vacancy row (include: { vacancy: true }),
 // which carries HR-only columns - strip them before they reach the candidate.
+// The cut-off stages (15 Dec 2026) each application was invited to, in
+// order, as the candidate may see them: the name, date, venue and HR's
+// instructions, and where it stands - invited (still ahead), held (results
+// being recorded or with EXCO) or done (EXCO has decided). Never the mark,
+// fit / unfit or the outcome: a candidate who did not go on hears only with
+// the other thank-yous, once the job is closed.
+async function candidateStages(applications) {
+  const byApp = new Map();
+  const ids = applications.filter((a) => a.status !== 'Draft').map((a) => a.id);
+  if (!ids.length) return byApp;
+  const rows = (await prisma.selectionStageResult.findMany({
+    where: { applicationId: { in: ids }, stage: { status: { not: 'Setup' } } },
+    select: { applicationId: true, stage: { select: { id: true, name: true, position: true, status: true, scheduledAt: true, venue: true, instructions: true } } }
+  })) || [];
+  const now = new Date();
+  for (const { applicationId, stage } of rows.sort((x, y) => x.stage.position - y.stage.position)) {
+    const state = stage.status === 'Decided' ? 'done'
+      : stage.status === 'Recording' && stage.scheduledAt && new Date(stage.scheduledAt) > now ? 'invited' : 'held';
+    if (!byApp.has(applicationId)) byApp.set(applicationId, []);
+    byApp.get(applicationId).push({ id: stage.id, name: stage.name, scheduledAt: stage.scheduledAt, venue: stage.venue, instructions: stage.instructions, state });
+  }
+  return byApp;
+}
+
 async function myApplications(req, res) {
   const applications = await applicationModel.findByCandidate(req.user.id);
   // Seeing an issued offer here is the candidate viewing it (FR-ATS-065).
@@ -447,6 +471,7 @@ async function myApplications(req, res) {
   // Where they sit on the interview order, the shortlisting committee's
   // ranking, the merit list (Primary or Reserve) and the score HR's ranking
   // starts from is HR's working information, not the candidate's.
+  const stagesByApp = await candidateStages(applications);
   res.json(applications.map((a) => {
     const {
       rank, listStatus, meritRank, meritListStatus, meritStatus,
@@ -465,6 +490,7 @@ async function myApplications(req, res) {
       status: candidateStatus(a, offer),
       offer,
       vacancy: toPublicVacancy(a.vacancy),
+      selectionStages: stagesByApp.get(a.id) || [],
       interviewRounds: (a.interviewRounds || [])
         .slice().sort((x, y) => x.roundNumber - y.roundNumber)
         .map(toCandidateInterview)

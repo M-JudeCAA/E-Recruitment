@@ -8,7 +8,7 @@ import ReasonDialog from '../../components/ReasonDialog';
 import { offerAwaitingAnswer, candidateOfferStatus } from '../../components/offers/offerFormat';
 import { PageTop, Meta, Pill } from '../../components/workspace/ui';
 import { SITE, CareerShell, useCareer, profileGaps, employmentCheck, HrComment, interviewsToConfirm, formatDay, daysLeft } from './careers';
-import { VacancyFitTable, ApplicationsTable } from './tables';
+import { VacancyFitTable, ApplicationsTable, currentStage, stageWhen } from './tables';
 
 // The candidate's home (Internal Careers: /careers; public site: /dashboard):
 // what needs them now - an interview to confirm, an offer to answer, a draft
@@ -42,6 +42,18 @@ export default function CareerHome() {
       <Button style={{ padding: '5px 12px', fontSize: 13 }} onClick={() => respond(round, 'Confirmed')}>Confirm</Button>
     </div>
   ));
+  // Invited to a cut-off stage - a written test, a medical (15 Dec 2026).
+  (applications || []).filter((a) => a.status === 'Shortlisted' && currentStage(a)?.state === 'invited').forEach((a) => {
+    const s = currentStage(a);
+    tasks.push(
+      <div key={`st-${a.id}-${s.id}`} className="ws-task">
+        <div className="kind">{s.name}</div>
+        <div className="what"><b>{a.vacancy.title}</b><div>{stageWhen(s)}{s.venue ? ` · ${s.venue}` : ''}{s.instructions ? ` · ${s.instructions}` : ''}</div></div>
+        <span />
+        <Button variant="secondary" style={{ padding: '5px 12px', fontSize: 13 }} onClick={() => navigate(`${SITE.applications}?open=${a.id}`)}>View</Button>
+      </div>
+    );
+  });
   (applications || []).filter((a) => offerAwaitingAnswer(a.offer)).forEach((a) => tasks.push(
     <div key={`of-${a.id}`} className="ws-task over">
       <div className="kind">Offer to answer</div>
