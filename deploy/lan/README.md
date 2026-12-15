@@ -143,8 +143,7 @@ to the careers site.
 - On the HR home page, no system-health warnings a few minutes after start.
 - From another PC on the network, all three addresses open.
 
-Then the administrator creates the testers' staff accounts and someone adds
-positions - see "Before testers start" in [docs/database-reset.md](../../docs/database-reset.md).
+Then the administrator creates the testers' staff accounts on Staff accounts.
 
 ## Automatic deployment
 
@@ -184,7 +183,6 @@ It never deploys a commit older than what's live, nor one without the
 | Restart everything | Create an empty file `deploy\lan\logs\restart` |
 | Stop it for a while | Create `deploy\lan\logs\hold`; delete it to start again |
 | See what happened | `deploy\lan\logs\supervisor.log`, and `<process>-<date>.out.log` / `.err.log` for `api`, `jobs`, `external`, `staff`, `internal` |
-| Start over with an empty system | [docs/database-reset.md](../../docs/database-reset.md), from the deployment folder |
 
 Development preview servers on the same machine (`npm run preview:staff`,
 `preview:internal`) can't run while the test deployment is up: they use the

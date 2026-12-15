@@ -107,8 +107,8 @@ async function seed({ prisma, file = DEFAULT_FILE, dryRun = false, log = console
   log(`${path.basename(FILE)}: ${target.directorates.size} directorates, ${target.departments.size} departments, ${target.positions.size} positions.${DRY_RUN ? ' Dry run - nothing is changed.' : ''}\n`);
 
   // Recorded as creator/approver of the seeded rows: a Director if there is
-  // one, else a system administrator (a fresh database after
-  // resetDemoData.js --remove-demo-staff may have only that), else anyone.
+  // one, else a system administrator (a fresh database may have only that),
+  // else anyone.
   const systemUser = await prisma.staffUser.findFirst({ where: { role: 'Director', active: true } })
     || await prisma.staffUser.findFirst({ where: { isSystemAdmin: true, active: true } })
     || await prisma.staffUser.findFirst();
