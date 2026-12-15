@@ -15,18 +15,21 @@ import { AddMemberForm } from './ShortlistCommittee';
 import { inputStyle, sectionLabel, hintText, chipStyle } from './interviews/formStyles';
 import { printFromApi } from '../utils/printDocument';
 import SheetLock from './SheetLock';
-import { sheetTotal, overTotalAt, formatScore, finalScore, TOTAL_MARKS, MAX_COMPETENCY_WEIGHT } from '../utils/interviewPanel';
+import {
+  sheetTotal, overTotalAt, formatScore, finalScore, finalScoreLine, assessmentsProblem, TOTAL_MARKS, MAX_COMPETENCY_WEIGHT, MAX_ASSESSMENTS
+} from '../utils/interviewPanel';
 import { showDate } from '../utils/dates';
 
 // HR's side of a vacancy's interview panel (backend interviewPanelController.js,
 // UAT 8 Dec 2026 - interviews scored in the system instead of on paper).
 // Setup: the score sheet (criteria with marks adding up to 100, and the
-// competency assessment's weight) and the panel - anyone at UCAA, one chair,
+// final interview's other assessments, each a share of the final mark -
+// 15 Dec 2026) and the panel - anyone at UCAA, one chair,
 // optionally a secretary - nominated by HR and approved by the DHRA.
 // Scoring: panelists score each candidate through their private links (the
 // secretary doesn't score; 14 Dec 2026); HR sees who has scored, the panel's
-// marks once everyone has, enters each candidate's competency score with the
-// signed sheet, and closes the panel - as the chair or secretary may from their link -
+// marks once everyone has, follows the assessment marks the secretary enters
+// with the signed sheets (entering one when the secretary can't), and closes the panel - as the chair or secretary may from their link -
 // which writes the results onto the interviews. Closed: the oral interview
 // report is printed for the panel to sign, and EXCO's signed approval of it
 // attached - the merit list waits for that.
@@ -37,13 +40,13 @@ const STAGE_TEXT = { Setup: 'Setting up', Scoring: 'Scoring', Closed: 'Closed' }
 const when = (d) => (d ? new Date(d).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Time to be confirmed');
 const cell = { padding: '8px 10px', borderBottom: '1px solid var(--color-border)', textAlign: 'left', verticalAlign: 'top', fontSize: 13 };
 
-export function SheetEditor({ criteria, competencyWeight, editable, onSave, busy }) {
+export function SheetEditor({ criteria, assessments, editable, onSave, busy }) {
   const [rows, setRows] = useState(criteria);
-  const [weight, setWeight] = useState(String(competencyWeight));
-  useEffect(() => { setRows(criteria); setWeight(String(competencyWeight)); }, [criteria, competencyWeight]);
+  const [parts, setParts] = useState(assessments || []);
+  useEffect(() => { setRows(criteria); setParts(assessments || []); }, [criteria, assessments]);
   const { total, ok } = sheetTotal(rows);
-  const w = Number(weight);
-  const weightOk = Number.isInteger(w) && w >= 0 && w <= MAX_COMPETENCY_WEIGHT;
+  const partsProblem = assessmentsProblem(parts);
+  const setPart = (i, patch) => setParts(parts.map((a, j) => (j === i ? { ...a, ...patch } : a)));
   const set = (i, patch) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const over = editable ? overTotalAt(rows) : null;
   return (
@@ -83,16 +86,31 @@ export function SheetEditor({ criteria, competencyWeight, editable, onSave, busy
         {editable && <button type="button" style={chipStyle(false)} onClick={() => setRows([...rows, { label: '', maxMarks: '' }])}><Plus size={12} /> Add criterion</button>}
         <strong style={{ fontSize: 13, color: ok ? 'var(--color-accent)' : 'var(--color-danger)' }}>Total {total} / {TOTAL_MARKS}</strong>
       </div>
-      <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-        <label style={hintText}>Competency assessment weight (%)
-          <input type="number" min={0} max={MAX_COMPETENCY_WEIGHT} value={weight} disabled={!editable} onChange={(e) => setWeight(e.target.value)} style={{ ...inputStyle, display: 'block', width: 100 }} />
-        </label>
-        <span style={{ fontSize: 13 }}>
-          {weightOk ? (w ? `Final score = oral interview ${100 - w}% + competency assessment ${w}%.` : 'No competency assessment - the oral interview counts in full.') : `0 to ${MAX_COMPETENCY_WEIGHT}%`}
-        </span>
+      <span style={{ ...sectionLabel, marginTop: 14 }}>Other assessments</span>
+      <p style={{ ...hintText, marginTop: 0 }}>
+        Assessments besides the oral interview - a psychometric test, a practical, a competency assessment - each counting for a share of the final mark,
+        at most {MAX_COMPETENCY_WEIGHT}% together; the oral interview has the rest. The secretary enters each candidate&apos;s mark out of 100 with the signed result sheet.
+      </p>
+      {parts.map((a, i) => (
+        <div key={a.id || `new-${i}`} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 6 }}>
+          <input aria-label={`Assessment ${i + 1}`} value={a.label} maxLength={120} disabled={!editable} placeholder="e.g. Psychometric test"
+            onChange={(e) => setPart(i, { label: e.target.value })} style={{ ...inputStyle, flex: '1 1 240px', minWidth: 0 }} />
+          <input aria-label={`Share of the final mark for assessment ${i + 1}`} type="number" min={1} max={MAX_COMPETENCY_WEIGHT} value={a.weight} disabled={!editable}
+            onChange={(e) => setPart(i, { weight: e.target.value === '' ? '' : Number(e.target.value) })} style={{ ...inputStyle, width: 80 }} />
+          <span style={hintText}>% of the final mark</span>
+          {editable && (
+            <button type="button" aria-label={`Remove assessment ${i + 1}`} style={{ ...chipStyle(false), color: 'var(--color-danger)' }} onClick={() => setParts(parts.filter((_, j) => j !== i))}><Trash2 size={12} /></button>
+          )}
+        </div>
+      ))}
+      <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', margin: '6px 0' }}>
+        {editable && parts.length < MAX_ASSESSMENTS && (
+          <button type="button" style={chipStyle(false)} onClick={() => setParts([...parts, { label: '', weight: '' }])}><Plus size={12} /> Add assessment</button>
+        )}
+        <span style={{ fontSize: 13, color: partsProblem ? 'var(--color-danger)' : undefined }} aria-live="polite">{partsProblem || finalScoreLine(parts)}</span>
       </div>
       {editable && (
-        <Button style={{ marginTop: 10 }} variant="secondary" onClick={() => onSave(rows, w)} disabled={!ok || !weightOk || rows.some((r) => !String(r.label).trim())} loading={busy}>
+        <Button style={{ marginTop: 10 }} variant="secondary" onClick={() => onSave(rows, parts)} disabled={!ok || Boolean(partsProblem) || rows.some((r) => !String(r.label).trim())} loading={busy}>
           Save score sheet
         </Button>
       )}
@@ -160,10 +178,12 @@ function Nomination({ panel, canEdit, isDhra, busy, onSubmit, onApprove, onRetur
   );
 }
 
-// The competency score for one candidate, with the signed result sheet.
-function CompetencyEntry({ row, base, onSaved, reportError }) {
+// One candidate's mark for one of the other assessments, with the signed
+// result sheet (required the first time). HR's table and the secretary's
+// link (InterviewPanelAccess) both use it, each with its own client and address.
+export function AssessmentEntry({ candidateName, assessment, mark, sheet, url, client, onSaved, reportError }) {
   const [open, setOpen] = useState(false);
-  const [score, setScore] = useState(row.competency ?? '');
+  const [score, setScore] = useState(mark ?? '');
   const [file, setFile] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -173,11 +193,11 @@ function CompetencyEntry({ row, base, onSaved, reportError }) {
     body.append('score', String(score));
     if (file) body.append('sheet', file);
     try {
-      await staffClient.put(`${base}/rounds/${row.roundId}/competency`, body);
+      await client.put(url, body);
       setOpen(false); setFile(null);
       await onSaved();
     } catch (err) {
-      setError(reportError(err, 'Could not save the competency score'));
+      setError(reportError(err, `Could not save the ${assessment.label} mark`));
     } finally {
       setBusy(false);
     }
@@ -185,20 +205,22 @@ function CompetencyEntry({ row, base, onSaved, reportError }) {
   if (!open) {
     return (
       <span>
-        {row.competency != null ? <strong>{formatScore(row.competency)}</strong> : <span style={{ color: 'var(--color-danger)' }}>Not entered</span>}
-        {row.competencySheetUrl && <> · <DocumentLink url={row.competencySheetUrl} name={row.competencySheetName || 'Competency sheet'}>sheet</DocumentLink></>}
-        {' '}<button type="button" style={chipStyle(false)} onClick={() => setOpen(true)}>{row.competency != null ? 'Change' : 'Enter'}</button>
+        {mark != null ? <strong>{formatScore(mark)}</strong> : <span style={{ color: 'var(--color-danger)' }}>Not entered</span>}
+        {sheet?.sheetUrl && <> · <DocumentLink url={sheet.sheetUrl} name={sheet.sheetName || `${assessment.label} sheet`}>sheet</DocumentLink></>}
+        {!sheet?.sheetUrl && sheet?.sheetName && <span style={hintText}> · sheet on file</span>}
+        {sheet?.by && <span style={{ display: 'block', ...hintText }}>by {sheet.by}</span>}
+        {' '}<button type="button" style={chipStyle(false)} onClick={() => { setScore(mark ?? ''); setOpen(true); }} aria-label={`${mark != null ? 'Change' : 'Enter'} ${assessment.label} for ${candidateName}`}>{mark != null ? 'Change' : 'Enter'}</button>
       </span>
     );
   }
   return (
     <div style={{ display: 'grid', gap: 6, minWidth: 220 }}>
       <Alert type="error" message={error} />
-      <input aria-label={`Competency score for ${row.candidateName}`} type="number" min={0} max={100} step={0.1} value={score} onChange={(e) => setScore(e.target.value)} style={{ ...inputStyle, width: 100 }} />
-      <input type="file" accept=".pdf,.jpg,.jpeg,.png" aria-label={`Signed competency result sheet for ${row.candidateName}`} onChange={(e) => setFile(e.target.files?.[0] || null)} style={{ fontSize: 12 }} />
-      <span style={hintText}>{row.competencySheetUrl ? 'A new sheet replaces the one on file.' : 'Attach the signed result sheet.'}</span>
+      <input aria-label={`${assessment.label} mark for ${candidateName}`} type="number" min={0} max={100} step={0.1} value={score} onChange={(e) => setScore(e.target.value)} style={{ ...inputStyle, width: 100 }} />
+      <input type="file" accept=".pdf,.jpg,.jpeg,.png" aria-label={`Signed ${assessment.label} result sheet for ${candidateName}`} onChange={(e) => setFile(e.target.files?.[0] || null)} style={{ fontSize: 12 }} />
+      <span style={hintText}>{sheet?.sheetName ? 'A new sheet replaces the one on file.' : 'Attach the signed result sheet.'}</span>
       <div style={{ display: 'flex', gap: 6 }}>
-        <Button onClick={save} loading={busy} disabled={score === '' || (!file && !row.competencySheetUrl)} style={{ padding: '4px 12px' }}>Save</Button>
+        <Button onClick={save} loading={busy} disabled={score === '' || (!file && !sheet?.sheetName)} style={{ padding: '4px 12px' }}>Save</Button>
         <Button variant="ghost" onClick={() => setOpen(false)} disabled={busy} style={{ padding: '4px 12px' }}>Cancel</Button>
       </div>
     </div>
@@ -207,19 +229,21 @@ function CompetencyEntry({ row, base, onSaved, reportError }) {
 
 function ResultsTable({ panel, base, canRecord, onSaved, reportError }) {
   const rows = [...panel.rounds].sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999) || new Date(a.scheduledDate) - new Date(b.scheduledDate));
-  const withCompetency = panel.competencyWeight > 0;
+  const assessments = panel.assessments || [];
+  const share = assessments.reduce((sum, a) => sum + a.weight, 0);
   return (
     <div style={{ overflowX: 'auto' }}>
       <table style={{ borderCollapse: 'collapse', width: '100%' }}>
         <thead>
           <tr>
-            {['#', 'Candidate', 'Panel', 'Oral', ...(withCompetency ? [`Competency (${panel.competencyWeight}%)`] : []), 'Final', 'Result'].map((h) => <th key={h} style={{ ...cell, fontWeight: 600 }}>{h}</th>)}
+            {['#', 'Candidate', 'Panel', assessments.length ? `Oral (${100 - share}%)` : 'Oral', ...assessments.map((a) => `${a.label} (${a.weight}%)`), 'Final', 'Result'].map((h) => <th key={h} style={{ ...cell, fontWeight: 600 }}>{h}</th>)}
           </tr>
         </thead>
         <tbody>
-          {rows.length === 0 && <tr><td colSpan={7} style={{ ...cell, color: 'var(--color-text-muted)' }}>No interviews booked yet. Interviews booked for this vacancy are scored by the panel.</td></tr>}
+          {rows.length === 0 && <tr><td colSpan={6 + assessments.length} style={{ ...cell, color: 'var(--color-text-muted)' }}>No interviews booked yet. Interviews booked for this vacancy are scored by the panel.</td></tr>}
           {rows.map((r) => {
-            const pending = r.final ?? (r.oral != null ? finalScore(r.oral, r.competency, panel.competencyWeight) : null);
+            const pending = r.final ?? (r.oral != null ? finalScore(r.oral, r.assessmentMarks, assessments) : null);
+            const entering = canRecord && panel.status === 'Scoring' && (r.roundStatus === 'Scheduled' || (panel.reopenedAt && r.roundStatus === 'Completed'));
             return (
               <tr key={r.roundId}>
                 <td style={cell}>{r.rank ?? '-'}</td>
@@ -240,13 +264,17 @@ function ResultsTable({ panel, base, canRecord, onSaved, reportError }) {
                 <td style={cell}>
                   {formatScore(r.oral)}
                 </td>
-                {withCompetency && (
-                  <td style={cell}>
-                    {canRecord && panel.status === 'Scoring' && r.roundStatus === 'Scheduled'
-                      ? <CompetencyEntry row={r} base={base} onSaved={onSaved} reportError={reportError} />
-                      : formatScore(r.competency)}
+                {assessments.map((a) => (
+                  <td key={a.id} style={cell}>
+                    {entering
+                      ? <AssessmentEntry candidateName={r.candidateName} assessment={a} mark={r.assessmentMarks?.[a.id]} sheet={r.assessmentSheets?.[a.id]}
+                        url={`${base}/rounds/${r.roundId}/assessments/${a.id}`} client={staffClient} onSaved={onSaved} reportError={reportError} />
+                      : <>
+                        {formatScore(r.assessmentMarks?.[a.id])}
+                        {r.assessmentSheets?.[a.id]?.sheetUrl && <> · <DocumentLink url={r.assessmentSheets[a.id].sheetUrl} name={r.assessmentSheets[a.id].sheetName || `${a.label} sheet`}>sheet</DocumentLink></>}
+                      </>}
                   </td>
-                )}
+                ))}
                 <td style={{ ...cell, fontWeight: 600 }}>{formatScore(pending)}</td>
                 <td style={cell}>
                   {panel.status === 'Closed'
@@ -366,7 +394,7 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged, onPanel 
             <strong>Interview panel</strong>
             <p style={{ ...hintText, fontSize: 13 }}>
               The panel scores each candidate in the system on a score sheet out of {TOTAL_MARKS}, instead of on paper. The scores are averaged, combined with
-              the competency assessment, and {data.passMark} passes; the oral interview report, with its proposed merit list, is generated from them.
+              any other assessments (a psychometric test, a practical, ...), and {data.passMark} passes; the oral interview report, with its proposed merit list, is generated from them.
             </p>
             {!data.excoShortlistDecided && (
               <p style={{ ...hintText, fontSize: 13 }}>
@@ -420,7 +448,7 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged, onPanel 
   const blockers = b ? [
     b.notScored.length && `Not scored yet: ${b.notScored.join(', ')} - or mark the interview as a no-show, or cancel it.`,
     b.tooFew.length && `Scored by fewer than two panelists: ${b.tooFew.join(', ')}.`,
-    b.competency.length && `No competency score: ${b.competency.join(', ')}.`
+    b.assessments?.length && `Assessment marks still to enter: ${b.assessments.join('; ')}.`
   ].filter(Boolean) : [];
 
   return (
@@ -439,8 +467,8 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged, onPanel 
         <Alert type="warning" message={<>Couldn&apos;t email {links.map((l) => l.name).join(', ')}. Share {links.length === 1 ? 'this link' : 'these links'} another way:{links.map((l) => <span key={l.name} style={{ display: 'block', wordBreak: 'break-all' }}>{l.name}: {l.url}</span>)}</>} />
       )}
 
-      <SheetEditor criteria={panel.criteria} competencyWeight={panel.competencyWeight} editable={canEdit && setup && !panel.sheetLockedAt} busy={busy}
-        onSave={(criteria, competencyWeight) => run(() => staffClient.patch(base, { criteria, competencyWeight }), 'Score sheet saved.')} />
+      <SheetEditor criteria={panel.criteria} assessments={panel.assessments} editable={canEdit && setup && !panel.sheetLockedAt} busy={busy}
+        onSave={(criteria, assessments) => run(() => staffClient.patch(base, { criteria, assessments }), 'Score sheet saved.')} />
       {setup && (
         <SheetLock lockedAt={panel.sheetLockedAt} lockedBy={panel.sheetLockedBy} noun="score sheet" busy={busy}
           onLock={canEdit ? () => run(() => staffClient.post(`${base}/sheet/lock`), 'Score sheet locked.') : null}

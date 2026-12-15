@@ -61,7 +61,11 @@ async function setUpApprovedPanel() {
     data: { vacancyId: vacancy.id, documentUrl: '/api/files/exco.pdf', documentName: 'EXCO.pdf', documentHash: 'x'.repeat(64), uploadedById: staff.hro.id }
   });
   expectStatus(await api(tokens.shro).post(base, {}), 200);
-  expectStatus(await api(tokens.shro).patch(base, { criteria: SHEET, competencyWeight: 30 }), 200);
+  // The final interview split into named assessments, each a share of the final mark (15 Dec 2026).
+  const assessments = [{ id: 'psy', label: 'Psychometric test', weight: 20 }, { id: 'prac', label: 'Practical test', weight: 10 }];
+  expect(expectStatus(await api(tokens.shro).patch(base, { assessments: [...assessments, { label: 'Presentation', weight: 25 }] }), 400).body.error)
+    .toMatch(/at most 50% of the final mark together/);
+  expectStatus(await api(tokens.shro).patch(base, { criteria: SHEET, assessments }), 200);
   // Three who score and a secretary, who doesn't (UAT, 14 Dec 2026).
   for (const [i, name] of ['Chair Person', 'Member Two', 'Member Three', 'Secretary Four'].entries()) {
     expectStatus(await api(tokens.shro).post(`${base}/panelists`, { name, email: `p${i}@caa.co.ug`, title: 'Manager Finance', isChair: i === 0 }), 200);
@@ -81,7 +85,8 @@ const as = (panelist) => {
   return {
     get: (path) => request(app).get(url(path)).set('Cookie', cookie),
     put: (path, body) => request(app).put(url(path)).set('Cookie', cookie).send(body),
-    post: (path, body) => request(app).post(url(path)).set('Cookie', cookie).send(body)
+    post: (path, body) => request(app).post(url(path)).set('Cookie', cookie).send(body),
+    putForm: (path) => request(app).put(url(path)).set('Cookie', cookie)
   };
 };
 
@@ -95,7 +100,7 @@ test('panelists score in the system; closing writes the results; the merit list 
   expectStatus(await as(panelists[1]).get(), 410);
   expect(expectStatus(await as(secretary).get(), 200).body.setup).toEqual(expect.objectContaining({ canEditSheet: true, canOpen: false }));
   expectStatus(await as(secretary).post('/sheet/lock', {}), 200);
-  expect(expectStatus(await api(tokens.shro).patch(base, { competencyWeight: 20 }), 409).body.code).toBe('SHEET_LOCKED');
+  expect(expectStatus(await api(tokens.shro).patch(base, { assessments: [] }), 409).body.code).toBe('SHEET_LOCKED');
   // The chair opens scoring from their link.
   expect(expectStatus(await as(panelists[0]).post('/open', {}), 200).body.stage).toBe('Scoring');
   expect((await prisma.interviewPanel.findFirst()).sheetLockedBy).toBe('Secretary Four (secretary)');
@@ -126,19 +131,35 @@ test('panelists score in the system; closing writes the results; the merit list 
   // The secretary doesn't score.
   expect(expectStatus(await as(secretary).post(`/candidates/${ann.id}/submit`, { marks: { k: 50, c: 30 } }), 403).body.code).toBe('SECRETARY_DOES_NOT_SCORE');
 
-  // Not closable yet: nobody has a competency score.
+  // Not closable yet: no assessment marks.
   let res = expectStatus(await api(tokens.shro).post(`${base}/close`, {}), 422);
-  expect(res.body.blockers).toEqual(expect.objectContaining({ competency: ['Ann Strong', 'Bob Weak'] }));
+  expect(res.body.blockers).toEqual(expect.objectContaining({
+    assessments: ['Ann Strong (Psychometric test, Practical test)', 'Bob Weak (Psychometric test, Practical test)']
+  }));
 
   // Member Three lowers their submitted marks, with the reason (kept): 70 -> 66.
   expectStatus(await as(panelists[2]).put(`/candidates/${bob.id}/revise`, { marks: { k: 40, c: 26 }, reason: 'Agreed the budgeting answer was weak' }), 200);
   expect(await prisma.interviewScoreChange.count()).toBe(2);
 
-  // HR enters the competency scores with the signed sheet.
-  for (const [r, s] of [[ann, 80], [bob, 60]]) {
-    expectStatus(await request(app).put(`${base}/rounds/${r.id}/competency`).set('Authorization', `Bearer ${tokens.hro}`)
-      .field('score', String(s)).attach('sheet', Buffer.from('%PDF-1.4 result sheet'), { filename: 'Competency.pdf', contentType: 'application/pdf' }), 200);
+  // The secretary enters the psychometric marks on their link, with the signed sheet; a member can't.
+  const sheetPdf = () => [Buffer.from('%PDF-1.4 result sheet'), { filename: 'Psychometric.pdf', contentType: 'application/pdf' }];
+  expectStatus(await as(panelists[1]).putForm(`/candidates/${ann.id}/assessments/psy`).field('score', '90').attach('sheet', ...sheetPdf()), 403);
+  expect(expectStatus(await as(secretary).putForm(`/candidates/${ann.id}/assessments/psy`).field('score', '90'), 400).body.code).toBe('SHEET_REQUIRED');
+  for (const [r, s] of [[ann, 90], [bob, 70]]) {
+    expectStatus(await as(secretary).putForm(`/candidates/${r.id}/assessments/psy`).field('score', String(s)).attach('sheet', ...sheetPdf()), 200);
   }
+  res = expectStatus(await api(tokens.shro).post(`${base}/close`, {}), 422);
+  expect(res.body.blockers.assessments).toEqual(['Ann Strong (Practical test)', 'Bob Weak (Practical test)']);
+  // HR enters the practical marks when the secretary can't.
+  for (const [r, s] of [[ann, 60], [bob, 40]]) {
+    expectStatus(await request(app).put(`${base}/rounds/${r.id}/assessments/prac`).set('Authorization', `Bearer ${tokens.hro}`)
+      .field('score', String(s)).attach('sheet', Buffer.from('%PDF-1.4 result sheet'), { filename: 'Practical.pdf', contentType: 'application/pdf' }), 200);
+  }
+  const marked = await prisma.interviewRound.findUnique({ where: { id: ann.id } });
+  expect(marked.assessmentMarks).toEqual({
+    psy: expect.objectContaining({ mark: 90, by: 'Secretary Four (secretary)', sheetName: 'Psychometric.pdf' }),
+    prac: expect.objectContaining({ mark: 60, sheetName: 'Practical.pdf', byStaffId: staff.hro.id })
+  });
   // A paper result can't be recorded for a panel-scored interview.
   await prisma.interviewRound.update({ where: { id: ann.id }, data: { scheduledDate: new Date(Date.now() - 3600000) } });
   res = await request(app).patch(`/api/interviews/${ann.id}/results`).set('Authorization', `Bearer ${tokens.hro}`)
@@ -147,7 +168,7 @@ test('panelists score in the system; closing writes the results; the merit list 
 
   const closed = expectStatus(await api(tokens.shro).post(`${base}/close`, {}), 200).body.panel;
   expect(closed.status).toBe('Closed');
-  // Ann: 88 x 0.7 + 80 x 0.3 = 85.6 -> Interviewed. Bob: (50 + 55 + 66) / 3 = 57, 57 x 0.7 + 60 x 0.3 = 57.9 -> not successful, but nobody is told until EXCO decides.
+  // Ann: 88 x 0.7 + 90 x 0.2 + 60 x 0.1 = 85.6 -> Interviewed. Bob: (50 + 55 + 66) / 3 = 57, 57 x 0.7 + 70 x 0.2 + 40 x 0.1 = 57.9 -> not successful, but nobody is told until EXCO decides.
   const after = await prisma.interviewRound.findMany({ orderBy: { id: 'asc' }, include: { application: true } });
   expect(after[0]).toEqual(expect.objectContaining({ status: 'Completed', oralScore: 88, score: 85.6, recommendation: 'Shortlist' }));
   expect(after[0].application.status).toBe('Interviewed');
@@ -162,6 +183,8 @@ test('panelists score in the system; closing writes the results; the merit list 
   expect(report.html).toContain('ORAL INTERVIEW REPORT');
   expect(report.html).toContain('Ann Strong');
   expect(report.html).toContain('85.6');
+  expect(report.html).toContain('Psychometric test (20%)');
+  expect(report.html).toContain('the oral interview (70%), the psychometric test (20%) and the practical test (10%)');
   expect(report.html).toContain('Agreed the budgeting answer was weak');
 
   // The merit list is EXCO's decision on the report (15 Dec 2026).

@@ -238,7 +238,8 @@ ${SIGNATURE}`
       { key: 'attended', label: 'Candidates who attended' },
       { key: 'attendanceRate', label: 'Attendance (%)' },
       { key: 'oralWeight', label: 'Weight of the oral interview (%)' },
-      { key: 'competencyWeight', label: 'Weight of the competency assessment (%)' },
+      { key: 'competencyWeight', label: 'Weight of the other assessments together (%)' },
+      { key: 'finalScoreParts', label: 'What makes up the final score, with each share' },
       { key: 'passMark', label: 'Pass mark' },
       { key: 'panelTable', label: 'The panel (a table)', block: true },
       { key: 'criteriaTable', label: 'The score sheet (a table)', block: true },
@@ -255,7 +256,7 @@ ${SIGNATURE}`
 <p>The Directorate of Human Resource &amp; Administration selected the following staff to constitute the interview panel:</p>
 {{panelTable}}
 <p><strong>3. Method of assessment</strong></p>
-<p>Each panelist scored each candidate independently on the score sheet below, out of 100. A candidate's oral interview score is the average of the panelists' scores. The final score combines the oral interview ({{oralWeight}}%) with the competency assessment ({{competencyWeight}}%). A final score of {{passMark}}% or more is a pass.</p>
+<p>Each panelist scored each candidate independently on the score sheet below, out of 100. A candidate's oral interview score is the average of the panelists' scores. The final score is made up of {{finalScoreParts}}. A final score of {{passMark}}% or more is a pass.</p>
 {{criteriaTable}}
 <p><strong>4. Attendance</strong></p>
 <p>{{invited}} candidate(s) were invited for the oral interview and {{attended}} attended ({{attendanceRate}}%).</p>

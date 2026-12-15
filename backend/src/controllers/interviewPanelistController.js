@@ -3,8 +3,9 @@ const rules = require('../services/interviewPanelService');
 const prisma = require('../config/db');
 const { sendError } = require('../utils/errorResponse');
 const {
-  computeResults, closePanel, scorersOf, sheetChanges, sheetEditor, setSheetLock, setupAccess, openScoringFor
+  computeResults, closePanel, scorersOf, sheetChanges, sheetEditor, setSheetLock, setupAccess, openScoringFor, enterAssessmentMark, missingMarks
 } = require('./interviewPanelController');
+const fs = require('fs');
 const { sendUploadedFile, sendPreview, downloadOptions } = require('./fileController');
 const accessLog = require('../services/accessLogService');
 const verification = require('../services/committeeVerificationService');
@@ -35,6 +36,10 @@ const { internalFrontendUrl } = require('../config/frontendUrl');
 // chair's and secretary's links work. The secretary - the chair when there
 // is none - edits the score sheet and locks it; the chair opens scoring.
 // HR can do each of these too.
+//
+// The final interview's other assessments (15 Dec 2026): the secretary -
+// the chair when there is none - enters each candidate's mark for each,
+// with the signed result sheet; HR can too.
 
 const SCOPE = 'interview';
 // A panel EXCO sent back for review lists the candidates already recorded too.
@@ -159,7 +164,7 @@ function closeProblems(rows, panel) {
   return {
     notScored: live.filter((r) => r.counted === 0).map((r) => r.candidateName),
     tooFew: live.filter((r) => r.counted > 0 && r.insufficient).map((r) => r.candidateName),
-    competency: panel.competencyWeight > 0 ? live.filter((r) => !r.insufficient && r.competency == null).map((r) => r.candidateName) : [],
+    assessments: missingMarks(live),
     drafts: live.flatMap((r) => r.scores.filter((s) => !s.submitted && !s.conflict).map((s) => `${s.name} (${r.candidateName})`))
   };
 }
@@ -180,7 +185,7 @@ async function view(req, res) {
     return res.json({
       stage: 'Setup',
       name: panelist.name, isChair: panelist.isChair, isSecretary: panelist.isSecretary,
-      vacancy: panel.vacancy, criteria: panel.criteria, competencyWeight: panel.competencyWeight, passMark: rules.PASS_MARK,
+      vacancy: panel.vacancy, criteria: panel.criteria, assessments: rules.assessmentsOf(panel), passMark: rules.PASS_MARK,
       scores: !panelist.isSecretary, candidates: [],
       panelists: panel.panelists.map((p) => ({ name: p.name, isChair: p.isChair, isSecretary: p.isSecretary })),
       setup: {
@@ -200,8 +205,10 @@ async function view(req, res) {
     isSecretary: panelist.isSecretary,
     vacancy: panel.vacancy,
     criteria: panel.criteria,
-    competencyWeight: panel.competencyWeight,
+    assessments: rules.assessmentsOf(panel),
     passMark: rules.PASS_MARK,
+    // The secretary (the chair when there is none) enters the assessment marks.
+    entersMarks: sheetEditor(panelist, panel),
     scores: !panelist.isSecretary || rows.some((r) => r.scores.some((s) => s.panelistId === panelist.id)),
     canClose: mayClose(panelist),
     closeProblems: mayClose(panelist) ? closeProblems(rows, panel) : null,
@@ -223,7 +230,13 @@ async function view(req, res) {
         reviewed: r.reviewed,
         // The secretary follows the results; a panelist sees them once they have scored.
         oral: r.panelDone && (mine?.submitted || panelist.isSecretary) ? r.oral : null,
-        final: r.panelDone && (mine?.submitted || panelist.isSecretary) ? r.final : null
+        final: r.panelDone && (mine?.submitted || panelist.isSecretary) ? r.final : null,
+        // For whoever enters them: each assessment's mark and the sheet's name.
+        assessmentMarks: sheetEditor(panelist, panel)
+          ? Object.fromEntries(rules.assessmentsOf(panel).map((a) => [a.id, {
+            mark: r.assessmentMarks[a.id], sheetName: r.assessmentSheets[a.id]?.sheetName || null, by: r.assessmentSheets[a.id]?.by || null
+          }]))
+          : null
       };
     })
   });
@@ -410,6 +423,29 @@ async function close(req, res) {
   res.json({ message: 'The interview panel is closed. Thank you - HR will print the interview report for signature.' });
 }
 
+// PUT candidates/:roundId/assessments/:assessmentId (multipart: score,
+// sheet) - the secretary (the chair when there is none) enters a
+// candidate's mark for one of the other assessments, with the signed
+// result sheet (15 Dec 2026). HR can do it too.
+async function enterMark(req, res) {
+  const drop = () => { if (req.file?.path) fs.promises.rm(req.file.path, { force: true }).catch(() => {}); };
+  const panelist = await loadPanelist(req, res).catch((err) => { drop(); throw err; });
+  if (!panelist) { drop(); return; }
+  try {
+    const { panel } = panelist;
+    if (!sheetEditor(panelist, panel)) { drop(); return res.status(403).json({ error: 'The secretary enters the assessment marks' }); }
+    if (panel.status !== 'Scoring') { drop(); return res.status(422).json({ error: 'Assessment marks are entered once scoring is open' }); }
+    const result = await enterAssessmentMark(req, panel, {
+      roundId: req.params.roundId, assessmentId: req.params.assessmentId, value: req.body?.score, file: req.file, byName: panelistLabel(panelist)
+    });
+    if (result.status !== 200) { drop(); return res.status(result.status).json(result.body); }
+    return view(req, res);
+  } catch (err) {
+    drop();
+    throw err;
+  }
+}
+
 // --- documents and the advert ---
 
 async function mayOpenFile(req, res) {
@@ -462,7 +498,7 @@ async function updateSheet(req, res) {
   await model.update(panelist.panel.id, sheet.data);
   await prisma.auditLog.create({ data: {
     entityType: 'Vacancy', entityId: panelist.panel.vacancyId, action: `Interview score sheet edited by ${panelistLabel(panelist)}`, performedById: null,
-    payload: { criteria: sheet.data.criteria, competencyWeight: sheet.data.competencyWeight }
+    payload: { criteria: sheet.data.criteria, assessments: sheet.data.assessments }
   } });
   broadcastDashboardEvent('InterviewPanelUpdated', { vacancyId: panelist.panel.vacancyId });
   return view(req, res);
@@ -491,5 +527,5 @@ async function openScoring(req, res) {
 
 module.exports = {
   sendCode, verify, signInWithMicrosoft, signOut, view, candidate, saveMarks, submit, declareConflict, revise, close, file, filePreview, advert,
-  updateSheet, lockSheet, openScoring
+  updateSheet, lockSheet, openScoring, enterMark
 };

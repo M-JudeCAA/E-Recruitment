@@ -10,9 +10,9 @@ import TextArea from '../components/TextArea';
 import Skeleton from '../components/Skeleton';
 import { useConfirm } from '../components/ConfirmDialog';
 import { Profile, AdvertPane, CodeSignIn, MicrosoftSignIn } from '../components/panel/PanelShared';
-import { SheetEditor } from '../components/InterviewPanel';
+import { SheetEditor, AssessmentEntry } from '../components/InterviewPanel';
 import SheetLock from '../components/SheetLock';
-import { totalOf, complete, validMark, formatScore, groupChanges, TOTAL_MARKS } from '../utils/interviewPanel';
+import { totalOf, complete, validMark, formatScore, groupChanges, finalScoreLine, TOTAL_MARKS } from '../utils/interviewPanel';
 
 // Public page - an interview panelist's private link (UAT, 8 Dec 2026:
 // interviews scored in the system instead of on paper). The panelist scores
@@ -263,12 +263,12 @@ function SetupView({ apiBase, ctx, onUpdated }) {
       <Alert type="success" message={message} />
       <p style={{ ...muted, marginTop: 0 }}>
         {s.canEditSheet
-          ? 'Check the score sheet - the criteria, their marks and the competency assessment\'s weight - make any changes, and lock it.'
+          ? 'Check the score sheet - the criteria, their marks and the other assessments with their shares of the final mark - make any changes, and lock it.'
           : 'The secretary prepares the score sheet and locks it.'}
         {ctx.isChair ? ' Once it is locked you open scoring here.' : ' The chair then opens scoring.'}
       </p>
-      <SheetEditor criteria={ctx.criteria} competencyWeight={ctx.competencyWeight} editable={s.canEditSheet && !s.sheetLockedAt} busy={busy}
-        onSave={(criteria, competencyWeight) => act(() => client.patch(`${apiBase}/sheet`, { criteria, competencyWeight }), 'Score sheet saved.')} />
+      <SheetEditor criteria={ctx.criteria} assessments={ctx.assessments} editable={s.canEditSheet && !s.sheetLockedAt} busy={busy}
+        onSave={(criteria, assessments) => act(() => client.patch(`${apiBase}/sheet`, { criteria, assessments }), 'Score sheet saved.')} />
       <SheetLock lockedAt={s.sheetLockedAt} lockedBy={s.sheetLockedBy} noun="score sheet" busy={busy}
         onLock={s.canEditSheet ? () => act(() => client.post(`${apiBase}/sheet/lock`), 'Score sheet locked.') : null}
         onUnlock={s.canEditSheet ? () => act(() => client.delete(`${apiBase}/sheet/lock`), 'Score sheet unlocked.') : null} />
@@ -278,6 +278,42 @@ function SetupView({ apiBase, ctx, onUpdated }) {
           {s.openProblems.map((p) => <span key={p} style={{ ...muted, marginLeft: 8 }}>{p}</span>)}
         </div>
       )}
+    </Card>
+  );
+}
+
+// The secretary (the chair when there is none) enters each candidate's mark
+// for each of the other assessments, with the signed result sheet (15 Dec 2026).
+function AssessmentMarks({ apiBase, ctx, onSaved }) {
+  const reportError = (err, fallback) => err.response?.data?.error || fallback;
+  const cellStyle = { padding: '8px 10px', borderTop: '1px solid var(--color-border)', textAlign: 'left', verticalAlign: 'top', fontSize: 13 };
+  return (
+    <Card style={{ marginTop: 16 }}>
+      <strong>Assessment marks</strong>
+      <p style={{ ...muted, marginTop: 4 }}>
+        Enter each candidate&apos;s mark out of 100 for each assessment, and attach the signed result sheet the first time. {finalScoreLine(ctx.assessments)}
+      </p>
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ borderCollapse: 'collapse', width: '100%' }}>
+          <thead>
+            <tr>{['Candidate', ...ctx.assessments.map((a) => `${a.label} (${a.weight}%)`)].map((h) => <th key={h} style={{ ...cellStyle, borderTop: 'none', fontWeight: 600 }}>{h}</th>)}</tr>
+          </thead>
+          <tbody>
+            {ctx.candidates.map((c) => (
+              <tr key={c.roundId}>
+                <td style={cellStyle}><strong>{c.candidateName}</strong></td>
+                {ctx.assessments.map((a) => (
+                  <td key={a.id} style={cellStyle}>
+                    <AssessmentEntry candidateName={c.candidateName} assessment={a} mark={c.assessmentMarks?.[a.id]?.mark}
+                      sheet={c.assessmentMarks?.[a.id]} url={`${apiBase}/candidates/${c.roundId}/assessments/${a.id}`}
+                      client={client} onSaved={onSaved} reportError={reportError} />
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </Card>
   );
 }
@@ -293,7 +329,7 @@ function ClosePanel({ apiBase, ctx, onClosed }) {
   const lines = [
     p.notScored?.length && `Not scored yet: ${p.notScored.join(', ')}.`,
     p.tooFew?.length && `Fewer than two panelists have scored: ${p.tooFew.join(', ')}.`,
-    p.competency?.length && `HR still has to enter the competency score of: ${p.competency.join(', ')}.`,
+    p.assessments?.length && `Assessment marks still to enter: ${p.assessments.join('; ')}.`,
     p.drafts?.length && `Marks saved but not submitted: ${p.drafts.join(', ')}.`
   ].filter(Boolean);
   const close = async () => {
@@ -444,7 +480,7 @@ export default function InterviewPanelAccess() {
         <>
           <p style={muted}>
             {done} of {ctx.candidates.length} {ctx.scores ? 'done' : 'scored by the panel'}. The score sheet is out of {TOTAL_MARKS}
-            {ctx.competencyWeight ? `; HR adds the competency assessment (${ctx.competencyWeight}%) for the final score` : ''}, and {ctx.passMark} passes.
+            {ctx.assessments?.length ? `. ${finalScoreLine(ctx.assessments)} ` : ', '}and {ctx.passMark} passes.
           </p>
           <Card style={{ padding: 0, overflow: 'hidden' }}>
             {ctx.candidates.length === 0 && <p style={{ ...muted, margin: 0, padding: 12 }}>No interviews booked yet.</p>}
@@ -468,6 +504,7 @@ export default function InterviewPanelAccess() {
               </button>
             ))}
           </Card>
+          {ctx.entersMarks && ctx.assessments?.length > 0 && <AssessmentMarks apiBase={apiBase} ctx={ctx} onSaved={refresh} />}
           {ctx.canClose && <ClosePanel apiBase={apiBase} ctx={ctx} onClosed={setClosed} />}
         </>
       )}

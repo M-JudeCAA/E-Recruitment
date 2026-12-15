@@ -9,8 +9,8 @@ const router = express.Router();
 
 // HR's side of a vacancy's interview panel (interviewPanelController.js).
 // Read by any HR tier; running it is Senior HR Officer+, the tier that
-// schedules interviews; the competency scores and EXCO's signed report are
-// recorded by any HR Officer, as interview results and the EXCO shortlist
+// schedules interviews; the assessment marks (when the secretary can't)
+// and EXCO's signed report are recorded by any HR Officer, as interview results and the EXCO shortlist
 // were. The DHRA (a Director) approves the panel.
 const read = [authenticate, requireStaffRole('HR_Officer')];
 const write = [authenticate, requireStaffRole('Senior_HR_Officer')];
@@ -34,7 +34,7 @@ router.post('/vacancies/:vacancyId/panelists/:panelistId/link', ...write, vacanc
 router.post('/vacancies/:vacancyId/sheet/lock', ...write, vacancy, controller.lockSheet);
 router.delete('/vacancies/:vacancyId/sheet/lock', ...write, vacancy, controller.lockSheet);
 router.post('/vacancies/:vacancyId/open', ...write, vacancy, controller.openScoring);
-router.put('/vacancies/:vacancyId/rounds/:roundId/competency', ...record, vacancy, uploadSupportingDocument.single('sheet'), controller.recordCompetency);
+router.put('/vacancies/:vacancyId/rounds/:roundId/assessments/:assessmentId', ...record, vacancy, uploadSupportingDocument.single('sheet'), controller.recordAssessment);
 router.post('/vacancies/:vacancyId/close', ...write, vacancy, controller.close);
 // EXCO's decision on the interview report (approve, with changes, or reject).
 router.post('/vacancies/:vacancyId/exco-decision', ...record, vacancy, uploadSupportingDocument.single('document'), controller.decideExco);

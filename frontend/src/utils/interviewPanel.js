@@ -2,12 +2,35 @@
 // services/interviewPanelService.js: marks per criterion adding up to 100,
 // the oral score the average of the panelists' totals (no review of far
 // apart totals since 14 Dec 2026), the final score weighed with the
-// competency assessment, PASS_MARK passes. Change both together.
+// final interview's other assessments (named, each a share of the final
+// mark, at most 50% together - 15 Dec 2026), PASS_MARK passes. Change both together.
 
 export const TOTAL_MARKS = 100;
 export const PASS_MARK = 70;
 
-export const MAX_COMPETENCY_WEIGHT = 50;
+export const MAX_COMPETENCY_WEIGHT = 50; // the other assessments' shares together
+export const MAX_ASSESSMENTS = 5;
+
+/** The assessments' shares together (the oral has the rest). */
+export const assessmentsShare = (assessments) => (assessments || []).reduce((sum, a) => sum + (Number(a.weight) || 0), 0);
+
+/** What is wrong with the assessments as the editor has them, in words - or ''. */
+export function assessmentsProblem(assessments) {
+  const list = assessments || [];
+  if (list.length > MAX_ASSESSMENTS) return `At most ${MAX_ASSESSMENTS} assessments besides the oral.`;
+  const names = new Set();
+  for (const a of list) {
+    const label = String(a.label || '').trim();
+    if (label.length < 2) return 'Every assessment needs a name.';
+    if (names.has(label.toLowerCase())) return `"${label}" is listed twice.`;
+    names.add(label.toLowerCase());
+    const w = Number(a.weight);
+    if (!Number.isInteger(w) || w < 1 || w > MAX_COMPETENCY_WEIGHT) return `"${label}": its share must be a whole number from 1 to ${MAX_COMPETENCY_WEIGHT}%.`;
+  }
+  const total = assessmentsShare(list);
+  if (total > MAX_COMPETENCY_WEIGHT) return `The assessments can count for at most ${MAX_COMPETENCY_WEIGHT}% of the final mark together - they add up to ${total}% now.`;
+  return '';
+}
 
 const round1 = (n) => Math.round(n * 10) / 10;
 
@@ -47,12 +70,21 @@ export function overTotalAt(criteria) {
   return null;
 }
 
-/** The final score, or null while the competency score is missing. */
-export function finalScore(oral, competency, competencyWeight) {
+/** The final score, or null while an assessment's mark is missing. marks: { [assessmentId]: number|null }. */
+export function finalScore(oral, marks, assessments) {
   if (oral == null) return null;
-  if (!competencyWeight) return round1(oral);
-  if (competency == null) return null;
-  return round1((oral * (100 - competencyWeight) + competency * competencyWeight) / 100);
+  const list = assessments || [];
+  if (list.length === 0) return round1(oral);
+  if (list.some((a) => marks?.[a.id] == null)) return null;
+  const share = assessmentsShare(list);
+  return round1((oral * (100 - share) + list.reduce((sum, a) => sum + marks[a.id] * a.weight, 0)) / 100);
+}
+
+/** "Final score = oral interview 60% + Psychometric test 20% + Practical test 20%." */
+export function finalScoreLine(assessments) {
+  const list = assessments || [];
+  if (list.length === 0) return 'No other assessments - the oral interview counts in full.';
+  return `Final score = oral interview ${100 - assessmentsShare(list)}%${list.map((a) => ` + ${a.label || 'unnamed'} ${a.weight}%`).join('')}.`;
 }
 
 export const formatScore = (n) => (n == null ? '-' : String(round1(n)));

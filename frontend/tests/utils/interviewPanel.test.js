@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'vitest';
-import { validMark, totalOf, complete, sheetTotal, overTotalAt, finalScore, formatScore, groupChanges } from '../../src/utils/interviewPanel';
+import {
+  validMark, totalOf, complete, sheetTotal, overTotalAt, finalScore, formatScore, groupChanges, assessmentsProblem, finalScoreLine
+} from '../../src/utils/interviewPanel';
 
 // Mirrors backend services/interviewPanelService.js (tests/interviewPanelService.test.js).
 
@@ -33,12 +35,27 @@ describe('interview score sheet', () => {
     expect(overTotalAt([{ maxMarks: 100 }, { maxMarks: '' }, { maxMarks: 1 }])).toEqual({ index: 2, total: 101, allowed: 0 });
   });
 
-  test('the final score weighs oral and competency', () => {
-    expect(finalScore(79, 60, 30)).toBe(73.3);
-    expect(finalScore(79, null, 30)).toBeNull();
-    expect(finalScore(79, null, 0)).toBe(79);
+  test('the final score weighs the oral and each other assessment by its share (15 Dec 2026)', () => {
+    const c30 = [{ id: 'competency', label: 'Competency assessment', weight: 30 }];
+    expect(finalScore(79, { competency: 60 }, c30)).toBe(73.3);
+    expect(finalScore(79, { competency: null }, c30)).toBeNull();
+    expect(finalScore(79, {}, [])).toBe(79);
+    const split = [{ id: 'psy', label: 'Psychometric test', weight: 20 }, { id: 'prac', label: 'Practical test', weight: 20 }];
+    expect(finalScore(80, { psy: 60, prac: 90 }, split)).toBe(78);
+    expect(finalScore(80, { psy: 60 }, split)).toBeNull();
+    expect(finalScoreLine(split)).toBe('Final score = oral interview 60% + Psychometric test 20% + Practical test 20%.');
+    expect(finalScoreLine([])).toMatch(/oral interview counts in full/);
     expect(formatScore(73.25)).toBe('73.3');
     expect(formatScore(null)).toBe('-');
+  });
+
+  test('the other assessments: named, each 1 to 50%, at most 50% together', () => {
+    expect(assessmentsProblem([{ label: 'Psychometric test', weight: 20 }, { label: 'Practical', weight: 30 }])).toBe('');
+    expect(assessmentsProblem([])).toBe('');
+    expect(assessmentsProblem([{ label: 'A test', weight: 30 }, { label: 'B test', weight: 30 }])).toMatch(/add up to 60%/);
+    expect(assessmentsProblem([{ label: '', weight: 10 }])).toMatch(/needs a name/);
+    expect(assessmentsProblem([{ label: 'A test', weight: '' }])).toMatch(/1 to 50/);
+    expect(assessmentsProblem([{ label: 'A test', weight: 5 }, { label: 'a test', weight: 5 }])).toMatch(/listed twice/);
   });
 
   test('one change of marks at the review is shown once, with its reason', () => {

@@ -1411,8 +1411,13 @@ model InterviewRound {
   panelId                Int?
   panel                  InterviewPanel?            @relation(fields: [panelId], references: [id])
   oralScore              Float? // the panelists' average total, 0-100
-  // The competency assessment, until that stage is in the system: HR enters
-  // the score (0-100) with the signed result sheet as evidence.
+  // The marks of the panel's other assessments (InterviewPanel.assessments,
+  // 15 Dec 2026): { [assessmentId]: { mark (0-100), sheetUrl, sheetName,
+  // by (name), byStaffId, at } } - entered by the panel's secretary on their
+  // link, or HR, each with the signed result sheet.
+  assessmentMarks        Json?
+  // The single competency assessment of before (kept; migrated into
+  // assessmentMarks.competency).
   competencyScore        Float?
   competencySheetUrl     String?
   competencySheetName    String?
@@ -1459,7 +1464,12 @@ model InterviewPanel {
   vacancy                 Vacancy                   @relation(fields: [vacancyId], references: [id])
   status                  InterviewPanelStatus      @default(Setup)
   criteria                Json
-  competencyWeight        Int                       @default(30)
+  // The final interview's other assessments besides the oral (15 Dec 2026):
+  // [{ id, label, weight }], each a share (%) of the final mark; the oral
+  // has the rest. At most 50% together. Null on panels from before - read
+  // from competencyWeight (interviewPanelService.assessmentsOf).
+  assessments             Json?
+  competencyWeight        Int                       @default(30) // the assessments' shares together
   nominationStatus        CommitteeNominationStatus @default(Draft)
   nominationSubmittedAt   DateTime?
   nominationSubmittedById Int?

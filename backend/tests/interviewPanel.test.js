@@ -183,7 +183,7 @@ describe('closing the panel', () => {
     expect(res.status).toHaveBeenCalledWith(422);
     const body = res.json.mock.calls[0][0];
     expect(body.code).toBe('PANEL_NOT_READY');
-    expect(body.blockers).toEqual({ notScored: ['Candidate 1'], tooFew: [], competency: ['Candidate 3'], drafts: [] });
+    expect(body.blockers).toEqual({ notScored: ['Candidate 1'], tooFew: [], assessments: ['Candidate 3 (Competency assessment)'], drafts: [] });
   });
 
   test('marks saved but never submitted need HR to confirm they will not count', async () => {
@@ -212,11 +212,29 @@ describe('closing the panel', () => {
     expect(notifyCandidate).not.toHaveBeenCalled();
   });
 
-  test('the competency score needs the signed result sheet the first time', async () => {
+  test('an assessment mark needs the signed result sheet the first time', async () => {
     prisma.interviewRound.findFirst.mockResolvedValue(round(1, []));
-    const res = await call(hr.recordCompetency, { user: hro, params: { vacancyId: '3', roundId: '1' }, body: { score: '65' } });
+    const res = await call(hr.recordAssessment, { user: hro, params: { vacancyId: '3', roundId: '1', assessmentId: 'competency' }, body: { score: '65' } });
     expect(res.status).toHaveBeenCalledWith(400);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'SHEET_REQUIRED' }));
+  });
+
+  test('HR can enter a mark for any of the panel’s assessments, with the sheet', async () => {
+    const split = [{ id: 'psy', label: 'Psychometric test', weight: 20 }, { id: 'prac', label: 'Practical test', weight: 20 }];
+    prisma.interviewPanel.findUnique.mockResolvedValue(panel({ assessments: split, competencyWeight: 40 }));
+    prisma.interviewRound.findFirst.mockResolvedValue(round(1, [], { assessmentMarks: { psy: { mark: 60, sheetUrl: '/api/files/old.pdf', sheetName: 'old.pdf' } } }));
+    let res = await call(hr.recordAssessment, { user: hro, params: { vacancyId: '3', roundId: '1', assessmentId: 'nope' }, body: { score: '65' } });
+    expect(res.status).toHaveBeenCalledWith(404);
+    res = await call(hr.recordAssessment, { user: hro, params: { vacancyId: '3', roundId: '1', assessmentId: 'prac' }, body: { score: '120' }, file: { filename: 'new.pdf', path: 'x', originalname: 'prac.pdf' } });
+    expect(res.status).toHaveBeenCalledWith(400);
+    await call(hr.recordAssessment, { user: hro, params: { vacancyId: '3', roundId: '1', assessmentId: 'prac' }, body: { score: '72.5' }, file: { filename: 'new.pdf', path: 'x', originalname: 'prac.pdf' } });
+    expect(prisma.interviewRound.update).toHaveBeenCalledWith({
+      where: { id: 1 },
+      data: { assessmentMarks: {
+        psy: { mark: 60, sheetUrl: '/api/files/old.pdf', sheetName: 'old.pdf' },
+        prac: expect.objectContaining({ mark: 72.5, sheetUrl: '/api/files/new.pdf', sheetName: 'prac.pdf', by: 'HR Person (HR)', byStaffId: 50 })
+      } }
+    });
   });
 
   test('the merit list waits for the panel to close and for EXCO to approve its report', async () => {
@@ -233,6 +251,20 @@ describe('a panelist\'s link', () => {
   beforeEach(() => {
     prisma.interviewPanelist.findUnique.mockImplementation(({ where }) => Promise.resolve(asPanelist(Number(where.token.slice(1)))));
     prisma.application.findUnique.mockResolvedValue({ id: 10, vacancyId: 3, candidateId: 100, documents: [], candidate: { fullName: 'Candidate 1' } });
+  });
+
+  test('the secretary enters the assessment marks on their link, with the signed sheet (15 Dec 2026)', async () => {
+    prisma.interviewRound.findFirst.mockResolvedValue(round(1, []));
+    const file = { filename: 'sheet.pdf', path: 'x', originalname: 'competency.pdf' };
+    let res = await linkCall(link.enterMark, 2, { params: { token: 't2', roundId: '1', assessmentId: 'competency' }, body: { score: '70' }, file });
+    expect(res.status).toHaveBeenCalledWith(403);
+    res = await linkCall(link.enterMark, 4, { params: { token: 't4', roundId: '1', assessmentId: 'competency' }, body: { score: '70' } });
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'SHEET_REQUIRED' }));
+    await linkCall(link.enterMark, 4, { params: { token: 't4', roundId: '1', assessmentId: 'competency' }, body: { score: '70' }, file });
+    expect(prisma.interviewRound.update).toHaveBeenCalledWith({
+      where: { id: 1 },
+      data: { assessmentMarks: { competency: expect.objectContaining({ mark: 70, sheetUrl: '/api/files/sheet.pdf', by: 'Secretary Four (secretary)', byStaffId: null }) } }
+    });
   });
 
   test('opens nothing without the second sign-in step', async () => {
@@ -364,18 +396,19 @@ describe('UAT, 14 Dec 2026: the secretary prepares the score sheet, the chair op
 
   test('the secretary edits and locks the score sheet; the chair can\'t edit it while there is a secretary', async () => {
     setupWith({})(1);
-    let res = await linkCall(link.updateSheet, 1, { body: { competencyWeight: 20 } });
+    const assessments = [{ id: 'psy', label: 'Psychometric test', weight: 20 }];
+    let res = await linkCall(link.updateSheet, 1, { body: { assessments } });
     expect(res.status).toHaveBeenCalledWith(403);
     setupWith({})(4);
-    res = await linkCall(link.updateSheet, 4, { body: { competencyWeight: 20 } });
-    expect(prisma.interviewPanel.update).toHaveBeenCalledWith(expect.objectContaining({ data: { competencyWeight: 20 } }));
+    res = await linkCall(link.updateSheet, 4, { body: { assessments } });
+    expect(prisma.interviewPanel.update).toHaveBeenCalledWith(expect.objectContaining({ data: { assessments, competencyWeight: 20 } }));
     prisma.interviewPanel.updateMany.mockResolvedValue({ count: 1 });
     res = await linkCall(link.lockSheet, 4);
     expect(prisma.interviewPanel.updateMany).toHaveBeenCalledWith({
       where: { id: 9, status: 'Setup', sheetLockedAt: null }, data: { sheetLockedAt: expect.any(Date), sheetLockedBy: 'Secretary Four (secretary)' }
     });
     setupWith({ sheetLockedAt: new Date(), sheetLockedBy: 'Secretary Four (secretary)' })(4);
-    res = await linkCall(link.updateSheet, 4, { body: { competencyWeight: 25 } });
+    res = await linkCall(link.updateSheet, 4, { body: { assessments } });
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'SHEET_LOCKED' }));
   });
 
