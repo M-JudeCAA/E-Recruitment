@@ -79,3 +79,28 @@ describe('My applications while the thank-you is held', () => {
     expect(told).toEqual(expect.objectContaining({ status: 'Rejected', rejectionReason: 'Your application was not successful on this occasion.' }));
   });
 });
+
+describe('My applications - cut-off stages (15 Dec 2026)', () => {
+  test('each invited stage with its date, venue and instructions - never the mark or the outcome', async () => {
+    prisma.application.findMany.mockResolvedValue([
+      { id: 1, status: 'Shortlisted', excoApprovalId: 8, vacancy: { id: 3, title: 'Accountant' } },
+      { id: 2, status: 'Draft', vacancy: { id: 4, title: 'Clerk' } }
+    ]);
+    const ahead = new Date(Date.now() + 3 * 86400000);
+    prisma.selectionStageResult.findMany.mockResolvedValue([
+      { applicationId: 1, mark: 58, outcome: 'Fail', stage: { id: 6, name: 'Medical', position: 2, status: 'Recording', scheduledAt: ahead, venue: 'UCAA Clinic', instructions: null } },
+      { applicationId: 1, mark: 85, outcome: 'Pass', stage: { id: 5, name: 'Written test', position: 1, status: 'Decided', scheduledAt: new Date('2026-12-01T06:00:00Z'), venue: 'Training room', instructions: 'Bring a pen.' } }
+    ]);
+    const res = { json: jest.fn() };
+    await candidateController.myApplications({ user: { id: 7 } }, res);
+    const [app, draft] = res.json.mock.calls[0][0];
+    expect(prisma.selectionStageResult.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { applicationId: { in: [1] }, stage: { status: { not: 'Setup' } } }
+    }));
+    expect(app.selectionStages).toEqual([
+      { id: 5, name: 'Written test', scheduledAt: new Date('2026-12-01T06:00:00Z'), venue: 'Training room', instructions: 'Bring a pen.', state: 'done' },
+      { id: 6, name: 'Medical', scheduledAt: ahead, venue: 'UCAA Clinic', instructions: null, state: 'invited' }
+    ]);
+    expect(draft.selectionStages).toEqual([]);
+  });
+});

@@ -90,7 +90,19 @@ export function ApplicationsTable({ applications, me, onOpen }) {
   );
 }
 
-function nextFor(a) {
+/** The cut-off stage the application is at now (invited, or held and not yet decided) - or null. */
+export function currentStage(a) {
+  return (a.selectionStages || []).find((s) => s.state !== 'done') || null;
+}
+
+/** A stage's date and time: "Sun 10 Jan, 09:00". */
+export function stageWhen(stage) {
+  return stage.scheduledAt
+    ? new Date(stage.scheduledAt).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+    : 'date to be confirmed';
+}
+
+export function nextFor(a) {
   if (a.status === 'Draft') {
     const left = daysLeft(a.vacancy.deadline);
     return left != null && left < 0 ? 'Applications closed before it was sent' : `Finish and submit${a.vacancy.deadline ? ` · closes ${formatDay(a.vacancy.deadline, true)}` : ''}`;
@@ -103,6 +115,9 @@ function nextFor(a) {
     return round.candidateResponse === 'Pending' ? `Confirm your interview: ${when}` : `Interview ${when}`;
   }
   if (['Rejected', 'Withdrawn'].includes(a.status) || a.offer) return '—';
+  // A cut-off stage before the interviews - a written test, a medical (15 Dec 2026).
+  const stage = a.status === 'Shortlisted' && currentStage(a);
+  if (stage) return stage.state === 'invited' ? `${stage.name}: ${stageWhen(stage)}${stage.venue ? ` at ${stage.venue}` : ''}` : `${stage.name} held - the results are being finalised`;
   // Interviewed (or the interview has been held): the results are not final until approved.
   const interviewed = a.status === 'Interviewed'
     || (a.interviewRounds || []).some((r) => r.status === 'Completed' || (r.status === 'Scheduled' && new Date(r.scheduledDate) <= new Date()));
