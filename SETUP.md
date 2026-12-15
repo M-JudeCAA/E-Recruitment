@@ -416,14 +416,6 @@ Windows server for user testing, over HTTPS - careers on the standard port (443)
 (HR staff) and 4175 (Internal Careers), from its own folder, database and
 upload directory, kept running by a scheduled task.
 
-## Resetting the database
-
-To empty a database for a fresh round of testing (recruitment data, uploaded
-files and, optionally, the demo staff accounts), follow
-[docs/database-reset.md](docs/database-reset.md). It covers the backup, the
-dry run, the reset itself (`backend/scripts/resetDemoData.js`) and what to set
-up before testers start.
-
 ## Common issues
 
 - **`EADDRINUSE` on port 4000** — a previous `npm run dev` is still running

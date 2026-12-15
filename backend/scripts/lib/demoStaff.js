@@ -1,8 +1,6 @@
 // The demo staff accounts prisma/seed.js creates for local development (all
 // on the password ChangeMe123!) - the DHRA HR team, department 'HR' for each,
-// plus an accounts-only system administrator. Shared with
-// scripts/resetDemoData.js, which can remove exactly these before real users
-// start testing.
+// plus an accounts-only system administrator.
 const DEMO_STAFF = [
   { name: 'Alice HR', email: 'hro@caa.co.ug', role: 'HR_Officer', department: 'HR' },
   { name: 'Sam Senior', email: 'shro@caa.co.ug', role: 'Senior_HR_Officer', department: 'HR' },
