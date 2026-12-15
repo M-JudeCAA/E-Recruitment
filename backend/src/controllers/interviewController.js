@@ -11,6 +11,7 @@ const scheduling = require('../services/interviewSchedulingService');
 const invitations = require('../services/interviewInvitationService');
 const hiringManagers = require('../services/hiringManagerService');
 const { notifyCandidate } = require('../services/candidateNotificationService');
+const heldRegrets = require('../services/heldRegretService');
 const { broadcastDashboardEvent } = require('../realtime/dashboardSocket');
 const { AppError, sendError } = require('../utils/errorResponse');
 const { validateEmail } = require('../utils/validators');
@@ -906,7 +907,7 @@ async function recordResults(req, res) {
         throw new AppError('A result can\'t be corrected into a rejection - reject the application instead, which tells the candidate', 409);
       }
       if (round.recommendation === 'Reject' && application.status === 'Rejected') {
-        throw new AppError('This application was rejected on this verdict and the candidate has been told - reinstate the application first, then correct the verdict', 409);
+        throw new AppError('This application was rejected on this verdict - reinstate the application first, then correct the verdict', 409);
       }
       if (application.meritStatus || application.offer) {
         throw new AppError('This candidate is already on the merit list - take them off it (re-propose without them) before correcting their results', 409);
@@ -948,6 +949,8 @@ async function recordResults(req, res) {
           status: 'Rejected', rejectedAt: now, rejectedById: req.user.id,
           rejectionReason: 'Not recommended following the interview panel\'s assessment.',
           statusBeforeRejection: application.status,
+          // Told once the job is closed (heldRegretService).
+          regretHeldAt: now,
           rank: null, listStatus: null, ...CLEARED_MERIT, rankVersion: { increment: 1 }
         }
         : { status: 'Interviewed' };
@@ -961,10 +964,8 @@ async function recordResults(req, res) {
     // A corrected sheet replaces the old one, which nothing refers to now.
     if (req.file && round.scoreSheetUrl) await removeUploads(round.scoreSheetUrl);
 
-    if (decides && recommendation === 'Reject') {
-      await notifyCandidateSafely(application.candidateId, 'ApplicationRejected',
-        `We're sorry to let you know your application for "${application.vacancy?.title}" was not successful this time.`);
-    }
+    // A Reject is told once the job is closed - at once if it already is.
+    if (decides && recommendation === 'Reject') await heldRegrets.releaseIfConcluded(application.vacancyId, auditService.actorFrom(req));
 
     const before = { score: round.score, recommendation: round.recommendation, resultNotes: round.resultNotes, scoreSheetName: round.scoreSheetName };
     const after = { score, recommendation, resultNotes: notes, scoreSheetName: data.scoreSheetName ?? round.scoreSheetName };

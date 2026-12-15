@@ -415,6 +415,12 @@ async function organisationChoices(req, res) {
 //     interview round from before the EXCO step is past that point.)
 //   - an offer not yet issued (see below).
 function candidateStatus(application, candidateOffer) {
+  // Rejected, but not told yet (heldRegretService): where it stood before -
+  // an interview cancelled by the rejection reads as shortlisted.
+  if (application.status === 'Rejected' && application.regretHeldAt) {
+    const before = application.statusBeforeRejection === 'InterviewScheduled' ? 'Shortlisted' : application.statusBeforeRejection || 'UnderReview';
+    return candidateStatus({ ...application, status: before, regretHeldAt: null }, candidateOffer);
+  }
   const { status } = application;
   if (status === 'Offered' && !candidateOffer) return 'Interviewed';
   if (status === 'ShortlistProposed') return 'UnderReview';
@@ -447,11 +453,15 @@ async function myApplications(req, res) {
       meritProposedAt, meritProposedById, meritApprovedAt, meritApprovedById,
       committeeRank, committeeBand, committeeScore, committeeAgreement,
       excoApprovalId, shortlistProposedAt, shortlistProposedById, shortlistApprovedAt, shortlistApprovedById,
-      statusBeforeRejection, shortlistScore, shortlistScoreReasons, ...rest
+      statusBeforeRejection, shortlistScore, shortlistScoreReasons, regretHeldAt, ...rest
     } = a;
     const offer = toCandidateOffer(a.offer);
+    // A rejection not told yet stays out of sight, reason and date too.
+    const untold = a.status === 'Rejected' && regretHeldAt
+      ? { rejectedAt: null, rejectedById: null, rejectionReason: null } : {};
     return {
       ...rest,
+      ...untold,
       status: candidateStatus(a, offer),
       offer,
       vacancy: toPublicVacancy(a.vacancy),

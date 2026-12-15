@@ -1,13 +1,15 @@
-// Applicants who will not be interviewed are told so, and thanked - never left
-// "Being reviewed" once the selection has moved past them.
+// Applicants who will not be interviewed are rejected, and thanked - never
+// left "Being reviewed" once the selection has moved past them.
 //
 //  - When EXCO's decision on the interview shortlist is recorded (approved,
 //    with or without changes), everyone the shortlisting committee did not
-//    pass and who is still in the pool: they can't be interviewed anyway, and
-//    they hear at the same time as those who are.
+//    pass and who is still in the pool: they can't be interviewed anyway.
+//    Since 14 Dec 2026 their thank-you is held until the job is closed
+//    (heldRegretService) - they are rejected now, told then.
 //  - When the vacancy is filled, everyone still in the pool (passed but not
 //    proposed, or never given to a committee): until then HR could still draw
-//    an additional shortlist from them.
+//    an additional shortlist from them. This is the closing, so they are told
+//    at once.
 //
 // The candidate is told only that the application was not successful (as for
 // every regret, excoDecisionService.thankYou); the reason is in the audit
@@ -22,7 +24,7 @@ const POOL_STATUSES = ['Submitted', 'UnderReview'];
 const COMMITTEE_NOT_PASSED = ['Failed', 'NotQualified'];
 
 const WHY = {
-  committee: 'Application rejected (not passed by the shortlisting committee, EXCO approved the interview shortlist)',
+  committee: 'Application rejected (not passed by the shortlisting committee, EXCO approved the interview shortlist) - thank-you held until the vacancy closes',
   filled: 'Application rejected (not shortlisted, vacancy filled)'
 };
 
@@ -40,9 +42,10 @@ function countToThank(vacancyId, reason) {
 }
 
 /**
- * Rejects and thanks them. `reason` 'committee' | 'filled'; `actor` from
+ * Rejects them - and thanks them at once when the vacancy is filled ('filled'),
+ * or holds the thank-you until it closes ('committee'). `actor` from
  * audit.actorFrom (null for a candidate's own acceptance - nobody on the staff
- * side made the decision). Returns the number thanked. Never throws.
+ * side made the decision). Returns the number rejected. Never throws.
  */
 async function thankPool(vacancy, reason, actor = {}) {
   try {
@@ -62,7 +65,8 @@ async function thankPool(vacancy, reason, actor = {}) {
         where: { id: a.id, status: a.status },
         data: {
           status: 'Rejected', rejectedAt: now, rejectedById: actor.performedById ?? null,
-          rejectionReason: CANDIDATE_REASON, statusBeforeRejection: a.status
+          rejectionReason: CANDIDATE_REASON, statusBeforeRejection: a.status,
+          ...(reason === 'committee' ? { regretHeldAt: now } : {})
         }
       });
       if (count === 1) thanked.push(a);
@@ -71,6 +75,7 @@ async function thankPool(vacancy, reason, actor = {}) {
       entityType: 'Application', entityId: a.id, action: WHY[reason], actor,
       before: { status: a.status }, after: { status: 'Rejected' }, fields: ['status']
     })));
+    if (reason !== 'filled') return thanked.length;
     for (const a of thanked) {
       await notifyCandidate(a.candidateId, 'ApplicationRejected', thankYou(vacancy.title))
         .catch((err) => console.error(`Regret to candidate ${a.candidateId} failed:`, err.message));

@@ -244,7 +244,7 @@ ${SIGNATURE}`
       { key: 'criteriaTable', label: 'The score sheet (a table)', block: true },
       { key: 'scoresTable', label: 'The results (a table)', block: true },
       { key: 'analysis', label: 'Performance analysis (paragraphs)', block: true },
-      { key: 'reviewNotes', label: 'Results the panel reviewed (a list)', block: true },
+      { key: 'reviewNotes', label: 'Changes panelists made to their marks (a list)', block: true },
       { key: 'recommendations', label: 'Recommendations (a list)', block: true },
       { key: 'signatureTable', label: 'Signatures (a table)', block: true }
     ],

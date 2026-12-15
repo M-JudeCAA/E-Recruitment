@@ -529,7 +529,7 @@ describe('acceptOffer / declineOffer ownership check', () => {
     });
     expect(prisma.candidateNotification.create).toHaveBeenCalledTimes(1);
     expect(prisma.candidateNotification.create).toHaveBeenCalledWith({ data: expect.objectContaining({ candidateId: 12, type: 'ApplicationRejected' }) });
-    expect(acceptedNotices()[0].message).toMatch(/now filled, and the 1 applicant still in the pool was thanked/);
+    expect(acceptedNotices()[0].message).toMatch(/now filled, and the 1 unsuccessful applicant was thanked/);
   });
 
   test('acceptOffer succeeds for the actual owning candidate', async () => {

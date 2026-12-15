@@ -606,14 +606,12 @@ describe('recordResults', () => {
     fs.rmSync(file.path, { force: true });
   });
 
-  test('a "Reject" verdict rejects the application and tells the candidate', async () => {
+  test('a "Reject" verdict rejects the application and holds the thank-you until the vacancy is filled or closed', async () => {
     const { file } = await call({ score: '41', recommendation: 'Reject' });
     expect(prisma.application.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ status: 'Rejected', rejectedById: 9, rank: null, meritStatus: null })
+      data: expect.objectContaining({ status: 'Rejected', rejectedById: 9, rank: null, meritStatus: null, regretHeldAt: expect.any(Date) })
     }));
-    expect(prisma.candidateNotification.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ candidateId: 5, type: 'ApplicationRejected', message: expect.stringContaining('Air Traffic Controller') })
-    }));
+    expect(prisma.candidateNotification.create).not.toHaveBeenCalled();
     fs.rmSync(file.path, { force: true });
   });
 

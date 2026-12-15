@@ -131,7 +131,7 @@ describe('the DHRA approves the nomination', () => {
   });
 
   test('an HR change after approval sends the nomination back to Draft', async () => {
-    prisma.shortlistExercise.findUnique.mockResolvedValue(exercise({ nominationStatus: 'Approved' }));
+    prisma.shortlistExercise.findUnique.mockResolvedValue(exercise({ nominationStatus: 'Approved', sheetLockedAt: new Date() }));
     process.env.INTERNAL_EMAIL_DOMAIN = 'caa.co.ug';
     await call(hr.addMember, hro, { name: 'Someone New', email: 'new@caa.co.ug' });
     expect(prisma.shortlistExercise.update).toHaveBeenCalledWith({ where: { id: 7 }, data: expect.objectContaining({ nominationStatus: 'Draft' }) });
@@ -196,7 +196,7 @@ describe('committee membership', () => {
   });
 
   test('opening rating assigns every screened applicant and emails each member their link', async () => {
-    prisma.shortlistExercise.findUnique.mockResolvedValue(exercise({ nominationStatus: 'Approved' }));
+    prisma.shortlistExercise.findUnique.mockResolvedValue(exercise({ nominationStatus: 'Approved', sheetLockedAt: new Date() }));
     prisma.application.findMany.mockResolvedValue([{ id: 100 }, { id: 101 }]);
     const res = mockRes();
     await hr.openRating({ ...staff, params, body: {} }, res);
@@ -219,6 +219,7 @@ describe('committee membership', () => {
 describe('moving through the stages', () => {
   test('closing rating with members still to submit needs HR to confirm', async () => {
     prisma.shortlistExercise.findUnique.mockResolvedValue(exercise({ status: 'Rating', members: [MEMBERS[0], { ...MEMBERS[1], submittedAt: null }, MEMBERS[2]] }));
+    prisma.shortlistAssignment.findMany.mockResolvedValue(MEMBERS.map((m) => ({ memberId: m.id, applicationId: 1 })));
     const res = mockRes();
     await hr.startModeration({ ...staff, params, body: {} }, res);
     expect(res.status).toHaveBeenCalledWith(409);
@@ -653,5 +654,103 @@ describe('scoring 2 at the joint review', () => {
     res = mockRes();
     await panel.saveRatings({ params: { token: 't2', applicationId: '100' }, body: { ratings: [{ criterionId: 'd1d1d1', value: 0 }] } }, res);
     expect(prisma.shortlistRating.upsert).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('UAT, 14 Dec 2026: the secretary prepares the sheet, the chair opens and moves the exercise on', () => {
+  const SECRETARY = { id: 4, name: 'Sec Four', email: 'four@example.test', isChair: false, isSecretary: true, token: 't4', submittedAt: null };
+  const WITH_SECRETARY = [...MEMBERS, SECRETARY];
+  const VAC = { id: 3, jobRef: 'UCAA/1', title: 'ATC', positionsRequired: 1 };
+  const asMember = (m, ex) => ({ ...m, exercise: { ...ex, vacancy: VAC } });
+  const linkCall = async (fn, m, ex, req = {}) => {
+    prisma.shortlistMember.findUnique.mockResolvedValue(asMember(m, ex));
+    const res = mockRes();
+    await fn({ method: 'POST', params: { token: m.token }, body: {}, ...req }, res);
+    return res;
+  };
+
+  test('before rating, only the chair\'s and secretary\'s links work - once the DHRA has approved the committee', async () => {
+    const setup = exercise({ members: WITH_SECRETARY, nominationStatus: 'Approved' });
+    prisma.vacancy.findUnique.mockResolvedValue({ ...VAC, deadline: new Date(Date.now() - 86400000) });
+    let res = await linkCall(panel.view, MEMBERS[1], setup);
+    expect(res.status).toHaveBeenCalledWith(410);
+    res = await linkCall(panel.view, SECRETARY, exercise({ members: WITH_SECRETARY, nominationStatus: 'Submitted' }));
+    expect(res.status).toHaveBeenCalledWith(410);
+    res = await linkCall(panel.view, SECRETARY, setup);
+    expect(res.status).not.toHaveBeenCalled();
+    expect(res.json.mock.calls[0][0].setup).toEqual(expect.objectContaining({ canEditSheet: true, canOpen: false, openProblems: ['Lock the assessment sheet first.'] }));
+    res = await linkCall(panel.view, MEMBERS[0], setup);
+    expect(res.json.mock.calls[0][0].setup).toEqual(expect.objectContaining({ canEditSheet: false, canOpen: true }));
+  });
+
+  test('the secretary edits and locks the sheet; locked, it can\'t be changed - by HR either - until unlocked', async () => {
+    const setup = exercise({ members: WITH_SECRETARY, nominationStatus: 'Approved' });
+    prisma.vacancy.findUnique.mockResolvedValue(VAC);
+    let res = await linkCall(panel.updateSheet, MEMBERS[0], setup, { body: { calibrationCount: 5 } });
+    expect(res.status).toHaveBeenCalledWith(403);
+    res = await linkCall(panel.updateSheet, SECRETARY, setup, { body: { calibrationCount: 5 } });
+    expect(prisma.shortlistExercise.update).toHaveBeenCalledWith({ where: { id: 7 }, data: { calibrationCount: 5 } });
+    prisma.shortlistExercise.updateMany.mockResolvedValue({ count: 1 });
+    res = await linkCall(panel.lockSheet, SECRETARY, setup);
+    expect(prisma.shortlistExercise.updateMany).toHaveBeenCalledWith({
+      where: { id: 7, status: 'Setup', sheetLockedAt: null }, data: { sheetLockedAt: expect.any(Date), sheetLockedBy: 'Sec Four (secretary)' }
+    });
+    expect(prisma.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'Assessment sheet locked by Sec Four (secretary)' }) });
+
+    const locked = exercise({ members: WITH_SECRETARY, nominationStatus: 'Approved', sheetLockedAt: new Date(), sheetLockedBy: 'Sec Four (secretary)' });
+    res = await linkCall(panel.updateSheet, SECRETARY, locked, { body: { calibrationCount: 6 } });
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'SHEET_LOCKED' }));
+    prisma.shortlistExercise.findUnique.mockResolvedValue(locked);
+    res = mockRes();
+    await hr.update({ ...staff, params, body: { calibrationCount: 6 } }, res);
+    expect(res.status).toHaveBeenCalledWith(409);
+  });
+
+  test('with no secretary the chair prepares the sheet', async () => {
+    prisma.vacancy.findUnique.mockResolvedValue(VAC);
+    const res = await linkCall(panel.view, MEMBERS[0], exercise({ nominationStatus: 'Approved' }));
+    expect(res.json.mock.calls[0][0].setup).toEqual(expect.objectContaining({ canEditSheet: true, canOpen: true }));
+  });
+
+  test('rating opens only once the sheet is locked; the chair opens it from their link, a member can\'t', async () => {
+    prisma.vacancy.findUnique.mockResolvedValue({ ...VAC, deadline: new Date(Date.now() - 86400000) });
+    prisma.application.findMany.mockResolvedValue([{ id: 100 }, { id: 101 }]);
+    const unlocked = exercise({ members: WITH_SECRETARY, nominationStatus: 'Approved' });
+    prisma.shortlistExercise.findUnique.mockResolvedValue(unlocked);
+    let res = mockRes();
+    await hr.openRating({ ...staff, params, body: {} }, res);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'SHEET_NOT_LOCKED' }));
+
+    const locked = exercise({ members: WITH_SECRETARY, nominationStatus: 'Approved', sheetLockedAt: new Date() });
+    res = await linkCall(panel.openRating, SECRETARY, locked);
+    expect(res.status).toHaveBeenCalledWith(403);
+    prisma.shortlistExercise.updateMany.mockResolvedValue({ count: 1 });
+    res = await linkCall(panel.openRating, MEMBERS[0], locked);
+    expect(res.status).not.toHaveBeenCalled();
+    expect(prisma.shortlistExercise.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'Rating', ratingOpenedById: null }) }));
+    expect(prisma.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'Shortlisting committee rating opened by Chair Person (chair)' }) });
+  });
+
+  test('the chair starts the joint review from their link, but never over members who haven\'t submitted', async () => {
+    const rating = exercise({ status: 'Rating', members: [MEMBERS[0], { ...MEMBERS[1], submittedAt: null }, MEMBERS[2]] });
+    prisma.shortlistAssignment.findMany.mockResolvedValue(MEMBERS.map((m) => ({ memberId: m.id, applicationId: 1 })));
+    let res = await linkCall(panel.startModeration, MEMBERS[2], rating);
+    expect(res.status).toHaveBeenCalledWith(403);
+    res = await linkCall(panel.startModeration, MEMBERS[0], rating, { body: { force: true } });
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'MEMBERS_NOT_SUBMITTED', error: expect.stringMatching(/ask HR to close rating/) }));
+    expect(prisma.shortlistExercise.updateMany).not.toHaveBeenCalled();
+  });
+
+  test('the DHRA\'s approval sends the chair and the secretary their links', async () => {
+    const { sendMail } = require('../src/utils/mailer');
+    prisma.shortlistExercise.findUnique.mockResolvedValue(exercise({ members: WITH_SECRETARY, nominationStatus: 'Submitted', nominationSubmittedById: 50 }));
+    prisma.shortlistExercise.updateMany.mockResolvedValue({ count: 1 });
+    prisma.vacancy.findUnique.mockResolvedValue(VAC);
+    await hr.approveNomination({ user: { id: 60, role: 'Director' }, params, body: {} }, mockRes());
+    const to = sendMail.mock.calls.map((c) => c[0].to);
+    expect(to).toEqual(expect.arrayContaining(['chair@example.test', 'four@example.test']));
+    expect(to).not.toContain('two@example.test');
+    expect(sendMail.mock.calls.find((c) => c[0].to === 'four@example.test')[0].html).toMatch(/lock it/);
   });
 });

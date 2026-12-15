@@ -1,12 +1,12 @@
 // Interview scoring in the system (UAT, 8 Dec 2026) - mirrors the backend's
 // services/interviewPanelService.js: marks per criterion adding up to 100,
-// the oral score the average of the panelists' totals, a review when they
-// are more than REVIEW_GAP apart, the final score weighed with the
+// the oral score the average of the panelists' totals (no review of far
+// apart totals since 14 Dec 2026), the final score weighed with the
 // competency assessment, PASS_MARK passes. Change both together.
 
 export const TOTAL_MARKS = 100;
 export const PASS_MARK = 70;
-export const REVIEW_GAP = 15;
+
 export const MAX_COMPETENCY_WEIGHT = 50;
 
 const round1 = (n) => Math.round(n * 10) / 10;
@@ -57,7 +57,7 @@ export function finalScore(oral, competency, competencyWeight) {
 
 export const formatScore = (n) => (n == null ? '-' : String(round1(n)));
 
-// The panel's review: one change of marks is a row per criterion, all with
+// Changes to submitted marks: one change is a row per criterion, all with
 // the same panelist and reason - shown once, with the marks it changed.
 export function groupChanges(changes = []) {
   const groups = [];

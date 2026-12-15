@@ -915,7 +915,7 @@ describe('reject', () => {
     expect(prisma.application.updateMany).not.toHaveBeenCalled();
   });
 
-  test('rejects a Submitted/UnderReview/Shortlisted/Interviewed application, records who and why, and notifies the candidate', async () => {
+  test('rejects a Submitted/UnderReview/Shortlisted/Interviewed application, records who and why, and holds the thank-you until the vacancy is filled or closed', async () => {
     prisma.application.findUnique
       .mockResolvedValueOnce({ id: 1, status: 'UnderReview', candidateId: 7, vacancy: { title: 'Role' } })
       .mockResolvedValueOnce({ id: 1, status: 'Rejected', candidateId: 7, vacancy: { title: 'Role' }, rejectedBy: { name: 'Alice HR' } });
@@ -929,12 +929,10 @@ describe('reject', () => {
     expect(prisma.application.updateMany).toHaveBeenCalledWith({
       where: { id: 1, status: 'UnderReview' },
       data: expect.objectContaining({
-        status: 'Rejected', rejectedById: 3, rejectionReason: 'Did not meet minimum experience.'
+        status: 'Rejected', rejectedById: 3, rejectionReason: 'Did not meet minimum experience.', regretHeldAt: expect.any(Date)
       })
     });
-    expect(prisma.candidateNotification.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ candidateId: 7, type: 'ApplicationRejected' })
-    }));
+    expect(prisma.candidateNotification.create).not.toHaveBeenCalled();
     expect(res.json).toHaveBeenCalled();
   });
 

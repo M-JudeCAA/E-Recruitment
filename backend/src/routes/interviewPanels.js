@@ -30,6 +30,9 @@ router.post('/vacancies/:vacancyId/panelists', ...write, vacancy, casing({ name:
 router.patch('/vacancies/:vacancyId/panelists/:panelistId', ...write, vacancy, casing({ name: 'name', title: 'title' }), controller.updatePanelist);
 router.delete('/vacancies/:vacancyId/panelists/:panelistId', ...write, vacancy, controller.removePanelist);
 router.post('/vacancies/:vacancyId/panelists/:panelistId/link', ...write, vacancy, controller.reissueLink);
+// The secretary locks the score sheet on their link; HR can too (UAT, 14 Dec 2026).
+router.post('/vacancies/:vacancyId/sheet/lock', ...write, vacancy, controller.lockSheet);
+router.delete('/vacancies/:vacancyId/sheet/lock', ...write, vacancy, controller.lockSheet);
 router.post('/vacancies/:vacancyId/open', ...write, vacancy, controller.openScoring);
 router.put('/vacancies/:vacancyId/rounds/:roundId/competency', ...record, vacancy, uploadSupportingDocument.single('sheet'), controller.recordCompetency);
 router.post('/vacancies/:vacancyId/close', ...write, vacancy, controller.close);

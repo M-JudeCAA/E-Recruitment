@@ -12,11 +12,13 @@ const { AppError } = require('../utils/errorResponse');
 //
 // A candidate's oral score is the average of the counted totals - panelists
 // who submitted and didn't stand down - and needs at least MIN_SCORES of
-// them. When the counted totals are more than REVIEW_GAP apart the panel
-// reviews the result: panelists see each other's marks (they do anyway,
-// once all have submitted), may change their own with a reason (kept), and
-// the chair - or the secretary, if the chair stood down for that candidate
-// - confirms it before the panel can close.
+// them. No limit on how far apart the panelists' totals may be, and no
+// review of far-apart totals (UAT, 14 Dec 2026 - the review of 8 Dec is
+// gone): a panelist may still change their own submitted marks until the
+// panel closes, with a reason that is kept and printed on the report.
+//
+// The secretary is administrative (UAT, 14 Dec 2026): named on the panel and
+// the report, but scores nobody. The panel needs MIN_PANELISTS who score.
 //
 // Final score = oral x (100 - competencyWeight)% + competency x competencyWeight%,
 // competency being the assessment score HR enters (0 = oral only). PASS_MARK
@@ -25,7 +27,6 @@ const { AppError } = require('../utils/errorResponse');
 
 const TOTAL_MARKS = 100;
 const PASS_MARK = 70;
-const REVIEW_GAP = 15;
 const MIN_SCORES = 2;
 const MIN_PANELISTS = 3;
 const MAX_CRITERIA = 15;
@@ -103,12 +104,14 @@ function finalScore(oral, competency, competencyWeight) {
 /**
  * One candidate's result from the panel's scores.
  * scores: [{ panelistId, name, submitted, conflict, marks }]
- * round: { competencyScore, panelReviewedAt, panelReviewRequiredAt }
- * Returns { scores (with totals), counted, oral, spread, needsReview,
- * reviewed, panelDone, insufficient, competency, final, outcome }.
- * panelDone: every panelist who hasn't stood down has submitted.
+ * round: { competencyScore, panelReviewedAt }
+ * scorerCount: how many panelists score this candidate (the secretary
+ * doesn't). Returns { scores (with totals), counted, oral, spread, reviewed,
+ * panelDone, insufficient, competency, final, outcome }. panelDone: every
+ * scoring panelist who hasn't stood down has submitted. reviewed: a review
+ * confirmed before 14 Dec 2026, kept for the report.
  */
-function resultFor(criteria, competencyWeight, round, scores, panelistCount) {
+function resultFor(criteria, competencyWeight, round, scores, scorerCount) {
   const withTotals = scores.map((s) => ({ ...s, total: totalOf(criteria, s.marks) }));
   const counted = withTotals.filter((s) => s.submitted && !s.conflict);
   const stoodDown = withTotals.filter((s) => s.conflict).length;
@@ -116,19 +119,14 @@ function resultFor(criteria, competencyWeight, round, scores, panelistCount) {
   const totals = counted.map((s) => s.total);
   const spread = totals.length >= 2 ? round1(Math.max(...totals) - Math.min(...totals)) : 0;
   const reviewed = Boolean(round.panelReviewedAt);
-  const panelDone = panelistCount != null && counted.length > 0 && counted.length + stoodDown >= panelistCount;
-  // A review, once started (panelReviewRequiredAt), lasts until the chair
-  // confirms - a panelist's change bringing the totals closer doesn't end it.
-  const needsReview = counted.length >= MIN_SCORES && (spread > REVIEW_GAP || Boolean(round.panelReviewRequiredAt)) && !reviewed;
+  const panelDone = scorerCount != null && counted.length > 0 && counted.length + stoodDown >= scorerCount;
   const competency = round.competencyScore ?? null;
-  const final = needsReview ? null : finalScore(oral, competency, competencyWeight);
+  const final = finalScore(oral, competency, competencyWeight);
   return {
     scores: withTotals,
     counted: counted.length,
     oral,
     spread,
-    flagged: counted.length >= MIN_SCORES && spread > REVIEW_GAP,
-    needsReview,
     reviewed,
     panelDone,
     insufficient: counted.length < MIN_SCORES,
@@ -155,6 +153,6 @@ function rank(rows) {
 const verdictFor = (final) => (final >= PASS_MARK ? 'Shortlist' : 'Reject');
 
 module.exports = {
-  TOTAL_MARKS, PASS_MARK, REVIEW_GAP, MIN_SCORES, MIN_PANELISTS, MAX_CRITERIA, DEFAULT_COMPETENCY_WEIGHT, MAX_COMPETENCY_WEIGHT,
+  TOTAL_MARKS, PASS_MARK, MIN_SCORES, MIN_PANELISTS, MAX_CRITERIA, DEFAULT_COMPETENCY_WEIGHT, MAX_COMPETENCY_WEIGHT,
   defaultCriteria, normalizeCriteria, validMark, complete, totalOf, checkWeight, finalScore, resultFor, rank, verdictFor
 };

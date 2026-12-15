@@ -57,11 +57,12 @@ afterAll(async () => {
 async function setUpApprovedPanel() {
   expectStatus(await api(tokens.shro).post(base, {}), 200);
   expectStatus(await api(tokens.shro).patch(base, { criteria: SHEET, competencyWeight: 30 }), 200);
-  for (const [i, name] of ['Chair Person', 'Secretary Two', 'Member Three'].entries()) {
+  // Three who score and a secretary, who doesn't (UAT, 14 Dec 2026).
+  for (const [i, name] of ['Chair Person', 'Member Two', 'Member Three', 'Secretary Four'].entries()) {
     expectStatus(await api(tokens.shro).post(`${base}/panelists`, { name, email: `p${i}@caa.co.ug`, title: 'Manager Finance', isChair: i === 0 }), 200);
   }
   const panel = expectStatus(await api(tokens.shro).get(base), 200).body.panel;
-  expectStatus(await api(tokens.shro).patch(`${base}/panelists/${panel.panelists[1].id}`, { isSecretary: true }), 200);
+  expectStatus(await api(tokens.shro).patch(`${base}/panelists/${panel.panelists[3].id}`, { isSecretary: true }), 200);
   expect(expectStatus(await api(tokens.shro).post(`${base}/open`, {}), 422).body.code).toBe('NOMINATION_NOT_APPROVED');
   expectStatus(await api(tokens.shro).post(`${base}/nomination/submit`, {}), 200);
   expect(await prisma.notification.count({ where: { recipientId: staff.dhra.id, taskType: 'InterviewPanelSubmitted', channel: 'InApp' } })).toBe(1);
@@ -81,8 +82,18 @@ const as = (panelist) => {
 
 test('panelists score in the system; closing writes the results; the merit list waits for EXCO', async () => {
   await setUpApprovedPanel();
-  expect(expectStatus(await api(tokens.shro).post(`${base}/open`, {}), 200).body.interviews).toBe(2);
-  const panelists = await prisma.interviewPanelist.findMany({ orderBy: { id: 'asc' } });
+  const everyone = await prisma.interviewPanelist.findMany({ orderBy: { id: 'asc' } });
+  const secretary = everyone[3];
+  const panelists = everyone.slice(0, 3); // those who score
+  // Before scoring: the secretary locks the score sheet on their link; a member's link doesn't work yet.
+  expect(expectStatus(await api(tokens.shro).post(`${base}/open`, {}), 422).body.code).toBe('SHEET_NOT_LOCKED');
+  expectStatus(await as(panelists[1]).get(), 410);
+  expect(expectStatus(await as(secretary).get(), 200).body.setup).toEqual(expect.objectContaining({ canEditSheet: true, canOpen: false }));
+  expectStatus(await as(secretary).post('/sheet/lock', {}), 200);
+  expect(expectStatus(await api(tokens.shro).patch(base, { competencyWeight: 20 }), 409).body.code).toBe('SHEET_LOCKED');
+  // The chair opens scoring from their link.
+  expect(expectStatus(await as(panelists[0]).post('/open', {}), 200).body.stage).toBe('Scoring');
+  expect((await prisma.interviewPanel.findFirst()).sheetLockedBy).toBe('Secretary Four (secretary)');
   const rounds = await prisma.interviewRound.findMany({ orderBy: { id: 'asc' } });
   expect(rounds.every((r) => r.panelId)).toBe(true);
 
@@ -95,7 +106,7 @@ test('panelists score in the system; closing writes the results; the merit list 
   const view = expectStatus(await as(panelists[0]).get(), 200).body;
   expect(view.candidates).toHaveLength(2);
   const [ann, bob] = rounds;
-  // Ann: 90, 88, 86 -> oral 88. Bob: 50, 55, 70 -> 20 apart, reviewed.
+  // Ann: 90, 88, 86 -> oral 88. Bob: 50, 55, 70 - 20 apart, no review any more (14 Dec 2026).
   const marks = { [ann.id]: [[54, 36], [52, 36], [50, 36]], [bob.id]: [[30, 20], [33, 22], [42, 28]] };
   for (const [i, p] of panelists.entries()) {
     for (const r of [ann, bob]) {
@@ -107,18 +118,16 @@ test('panelists score in the system; closing writes the results; the merit list 
       }
     }
   }
-  const bobView = expectStatus(await as(panelists[0]).get(`/candidates/${bob.id}`), 200).body;
-  expect(bobView.panel).toEqual(expect.objectContaining({ needsReview: true, canConfirm: true }));
+  // The secretary doesn't score.
+  expect(expectStatus(await as(secretary).post(`/candidates/${ann.id}/submit`, { marks: { k: 50, c: 30 } }), 403).body.code).toBe('SECRETARY_DOES_NOT_SCORE');
 
-  // Not closable yet: Bob waits for the chair, nobody has a competency score.
+  // Not closable yet: nobody has a competency score.
   let res = expectStatus(await api(tokens.shro).post(`${base}/close`, {}), 422);
-  expect(res.body.blockers).toEqual(expect.objectContaining({ review: ['Bob Weak'], competency: ['Ann Strong', 'Bob Weak'] }));
+  expect(res.body.blockers).toEqual(expect.objectContaining({ competency: ['Ann Strong', 'Bob Weak'] }));
 
-  // At the review Member Three lowers their marks (kept); the chair confirms.
-  // 70 -> 66: still 16 apart, so the chair confirms it.
+  // Member Three lowers their submitted marks, with the reason (kept): 70 -> 66.
   expectStatus(await as(panelists[2]).put(`/candidates/${bob.id}/revise`, { marks: { k: 40, c: 26 }, reason: 'Agreed the budgeting answer was weak' }), 200);
   expect(await prisma.interviewScoreChange.count()).toBe(2);
-  expectStatus(await as(panelists[0]).post(`/candidates/${bob.id}/confirm`, { note: 'Discussed; the marks now stand as agreed' }), 200);
 
   // HR enters the competency scores with the signed sheet.
   for (const [r, s] of [[ann, 80], [bob, 60]]) {
@@ -148,7 +157,7 @@ test('panelists score in the system; closing writes the results; the merit list 
   expect(report.html).toContain('ORAL INTERVIEW REPORT');
   expect(report.html).toContain('Ann Strong');
   expect(report.html).toContain('85.6');
-  expect(report.html).toContain('Discussed; the marks now stand as agreed');
+  expect(report.html).toContain('Agreed the budgeting answer was weak');
 
   // The merit list waits for EXCO's signed report.
   res = await api(tokens.shro).post(`/api/applications/vacancies/${vacancy.id}/merit-list`, {
@@ -157,9 +166,11 @@ test('panelists score in the system; closing writes the results; the merit list 
   expect(expectStatus(res, 409).body.code).toBe('EXCO_REPORT_APPROVAL_REQUIRED');
   expectStatus(await request(app).post(`${base}/exco-approval`).set('Authorization', `Bearer ${tokens.hro}`)
     .field('excoReference', 'EXCO 51/2026').attach('document', Buffer.from('%PDF-1.4 signed report'), { filename: 'Report.pdf', contentType: 'application/pdf' }), 201);
-  // EXCO's approval settles Bob: rejected and thanked (one notice, stored per channel - counted in-app); none for Ann.
-  expect((await prisma.application.findUnique({ where: { id: apps[1].id } })).status).toBe('Rejected');
-  expect(await prisma.candidateNotification.count({ where: { candidateId: apps[1].candidateId, type: 'ApplicationRejected', channel: 'InApp' } })).toBe(1);
+  // EXCO's approval settles Bob: rejected, his thank-you held until the vacancy is filled or closed (14 Dec 2026); none for Ann.
+  const bobAfter = await prisma.application.findUnique({ where: { id: apps[1].id } });
+  expect(bobAfter.status).toBe('Rejected');
+  expect(bobAfter.regretHeldAt).not.toBeNull();
+  expect(await prisma.candidateNotification.count({ where: { candidateId: apps[1].candidateId, type: 'ApplicationRejected' } })).toBe(0);
   expect(await prisma.candidateNotification.count({ where: { candidateId: apps[0].candidateId, type: 'ApplicationRejected' } })).toBe(0);
   res = await api(tokens.shro).post(`/api/applications/vacancies/${vacancy.id}/merit-list`, {
     applicationIds: [apps[0].id], applicationRankVersions: { [apps[0].id]: 0 }
