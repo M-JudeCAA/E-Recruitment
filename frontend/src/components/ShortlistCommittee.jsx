@@ -13,6 +13,7 @@ import { useReportError } from './ErrorDialog';
 import DirectoryPersonField from './DirectoryPersonField';
 import { searchDirectory } from '../models/directorySearch';
 import ReasonDialog from './ReasonDialog';
+import InfoTip from './InfoTip';
 import { printFromApi } from '../utils/printDocument';
 import { inputStyle, sectionLabel, hintText, chipStyle } from './interviews/formStyles';
 import { BAND_LABELS, CONSENSUS_LABELS, QUALIFIED_BANDS, STAGE_LABELS, PASS_MARK, ratingLabel, sheetPoints, formatPoints } from '../utils/shortlistCommittee';
@@ -39,68 +40,113 @@ function toLocalInput(value) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-// What the weights mean, in words: which essential criteria an applicant can
-// miss and still pass, and which they can't.
+// What the pass mark means for the essential criteria, in words (UAT, 14 Dec
+// 2026: "An applicant must have" - the old line, listing what an applicant
+// "can miss", read as if the requirements were optional). Which criterion is
+// which is shown on its own row ("Must be met" / "Can be offset"), so the
+// line names none of them.
 function MakeUpLine({ rows, sheet }) {
-  const name = (k) => {
-    const i = rows.findIndex((c, idx) => (c.id || `#${idx}`) === k);
-    return rows[i]?.label?.trim() || 'an unnamed criterion';
-  };
-  const list = (keys) => keys.map((k) => `"${name(k)}"`).join(keys.length > 2 ? ', ' : ' or ');
   if (!rows.some((c) => c.kind === 'Essential')) return null;
+  const desirable = rows.some((c) => c.kind === 'Desirable');
+  let text;
+  if (!desirable) {
+    text = `An applicant must have every essential criterion: there are no desirable criteria, so meeting them all (70 points) is the only way to reach the pass mark of ${PASS_MARK}.`;
+  } else if (!sheet.canMiss.length) {
+    text = `An applicant must have every essential criterion: each is worth more than the 30 desirable points, so an applicant without any one of them falls below the pass mark of ${PASS_MARK}.`;
+  } else {
+    text = `An applicant must have the essential criteria: meeting all of them gives 70 points, the pass mark. `
+      + (sheet.mustMeet.length ? 'One marked "Must be met" is worth more than the 30 desirable points, so an applicant without it fails. ' : '')
+      + `One marked "Can be offset" is worth 30 points or less, so an applicant rated Not met on it passes only if their desirable ratings make up its points.`;
+  }
   return (
-    <p style={{ ...hintText, margin: '8px 0 0', padding: '8px 10px', background: 'var(--color-bg-subtle)', borderRadius: 'var(--radius-sm)' }}>
-      {!rows.some((c) => c.kind === 'Desirable')
-        ? 'There are no desirable criteria, so only an applicant who meets every essential criterion reaches the pass mark.'
-        : sheet.canMiss.length
-          ? `An applicant can miss ${list(sheet.canMiss)} and still pass, if their desirable ratings make up that criterion's points.`
-          : 'Every essential criterion is worth more than the 30 desirable points, so each must be met to pass.'}
-      {rows.some((c) => c.kind === 'Desirable') && sheet.mustMeet.length > 0 && ` ${list(sheet.mustMeet)} must be met.`}
-    </p>
+    <p style={{ ...hintText, margin: '8px 0 0', padding: '8px 10px', background: 'var(--color-bg-subtle)', borderRadius: 'var(--radius-sm)' }}>{text}</p>
   );
 }
 
-function CriteriaEditor({ criteria, onSave, saving }) {
+// The weights, strongest first: 5 is the default for a new criterion.
+const WEIGHT_OPTIONS = [[5, '5 - Heavy'], [4, '4'], [3, '3 - Medium'], [2, '2'], [1, '1 - Light']];
+const DEFAULT_WEIGHT = 5;
+const LABEL_MAX = 600;
+
+const columnHead = { ...hintText, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 2 };
+
+export function CriteriaEditor({ criteria, onSave, saving }) {
   const [rows, setRows] = useState(criteria);
   useEffect(() => setRows(criteria), [criteria]);
   const set = (i, patch) => setRows(rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
   const dirty = JSON.stringify(rows) !== JSON.stringify(criteria);
   const sheet = sheetPoints(rows);
+  const hasDesirable = rows.some((c) => c.kind === 'Desirable');
+  const tooLong = rows.some((c) => (c.label || '').trim().length > LABEL_MAX);
 
   return (
     <div style={{ marginBottom: 16 }}>
       <span style={sectionLabel}>Assessment sheet</span>
       <p style={{ ...hintText, marginTop: 0 }}>
         Built from the vacancy's requirements. Essential criteria are rated Met / Not met and share 70 points; desirable criteria are
-        rated 0 (not held) to 5 and share 30. The weight (1-5) sets each criterion's share of its group's points. An applicant passes
-        with {PASS_MARK} points or more, so a missed essential criterion can be made up by desirable points - unless it is worth more
-        than 30. The sheet locks when rating opens.
+        rated 0 (not held) to 5 and share 30. An applicant passes with {PASS_MARK} points or more. The sheet locks when rating opens.
       </p>
-      {rows.map((c, i) => (
-        <div key={c.id || i} style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6, flexWrap: 'wrap' }}>
-          <select aria-label="Kind" value={c.kind} onChange={(e) => set(i, { kind: e.target.value })} style={{ ...inputStyle, width: 120 }}>
-            <option value="Essential">Essential</option>
-            <option value="Desirable">Desirable</option>
-          </select>
-          <input aria-label="Criterion" value={c.label} onChange={(e) => set(i, { label: e.target.value })} style={{ ...inputStyle, flex: '1 1 260px' }} />
-          <select aria-label="Weight" value={c.weight} onChange={(e) => set(i, { weight: Number(e.target.value) })} style={{ ...inputStyle, width: 110, flex: '0 0 110px' }}>
-            {[1, 2, 3, 4, 5].map((w) => <option key={w} value={w}>Weight {w}</option>)}
-          </select>
-          <span style={{ ...hintText, width: 70, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }} title="Points this criterion is worth">
-            {formatPoints(sheet.points[c.id || `#${i}`])} pts
+      {rows.length > 0 && (
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 4, flexWrap: 'wrap' }}>
+          <span style={{ ...columnHead, width: 120 }}>Kind</span>
+          <span style={{ ...columnHead, flex: '1 1 260px' }}>Criterion</span>
+          <span style={{ ...columnHead, width: 130, flex: '0 0 130px' }}>
+            Weight
+            <InfoTip label="About weights">
+              <p>The weight says how much a criterion counts within its group: 5 - Heavy counts five times as much as 1 - Light.</p>
+              <p>Essential criteria share 70 points and desirable ones 30, divided in proportion to their weights. Two essential criteria at
+                5 and one at 1 are worth 31.8, 31.8 and 6.4 points; give them all the same weight and they share the 70 equally.</p>
+              <p>The points each criterion is worth are shown beside it as you change the weights.</p>
+            </InfoTip>
           </span>
-          {sheet.mustMeet.includes(c.id || `#${i}`) && (
-            <span style={{ ...hintText, color: 'var(--color-danger)', fontWeight: 600 }} title="Worth more than the 30 desirable points, so it can never be made up">Must be met</span>
-          )}
-          {c.autoKey && <span style={hintText} title="Raters see the automated check for this criterion">system check</span>}
-          <button type="button" aria-label="Remove criterion" onClick={() => setRows(rows.filter((_, idx) => idx !== i))}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-danger)' }}><Trash2 size={14} /></button>
+          <span style={{ ...columnHead, width: 70, justifyContent: 'flex-end' }}>
+            Points
+            <InfoTip label="About points" align="right">
+              <p>What the criterion adds to an applicant's score (out of 100). An essential criterion earns its points only when the
+                committee agrees it is Met; a desirable one earns its points x the average rating / 5.</p>
+            </InfoTip>
+          </span>
         </div>
-      ))}
+      )}
+      {rows.map((c, i) => {
+        const key = c.id || `#${i}`;
+        const length = (c.label || '').length;
+        return (
+          <div key={key} style={{ marginBottom: 6 }}>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+              <select aria-label="Kind" value={c.kind} onChange={(e) => set(i, { kind: e.target.value })} style={{ ...inputStyle, width: 120 }}>
+                <option value="Essential">Essential</option>
+                <option value="Desirable">Desirable</option>
+              </select>
+              <input aria-label="Criterion" value={c.label} maxLength={LABEL_MAX} onChange={(e) => set(i, { label: e.target.value })} style={{ ...inputStyle, flex: '1 1 260px' }} />
+              <select aria-label="Weight" value={c.weight} onChange={(e) => set(i, { weight: Number(e.target.value) })} style={{ ...inputStyle, width: 130, flex: '0 0 130px' }}>
+                {WEIGHT_OPTIONS.map(([w, text]) => <option key={w} value={w}>{text}</option>)}
+              </select>
+              <span style={{ ...hintText, width: 70, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                {formatPoints(sheet.points[key])} pts
+              </span>
+              {c.kind === 'Essential' && hasDesirable && sheet.mustMeet.includes(key) && (
+                <span style={{ ...hintText, color: 'var(--color-danger)', fontWeight: 600 }} title="Worth more than the 30 desirable points, so an applicant without it fails">Must be met</span>
+              )}
+              {c.kind === 'Essential' && hasDesirable && sheet.canMiss.includes(key) && (
+                <span style={hintText} title="Worth 30 points or less: desirable points can make it up">Can be offset</span>
+              )}
+              {c.autoKey && <span style={hintText} title="Raters see the automated check for this criterion">system check</span>}
+              <button type="button" aria-label="Remove criterion" onClick={() => setRows(rows.filter((_, idx) => idx !== i))}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-danger)' }}><Trash2 size={14} /></button>
+            </div>
+            {length > LABEL_MAX - 100 && (
+              <span style={{ ...hintText, display: 'block', marginTop: 2, color: length >= LABEL_MAX ? 'var(--color-danger)' : undefined }}>
+                {length} of {LABEL_MAX} characters
+              </span>
+            )}
+          </div>
+        );
+      })}
       <MakeUpLine rows={rows} sheet={sheet} />
       <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-        <Button variant="ghost" onClick={() => setRows([...rows, { kind: 'Essential', label: '', weight: 1 }])}><Plus size={14} /> Add criterion</Button>
-        <Button onClick={() => onSave(rows)} disabled={!dirty} loading={saving} loadingText="Saving...">Save sheet</Button>
+        <Button variant="ghost" onClick={() => setRows([...rows, { kind: 'Essential', label: '', weight: DEFAULT_WEIGHT }])}><Plus size={14} /> Add criterion</Button>
+        <Button onClick={() => onSave(rows)} disabled={!dirty || tooLong} loading={saving} loadingText="Saving...">Save sheet</Button>
       </div>
     </div>
   );

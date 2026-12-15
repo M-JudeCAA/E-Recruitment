@@ -53,7 +53,7 @@ function normalizeCriteria(input) {
   if (input.length > MAX_CRITERIA) throw new AppError(`The score sheet can have at most ${MAX_CRITERIA} criteria`, 400);
   const seen = new Set();
   const criteria = input.map((c) => {
-    const label = String(c?.label || '').trim().slice(0, 300);
+    const label = String(c?.label || '').trim().slice(0, 600);
     if (label.length < 2) throw new AppError('Every criterion needs a name', 400);
     const maxMarks = Number(c?.maxMarks);
     if (!Number.isInteger(maxMarks) || maxMarks < 1 || maxMarks > TOTAL_MARKS) {

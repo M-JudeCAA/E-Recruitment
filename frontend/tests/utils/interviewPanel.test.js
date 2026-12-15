@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { validMark, totalOf, complete, sheetTotal, finalScore, formatScore, groupChanges } from '../../src/utils/interviewPanel';
+import { validMark, totalOf, complete, sheetTotal, overTotalAt, finalScore, formatScore, groupChanges } from '../../src/utils/interviewPanel';
 
 // Mirrors backend services/interviewPanelService.js (tests/interviewPanelService.test.js).
 

@@ -14,7 +14,7 @@ import { useReportError } from './ErrorDialog';
 import { AddMemberForm } from './ShortlistCommittee';
 import { inputStyle, sectionLabel, hintText, chipStyle } from './interviews/formStyles';
 import { printFromApi } from '../utils/printDocument';
-import { sheetTotal, formatScore, finalScore, TOTAL_MARKS, MAX_COMPETENCY_WEIGHT } from '../utils/interviewPanel';
+import { sheetTotal, overTotalAt, formatScore, finalScore, TOTAL_MARKS, MAX_COMPETENCY_WEIGHT } from '../utils/interviewPanel';
 import { showDate } from '../utils/dates';
 
 // HR's side of a vacancy's interview panel (backend interviewPanelController.js,
@@ -35,7 +35,7 @@ const STAGE_TEXT = { Setup: 'Setting up', Scoring: 'Scoring', Closed: 'Closed' }
 const when = (d) => (d ? new Date(d).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Time to be confirmed');
 const cell = { padding: '8px 10px', borderBottom: '1px solid var(--color-border)', textAlign: 'left', verticalAlign: 'top', fontSize: 13 };
 
-function SheetEditor({ criteria, competencyWeight, editable, onSave, busy }) {
+export function SheetEditor({ criteria, competencyWeight, editable, onSave, busy }) {
   const [rows, setRows] = useState(criteria);
   const [weight, setWeight] = useState(String(competencyWeight));
   useEffect(() => { setRows(criteria); setWeight(String(competencyWeight)); }, [criteria, competencyWeight]);
@@ -43,6 +43,7 @@ function SheetEditor({ criteria, competencyWeight, editable, onSave, busy }) {
   const w = Number(weight);
   const weightOk = Number.isInteger(w) && w >= 0 && w <= MAX_COMPETENCY_WEIGHT;
   const set = (i, patch) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const over = editable ? overTotalAt(rows) : null;
   return (
     <div style={{ marginBottom: 16 }}>
       <span style={sectionLabel}>Score sheet</span>
@@ -50,18 +51,32 @@ function SheetEditor({ criteria, competencyWeight, editable, onSave, busy }) {
         Each panelist marks each candidate on these criteria; the marks add up to {TOTAL_MARKS}. A candidate&apos;s oral interview score is the average of
         the panelists&apos; totals. {editable ? 'The sheet locks when scoring opens.' : ''}
       </p>
-      {rows.map((r, i) => (
-        <div key={r.id || i} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6, flexWrap: 'wrap' }}>
-          <input aria-label={`Criterion ${i + 1}`} value={r.label} disabled={!editable} onChange={(e) => set(i, { label: e.target.value })}
-            style={{ ...inputStyle, flex: '1 1 280px', minWidth: 0 }} />
-          <input aria-label={`Marks for criterion ${i + 1}`} type="number" min={1} max={TOTAL_MARKS} value={r.maxMarks} disabled={!editable}
-            onChange={(e) => set(i, { maxMarks: e.target.value === '' ? '' : Number(e.target.value) })} style={{ ...inputStyle, width: 80 }} />
-          <span style={hintText}>marks</span>
-          {editable && rows.length > 1 && (
-            <button type="button" aria-label={`Remove criterion ${i + 1}`} style={{ ...chipStyle(false), color: 'var(--color-danger)' }} onClick={() => setRows(rows.filter((_, j) => j !== i))}><Trash2 size={12} /></button>
-          )}
-        </div>
-      ))}
+      {rows.map((r, i) => {
+        const tooMany = over?.index === i;
+        const messageId = `sheet-over-${i}`;
+        return (
+          <div key={r.id || i} style={{ marginBottom: 6 }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <input aria-label={`Criterion ${i + 1}`} value={r.label} maxLength={600} disabled={!editable} onChange={(e) => set(i, { label: e.target.value })}
+                style={{ ...inputStyle, flex: '1 1 280px', minWidth: 0 }} />
+              <input aria-label={`Marks for criterion ${i + 1}`} type="number" min={1} max={TOTAL_MARKS} value={r.maxMarks} disabled={!editable}
+                aria-invalid={tooMany || undefined} aria-describedby={tooMany ? messageId : undefined}
+                onChange={(e) => set(i, { maxMarks: e.target.value === '' ? '' : Number(e.target.value) })}
+                style={{ ...inputStyle, width: 80, ...(tooMany ? { border: '1px solid var(--color-danger)', boxShadow: '0 0 0 1px var(--color-danger)' } : {}) }} />
+              <span style={hintText}>marks</span>
+              {editable && rows.length > 1 && (
+                <button type="button" aria-label={`Remove criterion ${i + 1}`} style={{ ...chipStyle(false), color: 'var(--color-danger)' }} onClick={() => setRows(rows.filter((_, j) => j !== i))}><Trash2 size={12} /></button>
+              )}
+            </div>
+            {tooMany && (
+              <span id={messageId} aria-live="polite" style={{ display: 'block', marginTop: 3, fontSize: 12.5, color: 'var(--color-danger)' }}>
+                The marks go over {TOTAL_MARKS} here: up to this criterion they add up to {over.total}.
+                {over.allowed > 0 ? ` Give it ${over.allowed} marks or fewer, or lower another criterion.` : ` The criteria above already use all ${TOTAL_MARKS} marks - lower one of them or remove this one.`}
+              </span>
+            )}
+          </div>
+        );
+      })}
       <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', margin: '8px 0' }}>
         {editable && <button type="button" style={chipStyle(false)} onClick={() => setRows([...rows, { label: '', maxMarks: '' }])}><Plus size={12} /> Add criterion</button>}
         <strong style={{ fontSize: 13, color: ok ? 'var(--color-accent)' : 'var(--color-danger)' }}>Total {total} / {TOTAL_MARKS}</strong>
