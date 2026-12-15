@@ -1,6 +1,6 @@
 const {
   defaultCriteria, normalizeCriteria, planAssignments, computeResultsV1: computeResults, computeResults: computeCurrent,
-  sheetPoints, validRating, shortlistFromResults, MET, PARTLY, NOT_MET
+  sheetPoints, validRating, shortlistFromResults, joinAlternatives, MET, PARTLY, NOT_MET
 } = require('../src/services/shortlistCommitteeService');
 
 const E1 = { id: 'e1e1e1', kind: 'Essential', label: 'Degree', weight: 1 };
@@ -208,6 +208,36 @@ describe('criteria', () => {
     expect(out[1].id).toMatch(/^[a-f0-9]{12}$/);
     expect(() => normalizeCriteria([{ kind: 'Desirable', label: 'Masters' }])).toThrow(/Essential/);
     expect(() => normalizeCriteria([{ kind: 'Essential', label: 'Degree', weight: 9 }])).toThrow(/weight/);
+  });
+
+  // UAT, 14 Dec 2026: weight 5 is the heaviest and the default; criteria up to 600 characters.
+  test('a criterion starts at weight 5 and may be up to 600 characters', () => {
+    expect(defaultCriteria({ essentialRequirements: ['Knowledge of ICAO Annex 17'] })[0].weight).toBe(5);
+    expect(normalizeCriteria([{ kind: 'Essential', label: 'Degree' }])[0].weight).toBe(5);
+    expect(normalizeCriteria([{ kind: 'Essential', label: 'x'.repeat(600) }])[0].label).toHaveLength(600);
+    expect(() => normalizeCriteria([{ kind: 'Essential', label: 'x'.repeat(601) }])).toThrow(/3 to 600 characters/);
+  });
+
+  test('alternatives the advert joins with OR make one criterion', () => {
+    const list = defaultCriteria({
+      essentialRequirements: [
+        'A Bachelor\'s degree in Secretarial or Business Studies with at least 8 years relevant experience OR',
+        'A Diploma with at least 15 years relevant experience in a reputable organization.',
+        'Must have a certificate in Customer Care and Public Relations.',
+        'A Degree in Law',
+        'or a Degree in Public Administration'
+      ]
+    });
+    expect(list.map((c) => c.label)).toEqual([
+      'A Bachelor\'s degree in Secretarial or Business Studies with at least 8 years relevant experience OR A Diploma with at least 15 years relevant experience in a reputable organization.',
+      'Must have a certificate in Customer Care and Public Relations.',
+      'A Degree in Law or a Degree in Public Administration'
+    ]);
+  });
+
+  test('an "or" inside a line is not a line ending in OR', () => {
+    expect(joinAlternatives(['Secretarial or Business Studies', 'Typing speed 80 w.p.m.'])).toEqual(['Secretarial or Business Studies', 'Typing speed 80 w.p.m.']);
+    expect(joinAlternatives(['A Diploma OR;', '', 'A Certificate'])).toEqual(['A Diploma OR; A Certificate']);
   });
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { validMark, totalOf, complete, sheetTotal, finalScore, formatScore, groupChanges } from '../../src/utils/interviewPanel';
+import { validMark, totalOf, complete, sheetTotal, overTotalAt, finalScore, formatScore, groupChanges } from '../../src/utils/interviewPanel';
 
 // Mirrors backend services/interviewPanelService.js (tests/interviewPanelService.test.js).
 
@@ -24,6 +24,13 @@ describe('interview score sheet', () => {
   test('the sheet must add up to 100', () => {
     expect(sheetTotal(SHEET)).toEqual({ total: 100, ok: true });
     expect(sheetTotal([{ maxMarks: 60 }, { maxMarks: 30 }])).toEqual({ total: 90, ok: false });
+  });
+
+  test('finds the criterion where the marks first go over 100', () => {
+    expect(overTotalAt(SHEET)).toBeNull();
+    expect(overTotalAt([{ maxMarks: 60 }, { maxMarks: 30 }])).toBeNull();
+    expect(overTotalAt([{ maxMarks: 60 }, { maxMarks: 30 }, { maxMarks: 20 }, { maxMarks: 5 }])).toEqual({ index: 2, total: 110, allowed: 10 });
+    expect(overTotalAt([{ maxMarks: 100 }, { maxMarks: '' }, { maxMarks: 1 }])).toEqual({ index: 2, total: 101, allowed: 0 });
   });
 
   test('the final score weighs oral and competency', () => {

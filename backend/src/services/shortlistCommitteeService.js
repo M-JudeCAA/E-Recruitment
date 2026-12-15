@@ -55,6 +55,9 @@ const BAND_ORDER = { Unanimous: 1, Majority: 2, Disputed: 3, NotQualified: 4 };
 const BAND_ORDER_V2 = { Passed: 1, Disputed: 2, Failed: 3 };
 const QUALIFIED_BANDS = ['Unanimous', 'Majority', 'Passed'];
 const MAX_CRITERIA = 40;
+const LABEL_MAX = 600; // UAT, 14 Dec 2026 (was 300)
+// A criterion's weight, 1 (light) to 5 (heavy); a new one starts at 5.
+const DEFAULT_WEIGHT = 5;
 const MIN_MEMBERS = 3;
 const MIN_RATERS = 2;
 
@@ -83,6 +86,27 @@ function sameRequirement(autoKey, text, vacancy) {
   return false;
 }
 
+// An advert's alternatives come through as separate lines ("A Bachelor's
+// degree ... with 8 years' experience OR", "A Diploma ... with 15 years'
+// experience"): rated apart, an applicant holding one would be Not met on the
+// other. A line ending in OR, or one starting with it, is joined to its
+// neighbour so the alternatives make one criterion (UAT, 14 Dec 2026).
+const ENDS_WITH_OR = /\bor\s*[,;:.-]*\s*$/i;
+const STARTS_WITH_OR = /^\s*or\b/i;
+
+function joinAlternatives(lines) {
+  const out = [];
+  let joinNext = false;
+  for (const raw of lines) {
+    if (typeof raw !== 'string' || !raw.trim()) continue;
+    const text = raw.trim();
+    if (out.length && (joinNext || STARTS_WITH_OR.test(text))) out[out.length - 1] = `${out[out.length - 1]} ${text}`;
+    else out.push(text);
+    joinNext = ENDS_WITH_OR.test(text);
+  }
+  return out;
+}
+
 /**
  * The assessment sheet a new exercise starts from, built from the vacancy's
  * own person specification. autoKey links a criterion to the matching
@@ -92,7 +116,7 @@ function sameRequirement(autoKey, text, vacancy) {
  */
 function defaultCriteria(vacancy) {
   const list = [];
-  const add = (kind, label, extra = {}) => list.push({ id: newId(), kind, label, weight: 1, ...extra });
+  const add = (kind, label, extra = {}) => list.push({ id: newId(), kind, label, weight: DEFAULT_WEIGHT, ...extra });
 
   if (vacancy.minimumEducationLevel) {
     add('Essential', `Minimum qualification: ${EDUCATION_LABELS[vacancy.minimumEducationLevel] || vacancy.minimumEducationLevel}`
@@ -110,7 +134,7 @@ function defaultCriteria(vacancy) {
   for (const g of asList(vacancy.requiredExamGrades)) {
     add('Essential', `${g.level === 'OLevel' ? 'O-Level' : 'A-Level'} ${g.subject}: ${g.minGrade} or better`, { autoKey: `examGrade-${g.id}` });
   }
-  for (const text of asList(vacancy.essentialRequirements)) {
+  for (const text of joinAlternatives(asList(vacancy.essentialRequirements))) {
     if (typeof text !== 'string' || !text.trim()) continue;
     if (hasAgeLimit && AGE_WORDING.test(text) && !/[a-z]{4,}/i.test(text.replace(AGE_WORDING, '').replace(/\b(years?|below|under|above|over|not|more|less|than|and|or|between)\b/gi, ''))) continue;
     // The advert's own words for a requirement the system already checks
@@ -146,8 +170,8 @@ function normalizeCriteria(input) {
     const kind = c?.kind;
     if (!['Essential', 'Desirable'].includes(kind)) throw new AppError(`Criterion ${i + 1}: choose Essential or Desirable`, 400);
     const label = typeof c.label === 'string' ? c.label.trim() : '';
-    if (label.length < 3 || label.length > 300) throw new AppError(`Criterion ${i + 1}: describe it in 3 to 300 characters`, 400);
-    const weight = c.weight == null || c.weight === '' ? 1 : Number(c.weight);
+    if (label.length < 3 || label.length > LABEL_MAX) throw new AppError(`Criterion ${i + 1}: describe it in 3 to ${LABEL_MAX} characters`, 400);
+    const weight = c.weight == null || c.weight === '' ? DEFAULT_WEIGHT : Number(c.weight);
     if (!Number.isInteger(weight) || weight < 1 || weight > 5) throw new AppError(`Criterion ${i + 1}: weight must be a whole number from 1 to 5`, 400);
     let id = typeof c.id === 'string' && /^[a-z0-9]{6,24}$/i.test(c.id) ? c.id : newId();
     if (seen.has(id)) id = newId();
@@ -180,13 +204,13 @@ function validRating(criterion, value, scoring = SCORING) {
 // essentials of 23.33... make 70, not 3 x 23.3 = 69.9. Rounded only to show.
 function exactPoints(criteria) {
   const list = asList(criteria);
-  const total = (kind) => list.filter((c) => c.kind === kind).reduce((s, c) => s + (c.weight || 1), 0);
+  const total = (kind) => list.filter((c) => c.kind === kind).reduce((s, c) => s + (c.weight || DEFAULT_WEIGHT), 0);
   const essentialWeight = total('Essential');
   const desirableWeight = total('Desirable');
   const points = {};
   for (const c of list) {
     const [share, weight] = c.kind === 'Essential' ? [ESSENTIAL_SHARE, essentialWeight] : [DESIRABLE_SHARE, desirableWeight];
-    points[c.id] = weight ? share * (c.weight || 1) / weight : 0;
+    points[c.id] = weight ? share * (c.weight || DEFAULT_WEIGHT) / weight : 0;
   }
   return points;
 }
@@ -445,6 +469,9 @@ function shortlistFromResults(rows, count, positionsRequired = 1) {
 module.exports = {
   NOT_MET, PARTLY, MET, ESSENTIAL_LABELS, BAND_ORDER, BAND_ORDER_V2, QUALIFIED_BANDS, MIN_MEMBERS, MIN_RATERS,
   SCORING, ESSENTIAL_SHARE, DESIRABLE_SHARE, PASS_MARK, DESIRABLE_MAX,
-  defaultCriteria, normalizeCriteria, validRating, sheetPoints, planAssignments, criterionResult, criterionResultV2,
+  defaultCriteria,
+  joinAlternatives,
+  LABEL_MAX,
+  DEFAULT_WEIGHT, normalizeCriteria, validRating, sheetPoints, planAssignments, criterionResult, criterionResultV2,
   computeResults, computeResultsV1, computeResultsV2, shortlistFromResults
 };

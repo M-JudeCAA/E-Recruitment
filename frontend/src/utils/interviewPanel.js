@@ -30,6 +30,23 @@ export function sheetTotal(criteria) {
   return { total, ok: total === TOTAL_MARKS };
 }
 
+/**
+ * Where the score sheet first goes over 100, counting down the list: the row
+ * whose marks take the running total past TOTAL_MARKS, the total there, and
+ * the most that row could have (allowed) - or null while it is 100 or under.
+ * The sheet shows its message on that row (UAT, 14 Dec 2026).
+ */
+export function overTotalAt(criteria) {
+  let before = 0;
+  const list = criteria || [];
+  for (let i = 0; i < list.length; i += 1) {
+    const marks = Number(list[i].maxMarks) || 0;
+    if (before + marks > TOTAL_MARKS) return { index: i, total: before + marks, allowed: TOTAL_MARKS - before };
+    before += marks;
+  }
+  return null;
+}
+
 /** The final score, or null while the competency score is missing. */
 export function finalScore(oral, competency, competencyWeight) {
   if (oral == null) return null;

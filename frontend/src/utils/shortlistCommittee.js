@@ -69,13 +69,13 @@ const round1 = (n) => Math.round(n * 10) / 10;
 export function sheetPoints(criteria) {
   const list = criteria || [];
   const keyOf = (c, i) => c.id || `#${i}`;
-  const total = (kind) => list.filter((c) => c.kind === kind).reduce((s, c) => s + (Number(c.weight) || 1), 0);
+  const total = (kind) => list.filter((c) => c.kind === kind).reduce((s, c) => s + (Number(c.weight) || 5), 0);
   const essentialWeight = total('Essential');
   const desirableWeight = total('Desirable');
   const exact = {};
   list.forEach((c, i) => {
     const [share, weight] = c.kind === 'Essential' ? [ESSENTIAL_SHARE, essentialWeight] : [DESIRABLE_SHARE, desirableWeight];
-    exact[keyOf(c, i)] = weight ? share * (Number(c.weight) || 1) / weight : 0;
+    exact[keyOf(c, i)] = weight ? share * (Number(c.weight) || 5) / weight : 0;
   });
   // Shown to one decimal; the API adds up the exact points, so three essentials of 23.3 still make 70.
   const points = Object.fromEntries(Object.entries(exact).map(([k, p]) => [k, round1(p)]));
