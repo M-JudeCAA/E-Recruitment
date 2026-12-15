@@ -36,6 +36,10 @@ async function linkFor(taskType, taskId) {
       return inboxItem(`vacancy-${taskId}-approveVacancy`, vacancyTab(taskId));
     case 'ShortlistProposed':
       return inboxItem(`vacancy-${taskId}-approveShortlist`, vacancyTab(taskId, 'committee'));
+    case 'ShortlistReadyToSend':
+      return inboxItem(`vacancy-${taskId}-sendShortlist`, vacancyTab(taskId, 'committee'));
+    case 'ShortlistSentToDhra':
+      return vacancyTab(taskId, 'interviews');
     case 'MeritListProposed':
       return inboxItem(`vacancy-${taskId}-approveMerit`, vacancyTab(taskId, 'merit'));
     case 'OfferApproval':

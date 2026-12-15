@@ -92,7 +92,14 @@ const iconButton = {
 function StateBanner({ board }) {
   const fmt = (at) => (at ? showDate(at) : '');
   if (board.state === 'NotStarted') {
-    return <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Clock size={14} /> Not proposed yet</span>;
+    return <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Clock size={14} /> {board.fromExco ? 'Waiting for EXCO’s decision on the interview report' : 'Not proposed yet'}</span>;
+  }
+  if (board.fromExco && board.state === 'Approved') {
+    return (
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--color-accent)' }}>
+        <CheckCircle2 size={14} /> Approved by EXCO’s decision on the interview report{board.approvedBy ? ` - recorded by ${board.approvedBy.name} on ${fmt(board.approvedBy.at)}` : ''}
+      </span>
+    );
   }
   if (board.state === 'Proposed') {
     return (
@@ -152,7 +159,10 @@ export default function MeritListBoard({ vacancy, staffRole, reloadKey, onChange
     return error ? <Alert type="error" message={error} /> : <LoadingState />;
   }
 
-  const editable = canRank && !board.locked;
+  // Where the interview panel scored the interviews, EXCO's decision on its
+  // report is the approved merit list (15 Dec 2026) - nothing is proposed,
+  // reordered or approved here.
+  const editable = canRank && !board.locked && !board.fromExco;
   const rows = staging.map((id) => byId[id]).filter(Boolean);
   const { statuses: computed, holdAboveShortlist } = computeListStatus(rows, vacancy.positionsRequired);
   // Before anything is changed, show what the server holds - a declined
@@ -275,7 +285,7 @@ export default function MeritListBoard({ vacancy, staffRole, reloadKey, onChange
                 )}
               </>
             )}
-            {board.state === 'Proposed' && !dirty && canApprove && (
+            {board.state === 'Proposed' && !dirty && canApprove && !board.fromExco && (
               <Button onClick={approve} loading={busy === 'approve'} loadingText="Approving..." disabled={!!busy}>
                 <CheckCircle2 size={14} /> Approve merit list
               </Button>
@@ -293,7 +303,7 @@ export default function MeritListBoard({ vacancy, staffRole, reloadKey, onChange
             <Clock size={12} />
             {board.waitingFor.step === 'panel'
               ? 'The merit list waits for the interview panel to close and for EXCO\'s decision on its report - the order below is only a preview.'
-              : 'The merit list waits for EXCO\'s decision on the interview report - record it on the Interviews & EXCO tab. The order below is only a preview.'}
+              : 'The merit list is EXCO\'s decision on the interview report - record it on the Interviews & EXCO tab. The order below is the panel\'s proposal.'}
           </div>
         )}
         {/* The reserve list's retention (backend reservePoolService): reserves move up only until then. */}

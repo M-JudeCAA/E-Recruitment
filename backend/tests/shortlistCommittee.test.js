@@ -327,31 +327,46 @@ describe('covering conflicts', () => {
   });
 });
 
-describe('proposing the interview shortlist', () => {
+describe('sending the shortlist to the DHRA (15 Dec 2026)', () => {
   beforeEach(() => {
     prisma.shortlistExercise.findUnique.mockResolvedValue(exercise({ status: 'Closed' }));
+    // passedInPool: everyone the committee passed, still in the pool, in its order.
     prisma.application.findMany.mockResolvedValue([
-      { id: 100, status: 'UnderReview', committeeRank: 1, committeeBand: 'Unanimous' },
-      { id: 101, status: 'UnderReview', committeeRank: 2, committeeBand: 'Majority' },
-      { id: 102, status: 'UnderReview', committeeRank: 2, committeeBand: 'Majority' },
-      { id: 103, status: 'UnderReview', committeeRank: 4, committeeBand: 'NotQualified' }
+      { id: 100, status: 'UnderReview', committeeRank: 1, candidate: { fullName: 'A' } },
+      { id: 101, status: 'UnderReview', committeeRank: 2, candidate: { fullName: 'B' } }
     ]);
+    prisma.application.count.mockResolvedValue(0);
+    prisma.application.updateMany.mockResolvedValue({ count: 1 });
     prisma.application.findUnique.mockResolvedValue({ id: 100, candidate: { candidateType: 'External' } });
   });
 
-  test('takes the top N strictly in committee order, with ties at the cut line', async () => {
+  test('sends everyone the committee passed, in its order, with no number chosen - waiting for EXCO', async () => {
     const res = mockRes();
-    await hr.propose({ ...staff, params, body: { count: 2 } }, res);
-    expect(res.json).toHaveBeenCalledWith({ proposed: 3, applicationIds: [100, 101, 102] });
-    expect(prisma.application.update).toHaveBeenCalledWith({
-      where: { id: 101 }, data: expect.objectContaining({ rank: 2, status: 'ShortlistProposed', shortlistProposedById: 50 })
+    await hr.sendToDhra({ ...staff, params, body: {} }, res);
+    expect(prisma.application.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { vacancyId: 3, committeeBand: 'Passed', status: { in: ['UnderReview', 'ShortlistProposed'] } }
+    }));
+    expect(res.json).toHaveBeenCalledWith({ sent: 2, applicationIds: [100, 101] });
+    expect(prisma.application.updateMany).toHaveBeenCalledWith({
+      where: { id: 101, status: 'UnderReview' },
+      data: expect.objectContaining({ rank: 2, status: 'Shortlisted', shortlistProposedById: 50, shortlistApprovedById: 50 })
     });
   });
 
-  test('never reaches an applicant the committee found not qualified', async () => {
+  test('refuses when nobody passed', async () => {
+    prisma.application.findMany.mockResolvedValue([]);
     const res = mockRes();
-    await hr.propose({ ...staff, params, body: { count: 4 } }, res);
-    expect(res.status).toHaveBeenCalledWith(400);
+    await hr.sendToDhra({ ...staff, params, body: {} }, res);
+    expect(res.status).toHaveBeenCalledWith(422);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'NOBODY_PASSED' }));
+  });
+
+  test('refuses a second send', async () => {
+    prisma.application.count.mockResolvedValue(2);
+    const res = mockRes();
+    await hr.sendToDhra({ ...staff, params, body: {} }, res);
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(prisma.application.updateMany).not.toHaveBeenCalled();
   });
 
   test('HR can no longer rank a committee-run vacancy by hand', async () => {

@@ -70,7 +70,7 @@ test('reports the committee, the criteria, each applicant\'s points and the reco
   expect(html).toMatch(/Ann Strong<\/td><td>Met<\/td><td>4<\/td>/);
   expect(html).toContain('Sec Retary changed their rating of Bob Weak on "Degree in accounting" from Met to Not met: Checked the transcript again');
   expect(html).toContain('The chair (Chair Person) ruled "Degree in accounting" not met for Bob Weak: The degree is in economics');
-  expect(html).toContain('be invited for interview: Ann Strong (rank 1)');
+  expect(html).toMatch(/be invited for interview \(the proposed interview shortlist, for EXCO(&#39;|')s decision\): Ann Strong \(rank 1\)/);
   expect(html).toContain('1 of the 2 applicant(s) assessed scored 70 points or more');
 });
 

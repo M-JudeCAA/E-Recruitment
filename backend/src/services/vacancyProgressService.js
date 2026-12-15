@@ -54,6 +54,27 @@ function step(kind, role, text, short, tab, extra = {}) {
   return { kind, role, who: role ? WHO[role] : extra.who, text, short, tab, excludeStaffIds: [], ...extra };
 }
 
+// After EXCO's decision on the shortlist (15 Dec 2026): the interview panel
+// is set up and approved by the DHRA, then the interviews are booked. A
+// vacancy that booked interviews before this, with no panel, books as before.
+function panelOrSchedule(panel, shortlisted, legacyBooking, lead) {
+  const toBook = `${plural(shortlisted.length, 'shortlisted candidate')} to book once it is approved.`;
+  if (!panel && !legacyBooking) {
+    return step('panelSetup', 'Senior_HR_Officer', `${lead}Set up the interview panel and submit it to the DHRA. ${toBook}`, 'interview panel', 'interviews');
+  }
+  if (panel && panel.nominationStatus === 'Submitted') {
+    return step('approvePanel', null, `The interview panel is waiting for the DHRA’s approval. ${toBook}`, 'panel approval', 'interviews', { who: 'Director HR & Admin' });
+  }
+  if (panel && panel.nominationStatus === 'Returned') {
+    return step('revisePanel', 'Senior_HR_Officer', 'The DHRA returned the interview panel. Change the panelists and submit it again.', 'revise panel', 'interviews');
+  }
+  if (panel && panel.nominationStatus !== 'Approved') {
+    return step('panelSetup', 'Senior_HR_Officer', `${lead}Finish the interview panel and submit it to the DHRA. ${toBook}`, 'interview panel', 'interviews');
+  }
+  return step('scheduleInterviews', 'Senior_HR_Officer',
+    `${lead}Book ${plural(shortlisted.length, 'interview')}.`, 'schedule interviews', 'interviews');
+}
+
 /** Pure: the progress of one vacancy from its facts. Exported for tests. */
 function computeProgress(vacancy, facts = {}, now = new Date()) {
   const apps = facts.applications || [];
@@ -126,6 +147,9 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
     const shortlisted = apps.filter((a) => a.status === 'Shortlisted');
     const awaitingExco = shortlisted.filter((a) => !a.excoApprovalId && !a.hasRounds);
     const proposed = apps.filter((a) => a.status === 'ShortlistProposed');
+    const legacyBooking = apps.some((a) => a.hasRounds);
+    // The committee's passes not yet sent to the DHRA (shortlistCommitteeController.sendToDhra).
+    const passedToSend = apps.filter((a) => a.status === 'UnderReview' && a.committeeBand === 'Passed');
 
     if (offers.length || primaryNoOffer.length || meritApproved) {
       stepIndex = 6;
@@ -176,27 +200,28 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
           `${plural(awaitingExco.length, 'candidate')} on the interview shortlist still need EXCO’s approval. Print the shortlist for EXCO and record EXCO’s decision with the signed minute.`,
           'EXCO approval', 'interviews', EXCO_STEP);
       } else if (shortlisted.length) {
-        next = step('scheduleInterviews', 'Senior_HR_Officer',
-          `${plural(shortlisted.length, 'shortlisted candidate')} still to schedule.`, 'schedule interviews', 'interviews');
+        next = panelOrSchedule(panel, shortlisted, legacyBooking, '');
       } else if (scheduled) {
         next = step('interviewsBooked', null, `${plural(scheduled, 'interview')} booked.`, 'interviews', 'interviews', { who: 'Interview panel' });
       } else if (panel && panel.status === 'Closed' && !panel.excoDocumentUrl) {
         next = step('attachExcoReport', 'HR_Officer',
-          'The interview panel has closed. Print the interview report for EXCO and record EXCO’s decision with the signed minute - the merit list follows it.', 'EXCO decision on the report', 'interviews');
+          'The interview panel has closed. Print the interview report, with its proposed merit list, for EXCO and record EXCO’s decision with the signed minute - that decision is the approved merit list.', 'EXCO decision on the report', 'interviews');
+      } else if (panel && panel.excoDocumentUrl) {
+        next = step('noAppointable', 'HR_Officer',
+          'EXCO’s decision on the interview report leaves nobody to appoint. Close the vacancy, and readvertise it if the post is still needed.', 'close or readvertise', 'overview');
       } else {
         next = step('proposeMerit', 'Senior_HR_Officer',
           'Every interview has a verdict. Rank the candidates on the merit list and propose it.', 'propose merit list', 'merit');
       }
     } else if (awaitingExco.length) {
       stepIndex = 3;
-      stage = { label: 'EXCO approval', tone: 'warn' };
+      stage = { label: 'With the DHRA for EXCO', tone: 'warn' };
       next = step('attachExco', 'HR_Officer',
-        `Print the shortlist for EXCO and record EXCO’s decision with the signed minute (${plural(awaitingExco.length, 'candidate')}).`, 'EXCO approval', 'interviews', EXCO_STEP);
+        `The shortlisting report is with the DHRA to present to EXCO (${plural(awaitingExco.length, 'candidate')} proposed for interview). Record EXCO’s decision with the signed minute.`, 'EXCO decision', 'interviews', EXCO_STEP);
     } else if (shortlisted.length) {
       stepIndex = 4;
       stage = { label: 'Interviews', tone: 'info' };
-      next = step('scheduleInterviews', 'Senior_HR_Officer',
-        `EXCO has approved the interview shortlist. Schedule ${plural(shortlisted.length, 'interview')}.`, 'schedule interviews', 'interviews');
+      next = panelOrSchedule(panel, shortlisted, legacyBooking, 'EXCO approved the interview shortlist. ');
     } else if (proposed.length) {
       stepIndex = 2;
       stage = { label: 'Shortlist for approval', tone: 'warn' };
@@ -226,7 +251,12 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
         next = step('committeeModeration', null, 'The chair is ruling on the disputed criteria before the exercise can close.', 'moderation', 'committee', { who: 'Committee chair' });
       } else {
         stage = { label: 'Committee closed', tone: 'info' };
-        next = step('proposeShortlist', 'Senior_HR_Officer', 'The committee has closed. Propose the interview shortlist from its ranking.', 'propose shortlist', 'committee');
+        next = passedToSend.length
+          ? step('sendShortlist', 'Principal_HR_Officer',
+            `The committee has closed: ${plural(passedToSend.length, 'applicant')} passed. Review the result and send the shortlist to the DHRA to present to EXCO.`,
+            'send to the DHRA', 'committee', { who: 'Principal HR Officer or Manager', since: exercise.closedAt })
+          : step('noneToShortlist', 'HR_Officer',
+            'The committee has closed and nobody it passed is still in the pool. Close the vacancy, and readvertise it if the post is still needed.', 'close or readvertise', 'overview');
       }
     } else if (!apps.length) {
       stepIndex = 1;
@@ -273,7 +303,7 @@ async function loadFacts(vacancyIds, now = new Date()) {
     prisma.application.findMany({
       where: { vacancyId: { in: vacancyIds }, status: { not: 'Draft' } },
       select: {
-        id: true, vacancyId: true, status: true, excoApprovalId: true, shortlistProposedById: true,
+        id: true, vacancyId: true, status: true, excoApprovalId: true, shortlistProposedById: true, committeeBand: true,
         meritStatus: true, meritListStatus: true, meritProposedById: true, meritProposedAt: true,
         candidate: { select: { fullName: true } },
         offer: { select: { id: true, status: true, recommendedById: true, recommendedDate: true, checkedById: true, checkedAt: true, responseDeadline: true } },
@@ -283,7 +313,7 @@ async function loadFacts(vacancyIds, now = new Date()) {
     }),
     prisma.shortlistExercise.findMany({
       where: { vacancyId: { in: vacancyIds } },
-      select: { vacancyId: true, status: true, nominationStatus: true, nominationSubmittedById: true, nominationSubmittedAt: true }
+      select: { vacancyId: true, status: true, closedAt: true, nominationStatus: true, nominationSubmittedById: true, nominationSubmittedAt: true }
     }),
     prisma.interviewRound.findMany({
       // Rounds the interview panel scores aren't recorded by HR.

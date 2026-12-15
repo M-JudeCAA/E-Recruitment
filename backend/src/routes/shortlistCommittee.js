@@ -8,8 +8,8 @@ const router = express.Router();
 
 // HR's side of a vacancy's shortlisting committee. Read by any HR tier;
 // running it is Senior HR Officer+, the same tier as "Review & shortlist
-// candidates". Approving the resulting shortlist stays with Principal HR
-// Officers (POST /api/applications/vacancies/:vacancyId/approve-shortlist).
+// candidates". Its result goes to the DHRA from a Principal HR Officer or
+// Manager (send-to-dhra), and EXCO's decision is the only approval (15 Dec 2026).
 const read = [authenticate, requireStaffRole('HR_Officer')];
 const write = [authenticate, requireStaffRole('Senior_HR_Officer')];
 
@@ -35,6 +35,6 @@ router.post('/vacancies/:vacancyId/assignments', ...write, guardVacancy(vacancyF
 router.put('/vacancies/:vacancyId/acting-chairs', ...write, guardVacancy(vacancyFrom.param('vacancyId')), controller.setActingChair);
 router.post('/vacancies/:vacancyId/moderation', ...write, guardVacancy(vacancyFrom.param('vacancyId')), controller.startModeration);
 router.post('/vacancies/:vacancyId/close', ...write, guardVacancy(vacancyFrom.param('vacancyId')), controller.close);
-router.post('/vacancies/:vacancyId/propose', ...write, guardVacancy(vacancyFrom.param('vacancyId')), controller.propose);
+router.post('/vacancies/:vacancyId/send-to-dhra', authenticate, requireStaffRole('Principal_HR_Officer'), guardVacancy(vacancyFrom.param('vacancyId')), controller.sendToDhra);
 
 module.exports = router;

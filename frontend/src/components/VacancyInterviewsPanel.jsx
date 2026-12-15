@@ -12,10 +12,11 @@ import InterviewPanel from './InterviewPanel';
 import { ROUND_LABELS, hintText } from './interviews/formStyles';
 import { formatDateTime, venueLabel, resultsDue } from '../utils/interviews';
 
-// Step two of selection, for one vacancy: everyone on the approved interview
-// shortlist and where their interview stands - not booked, booked, results
-// to record, or decided - with scheduling and each round's workspace one
-// click away. The Interview Hub remains the cross-vacancy view.
+// Step two of selection, for one vacancy, in order (15 Dec 2026): EXCO's
+// decision on the shortlisting report, then the interview panel (approved by
+// the DHRA), then the bookings - and everyone on the approved interview
+// shortlist with where their interview stands. The Interview Hub remains the
+// cross-vacancy view.
 
 const ROLE_RANK = { HR_Officer: 1, Senior_HR_Officer: 2, Principal_HR_Officer: 3, Manager: 4, Director: 5 };
 const IN_SCOPE = ['Shortlisted', 'InterviewScheduled', 'Interviewed'];
@@ -53,9 +54,12 @@ export default function VacancyInterviewsPanel({ vacancy, applications, staffRol
   // list waits for it to close and for EXCO's decision on its report.
   const [panel, setPanel] = useState(null);
   const panelWaiting = !panel ? ''
-    : panel.status !== 'Closed' ? 'The merit list follows the interview panel: close the panel once everyone is scored, then record EXCO\'s decision on its report.'
-    : !panel.excoDocumentUrl ? 'Every interview has a verdict. Record EXCO\'s decision on the interview report above - the merit list follows it.'
+    : panel.status !== 'Closed' ? 'The merit list follows the interview panel: close the panel once everyone is scored, then record EXCO\'s decision on its report - that decision is the approved merit list.'
+    : !panel.excoDocumentUrl ? 'Every interview has a verdict. Record EXCO\'s decision on the interview report above - that decision is the approved merit list.'
     : '';
+  // Interviews are booked once the DHRA has approved the panel; a vacancy
+  // that booked before that rule, with no panel, books as before.
+  const bookingOpen = panel?.nominationStatus === 'Approved' || (!panel && applications.some((a) => (a.interviewRounds || []).length > 0));
 
   const apps = applications.filter((a) => IN_SCOPE.includes(a.status))
     .map((a) => ({ app: a, stage: stageOf(a) }))
@@ -86,8 +90,11 @@ export default function VacancyInterviewsPanel({ vacancy, applications, staffRol
             <Link to={`/hr/interviews?tab=scorecards&vacancyId=${vacancy.id}`} style={{ fontSize: 13, alignSelf: 'center', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
               Scorecard in Interview Hub <ExternalLink size={12} />
             </Link>
-            {canEdit && apps.some(({ app, stage }) => stage.key === 'unscheduled' && !awaitingExco(app)) && (
+            {canEdit && bookingOpen && apps.some(({ app, stage }) => stage.key === 'unscheduled' && !awaitingExco(app)) && (
               <Button onClick={() => setScheduler(true)}><CalendarPlus size={14} /> Schedule interviews</Button>
+            )}
+            {!bookingOpen && apps.some(({ app, stage }) => stage.key === 'unscheduled' && !awaitingExco(app)) && (
+              <span style={{ ...hintText, alignSelf: 'center' }}>Interviews are booked once the DHRA has approved the interview panel below.</span>
             )}
           </div>
         </div>
@@ -116,7 +123,7 @@ export default function VacancyInterviewsPanel({ vacancy, applications, staffRol
       <Card style={{ padding: 0, overflow: 'hidden' }}>
         {apps.length === 0 && (
           <p style={{ margin: 0, padding: 16, color: 'var(--color-text-muted)' }}>
-            Nobody is on an approved interview shortlist yet. Propose and approve one on the Shortlist step first.
+            Nobody is on an interview shortlist EXCO has approved yet. The committee's result goes to the DHRA from the Committee tab, and EXCO's decision is recorded above.
           </p>
         )}
         {apps.map(({ app, stage }, i) => {

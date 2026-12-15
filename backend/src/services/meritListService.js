@@ -17,7 +17,10 @@ const reservePool = require('./reservePoolService');
 //      Reserve, promoted in merit order when a Primary declines their offer
 //      (workflowService.handleOfferDeclined). Proposed by a
 //      Senior_HR_Officer+, approved by a Principal_HR_Officer+ who didn't
-//      propose it.
+//      propose it - for interviews scored on paper. Where the interview
+//      panel scored them (15 Dec 2026), the interview report carries the
+//      proposed merit list and EXCO's decision on it IS the approved list
+//      (setFromExco); propose and approve are refused there.
 //
 // A "Hold" verdict means "appointable, but not first choice": such a
 // candidate may sit on the list, but only in Reserve and only below every
@@ -168,7 +171,7 @@ async function getBoard(vacancyId) {
   const lastApproval = latest(onList.filter((a) => a.meritStatus === 'Approved'), 'meritApprovedAt');
   const locked = applications.some((a) => a.offer && ACTIVE_OFFER_STATUSES.includes(a.offer.status));
   const excoOrder = await excoOrderFor(vacancyId);
-  const gate = state === 'NotStarted' ? await panelGate(vacancyId) : null;
+  const gate = await panelGate(vacancyId);
   // The reserve list's retention (reservePoolService): reserves can be moved
   // up only until then.
   const reservePoolMonths = await reservePool.months();
@@ -193,7 +196,10 @@ async function getBoard(vacancyId) {
     excoOrder,
     // The interview panel still to close ('panel') or EXCO's decision on its
     // report still to record ('exco') - proposing is refused until then.
-    waitingFor: gate ? { step: gate.waitingFor, message: gate.message } : null,
+    waitingFor: gate?.waitingFor && state === 'NotStarted' ? { step: gate.waitingFor, message: gate.message } : null,
+    // Set by EXCO's decision on the interview report - nothing to propose
+    // or approve here (15 Dec 2026).
+    fromExco: Boolean(gate),
     suggestedOrder: [...entries.filter((e) => e.status === 'Interviewed'), ...eligible]
       .sort((a, b) => byExco(excoOrder, a) - byExco(excoOrder, b) || compareByResult(a, b)).map((r) => r.applicationId)
   };
@@ -203,14 +209,40 @@ async function getBoard(vacancyId) {
 // follows the panel's report, once EXCO has approved it. What it is still
 // waiting for, or null.
 const PANEL_GATES = {
-  panel: { code: 'PANEL_NOT_CLOSED', message: 'The interview panel is still scoring - close it first, then record EXCO’s decision on its report' },
-  exco: { code: 'EXCO_REPORT_APPROVAL_REQUIRED', message: 'Record EXCO’s decision on the interview report before proposing the merit list' }
+  panel: { code: 'PANEL_NOT_CLOSED', message: 'The interview panel is still scoring - close it, then record EXCO’s decision on its report: that sets the merit list' },
+  exco: { code: 'EXCO_REPORT_APPROVAL_REQUIRED', message: 'The merit list is set by EXCO’s decision on the interview report - record it with the signed minute' },
+  fromExco: { code: 'MERIT_FROM_EXCO', message: 'This merit list was set by EXCO’s decision on the interview report and is not proposed or approved here' }
 };
 async function panelGate(vacancyId) {
   const panel = await prisma.interviewPanel.findUnique({ where: { vacancyId }, select: { status: true, excoDocumentUrl: true } });
   if (panel && panel.status !== 'Closed') return { waitingFor: 'panel', ...PANEL_GATES.panel };
   if (panel && !panel.excoDocumentUrl) return { waitingFor: 'exco', ...PANEL_GATES.exco };
+  if (panel) return { waitingFor: null, ...PANEL_GATES.fromExco };
   return null;
+}
+
+/**
+ * EXCO's decision on the interview report sets the approved merit list
+ * (15 Dec 2026): order = application ids in EXCO's order of appointment
+ * (the panel's, unless EXCO changed it). The first positionsRequired are
+ * Primary, the rest Reserve - all passed the panel, so there is no Hold.
+ * Written inside the caller's transaction (tx); throws CHANGED when someone
+ * is no longer Interviewed.
+ */
+async function setFromExco(tx, order, positionsRequired, approverId, now = new Date()) {
+  for (const [i, id] of order.entries()) {
+    const row = await tx.application.updateMany({
+      where: { id, status: 'Interviewed' },
+      data: {
+        meritRank: i + 1, meritListStatus: i < positionsRequired ? 'Primary' : 'Reserve', meritStatus: 'Approved',
+        meritProposedAt: now, meritProposedById: null, meritApprovedAt: now, meritApprovedById: approverId,
+        rankVersion: { increment: 1 }
+      }
+    });
+    if (row.count === 0) throw Object.assign(new Error('changed'), { code: 'CHANGED' });
+  }
+  const primary = Math.min(order.length, positionsRequired);
+  return { primaryCount: primary, reserveCount: order.length - primary };
 }
 
 // Position in EXCO's order (those it didn't place come after).
@@ -321,6 +353,8 @@ function meritListChanged() {
 // actingForId: the delegator, when the approver got here under a delegation -
 // their authority can't approve a list they proposed.
 async function approve(vacancyId, approverId, seenVersions, actingForId = null) {
+  const gate = await panelGate(vacancyId);
+  if (gate) throw new AppError(gate.message, 409, gate.code);
   const proposed = await prisma.application.findMany({
     where: { vacancyId, meritStatus: 'Proposed' },
     select: { id: true, meritProposedById: true, meritListStatus: true, rankVersion: true }
@@ -386,5 +420,5 @@ async function listPendingApproval() {
 module.exports = {
   ELIGIBLE_VERDICTS, ACTIVE_OFFER_STATUSES, CLEARED_MERIT,
   latestHeldRound, interviewOutcome, ineligibilityReason, assignListStatus,
-  getBoard, propose, approve, listPendingApproval
+  getBoard, propose, approve, listPendingApproval, setFromExco
 };

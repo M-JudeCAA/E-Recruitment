@@ -55,6 +55,11 @@ afterAll(async () => {
 });
 
 async function setUpApprovedPanel() {
+  // The panel follows EXCO's decision on the shortlist (15 Dec 2026).
+  expect(expectStatus(await api(tokens.shro).post(base, {}), 409).body.code).toBe('EXCO_SHORTLIST_DECISION_REQUIRED');
+  await prisma.excoShortlistApproval.create({
+    data: { vacancyId: vacancy.id, documentUrl: '/api/files/exco.pdf', documentName: 'EXCO.pdf', documentHash: 'x'.repeat(64), uploadedById: staff.hro.id }
+  });
   expectStatus(await api(tokens.shro).post(base, {}), 200);
   expectStatus(await api(tokens.shro).patch(base, { criteria: SHEET, competencyWeight: 30 }), 200);
   // Three who score and a secretary, who doesn't (UAT, 14 Dec 2026).
@@ -159,7 +164,7 @@ test('panelists score in the system; closing writes the results; the merit list 
   expect(report.html).toContain('85.6');
   expect(report.html).toContain('Agreed the budgeting answer was weak');
 
-  // The merit list waits for EXCO's signed report.
+  // The merit list is EXCO's decision on the report (15 Dec 2026).
   res = await api(tokens.shro).post(`/api/applications/vacancies/${vacancy.id}/merit-list`, {
     applicationIds: [apps[0].id], applicationRankVersions: { [apps[0].id]: 0 }
   });
@@ -172,8 +177,13 @@ test('panelists score in the system; closing writes the results; the merit list 
   expect(bobAfter.regretHeldAt).not.toBeNull();
   expect(await prisma.candidateNotification.count({ where: { candidateId: apps[1].candidateId, type: 'ApplicationRejected' } })).toBe(0);
   expect(await prisma.candidateNotification.count({ where: { candidateId: apps[0].candidateId, type: 'ApplicationRejected' } })).toBe(0);
+  // Ann is on the approved merit list at once - nothing to propose or approve.
+  const annAfter = await prisma.application.findUnique({ where: { id: apps[0].id } });
+  expect(annAfter).toEqual(expect.objectContaining({ meritRank: 1, meritListStatus: 'Primary', meritStatus: 'Approved' }));
+  const board = expectStatus(await api(tokens.hro).get(`/api/applications/vacancies/${vacancy.id}/merit-list`), 200).body;
+  expect(board).toEqual(expect.objectContaining({ state: 'Approved', fromExco: true }));
   res = await api(tokens.shro).post(`/api/applications/vacancies/${vacancy.id}/merit-list`, {
-    applicationIds: [apps[0].id], applicationRankVersions: { [apps[0].id]: 0 }
+    applicationIds: [apps[0].id], applicationRankVersions: { [apps[0].id]: annAfter.rankVersion }
   });
-  expect(res.status).toBe(200);
+  expect(expectStatus(res, 409).body.code).toBe('MERIT_FROM_EXCO');
 });

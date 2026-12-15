@@ -76,6 +76,23 @@ beforeEach(() => {
   sendMail.mockResolvedValue({ messageId: 'x' });
 });
 
+describe('the panel follows EXCO’s decision on the shortlist (15 Dec 2026)', () => {
+  test('it can\'t be set up before EXCO’s decision is recorded', async () => {
+    prisma.excoShortlistApproval.count.mockResolvedValue(0);
+    const res = await call(hr.create, { user: hro });
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'EXCO_SHORTLIST_DECISION_REQUIRED' }));
+    expect(prisma.interviewPanel.create).not.toHaveBeenCalled();
+  });
+
+  test('it can once EXCO has approved the shortlist', async () => {
+    prisma.excoShortlistApproval.count.mockResolvedValue(1);
+    prisma.interviewPanel.create.mockResolvedValue(panel());
+    await call(hr.create, { user: hro });
+    expect(prisma.interviewPanel.create).toHaveBeenCalled();
+  });
+});
+
 describe('the DHRA approves the panel', () => {
   test('HR submits it and every Director is told', async () => {
     prisma.interviewPanel.findUnique.mockResolvedValue(panel({ status: 'Setup', nominationStatus: 'Draft' }));

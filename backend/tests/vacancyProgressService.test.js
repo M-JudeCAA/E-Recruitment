@@ -46,6 +46,30 @@ describe('computeProgress', () => {
     expect(p.next.kind).toBe('attachExco');
   });
 
+  // 15 Dec 2026: committee -> DHRA/EXCO -> panel -> bookings.
+  test('a closed committee waits for a Principal HR Officer or Manager to send its passes to the DHRA', () => {
+    const p = computeProgress(vacancy(), {
+      exercise: { status: 'Closed', nominationStatus: 'Approved' },
+      applications: [app({ committeeBand: 'Passed' }), app({ committeeBand: 'Failed' })]
+    }, NOW);
+    expect(p.next).toMatchObject({ kind: 'sendShortlist', role: 'Principal_HR_Officer' });
+    expect(p.next.text).toContain('1 applicant passed');
+  });
+
+  test('after EXCO approves the shortlist the interview panel comes before any booking', () => {
+    const shortlisted = [app({ status: 'Shortlisted', excoApprovalId: 9 })];
+    expect(computeProgress(vacancy(), { applications: shortlisted }, NOW).next.kind).toBe('panelSetup');
+    expect(computeProgress(vacancy(), { applications: shortlisted, panel: { status: 'Setup', nominationStatus: 'Submitted' } }, NOW).next)
+      .toMatchObject({ kind: 'approvePanel', role: null });
+    expect(computeProgress(vacancy(), { applications: shortlisted, panel: { status: 'Setup', nominationStatus: 'Returned' } }, NOW).next.kind).toBe('revisePanel');
+    expect(computeProgress(vacancy(), { applications: shortlisted, panel: { status: 'Setup', nominationStatus: 'Approved' } }, NOW).next.kind).toBe('scheduleInterviews');
+  });
+
+  test('a vacancy that booked interviews before the panel rule keeps booking without one', () => {
+    const apps = [app({ status: 'Shortlisted', excoApprovalId: 9 }), app({ status: 'Interviewed', hasRounds: true })];
+    expect(computeProgress(vacancy(), { applications: apps }, NOW).next.kind).toBe('scheduleInterviews');
+  });
+
   test('interviews held without results put recording them first', () => {
     const p = computeProgress(vacancy(), { applications: [app({ status: 'InterviewScheduled' })], resultsDue: 2 }, NOW);
     expect(p.stage.label).toBe('Interviews');

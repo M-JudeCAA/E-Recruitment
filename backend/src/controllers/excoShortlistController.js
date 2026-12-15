@@ -131,7 +131,7 @@ async function attach(req, res) {
     const awaiting = await prisma.application.findMany({ where: awaitingWhere(vacancyId), select: AWAITING_SELECT });
     if (awaiting.length === 0) {
       discard(req.file);
-      return res.status(422).json({ error: 'Nobody on this vacancy is waiting for EXCO approval - approve the interview shortlist first' });
+      return res.status(422).json({ error: 'Nobody on this vacancy is waiting for EXCO’s decision - send the committee’s shortlist to the DHRA first' });
     }
     const base = {
       vacancyId, report: 'Shortlisting', decision: input.decision, excoReference: input.excoReference, decidedOn: input.decidedOn,
@@ -181,7 +181,7 @@ async function attach(req, res) {
       });
       await excoDecisions.announce(vacancy, 'Shortlisting', 'Rejected', input.nextStep === 'EndRecruitment'
         ? 'The recruitment has been ended; the vacancy can be readvertised.'
-        : 'The shortlist is back with HR to propose again.');
+        : 'The shortlist is back with HR to review and send to the DHRA again.');
       broadcastDashboardEvent('ShortlistApproved', { vacancyId, excoRejected: true });
       return res.status(201).json({ decision: 'Rejected', nextStep: input.nextStep });
     }
