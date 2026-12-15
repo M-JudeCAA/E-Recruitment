@@ -20,8 +20,14 @@ const { AppError } = require('../utils/errorResponse');
 // The secretary is administrative (UAT, 14 Dec 2026): named on the panel and
 // the report, but scores nobody. The panel needs MIN_PANELISTS who score.
 //
-// Final score = oral x (100 - competencyWeight)% + competency x competencyWeight%,
-// competency being the assessment score HR enters (0 = oral only). PASS_MARK
+// The final interview can have other assessments besides the oral (15 Dec
+// 2026) - named, e.g. a psychometric test or a practical: [{ id, label,
+// weight }], each a share (%) of the final mark, at most MAX_COMPETENCY_WEIGHT
+// together; the oral has the rest. The secretary (or HR) enters each
+// candidate's mark (0-100) for each, with the signed result sheet.
+// Final score = oral x oral share% + each assessment's mark x its share%
+// (no assessments = oral only). Panels from before had one "competency
+// assessment" (competencyWeight), read as such by assessmentsOf. PASS_MARK
 // or more passes ("Shortlist"); anything less is not successful ("Reject" -
 // decided 8 Dec 2026: no Hold for panel-scored interviews).
 
@@ -31,7 +37,9 @@ const MIN_SCORES = 2;
 const MIN_PANELISTS = 3;
 const MAX_CRITERIA = 15;
 const DEFAULT_COMPETENCY_WEIGHT = 30;
-const MAX_COMPETENCY_WEIGHT = 50;
+const MAX_COMPETENCY_WEIGHT = 50; // the assessments' shares together
+const MAX_ASSESSMENTS = 5;
+const LEGACY_ID = 'competency';
 
 const round1 = (n) => Math.round(n * 10) / 10;
 const newId = () => `c${crypto.randomBytes(4).toString('hex')}`;
@@ -93,25 +101,95 @@ function checkWeight(value) {
   return n;
 }
 
-/** The final score, or null while the competency score is missing. */
-function finalScore(oral, competency, competencyWeight) {
+/** The starting assessments of a new panel: one competency assessment at 30%. */
+const defaultAssessments = () => [{ id: LEGACY_ID, label: 'Competency assessment', weight: DEFAULT_COMPETENCY_WEIGHT }];
+
+/** A panel's assessments besides the oral - from competencyWeight on panels from before. */
+function assessmentsOf(panel) {
+  if (Array.isArray(panel?.assessments)) return panel.assessments;
+  const w = Number(panel?.competencyWeight) || 0;
+  return w > 0 ? [{ id: LEGACY_ID, label: 'Competency assessment', weight: w }] : [];
+}
+
+/** The assessments' shares together (the oral has the rest). */
+const assessmentsShare = (assessments) => (assessments || []).reduce((sum, a) => sum + a.weight, 0);
+
+/** Checks and tidies the assessments from the sheet editor. Throws a 400 AppError. */
+function normalizeAssessments(input) {
+  if (input == null) return [];
+  if (!Array.isArray(input)) throw new AppError('The assessments must be a list', 400);
+  if (input.length > MAX_ASSESSMENTS) throw new AppError(`The final interview can have at most ${MAX_ASSESSMENTS} assessments besides the oral`, 400);
+  const seen = new Set();
+  const names = new Set();
+  const list = input.map((a) => {
+    const label = String(a?.label || '').trim().slice(0, 120);
+    if (label.length < 2) throw new AppError('Every assessment needs a name', 400);
+    if (names.has(label.toLowerCase())) throw new AppError(`"${label}" is listed twice`, 400);
+    names.add(label.toLowerCase());
+    const weight = Number(a?.weight);
+    if (!Number.isInteger(weight) || weight < 1 || weight > MAX_COMPETENCY_WEIGHT) {
+      throw new AppError(`"${label}": its share must be a whole number from 1 to ${MAX_COMPETENCY_WEIGHT}%`, 400);
+    }
+    let id = typeof a?.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(a.id) ? a.id : `a${crypto.randomBytes(4).toString('hex')}`;
+    while (seen.has(id)) id = `a${crypto.randomBytes(4).toString('hex')}`;
+    seen.add(id);
+    return { id, label, weight };
+  });
+  const total = assessmentsShare(list);
+  if (total > MAX_COMPETENCY_WEIGHT) {
+    throw new AppError(`The assessments can count for at most ${MAX_COMPETENCY_WEIGHT}% of the final mark together - they add up to ${total}% now`, 400);
+  }
+  return list;
+}
+
+/**
+ * The marks entered for a round: { [assessmentId]: { mark, sheetUrl,
+ * sheetName, by, at } } - the single competency score of before read as
+ * the 'competency' assessment.
+ */
+function marksOf(round) {
+  const stored = round?.assessmentMarks && typeof round.assessmentMarks === 'object' ? { ...round.assessmentMarks } : {};
+  if (!stored[LEGACY_ID] && round?.competencyScore != null) {
+    stored[LEGACY_ID] = {
+      mark: round.competencyScore, sheetUrl: round.competencySheetUrl || null, sheetName: round.competencySheetName || null, at: round.competencyRecordedAt || null
+    };
+  }
+  return stored;
+}
+
+/** A mark for an assessment: 0 to 100, one decimal. Null when not a valid mark. */
+function readAssessmentMark(value) {
+  const raw = String(value ?? '').trim();
+  const n = Number(raw);
+  if (raw === '' || !Number.isFinite(n) || n < 0 || n > 100) return null;
+  return round1(n);
+}
+
+/**
+ * The final score, or null while an assessment's mark is missing.
+ * marks: { [assessmentId]: number|null }.
+ */
+function finalScore(oral, marks, assessments) {
   if (oral == null) return null;
-  if (!competencyWeight) return round1(oral);
-  if (competency == null) return null;
-  return round1((oral * (100 - competencyWeight) + competency * competencyWeight) / 100);
+  const list = assessments || [];
+  if (list.length === 0) return round1(oral);
+  if (list.some((a) => marks?.[a.id] == null)) return null;
+  const share = assessmentsShare(list);
+  return round1((oral * (100 - share) + list.reduce((sum, a) => sum + marks[a.id] * a.weight, 0)) / 100);
 }
 
 /**
  * One candidate's result from the panel's scores.
  * scores: [{ panelistId, name, submitted, conflict, marks }]
- * round: { competencyScore, panelReviewedAt }
+ * round: { assessmentMarks, panelReviewedAt }
  * scorerCount: how many panelists score this candidate (the secretary
  * doesn't). Returns { scores (with totals), counted, oral, spread, reviewed,
- * panelDone, insufficient, competency, final, outcome }. panelDone: every
+ * panelDone, insufficient, assessmentMarks ({ id: mark|null }),
+ * missingAssessments (labels), final, outcome }. panelDone: every
  * scoring panelist who hasn't stood down has submitted. reviewed: a review
  * confirmed before 14 Dec 2026, kept for the report.
  */
-function resultFor(criteria, competencyWeight, round, scores, scorerCount) {
+function resultFor(criteria, assessments, round, scores, scorerCount) {
   const withTotals = scores.map((s) => ({ ...s, total: totalOf(criteria, s.marks) }));
   const counted = withTotals.filter((s) => s.submitted && !s.conflict);
   const stoodDown = withTotals.filter((s) => s.conflict).length;
@@ -120,8 +198,9 @@ function resultFor(criteria, competencyWeight, round, scores, scorerCount) {
   const spread = totals.length >= 2 ? round1(Math.max(...totals) - Math.min(...totals)) : 0;
   const reviewed = Boolean(round.panelReviewedAt);
   const panelDone = scorerCount != null && counted.length > 0 && counted.length + stoodDown >= scorerCount;
-  const competency = round.competencyScore ?? null;
-  const final = finalScore(oral, competency, competencyWeight);
+  const entered = marksOf(round);
+  const assessmentMarks = Object.fromEntries((assessments || []).map((a) => [a.id, entered[a.id]?.mark ?? null]));
+  const final = finalScore(oral, assessmentMarks, assessments);
   return {
     scores: withTotals,
     counted: counted.length,
@@ -130,7 +209,8 @@ function resultFor(criteria, competencyWeight, round, scores, scorerCount) {
     reviewed,
     panelDone,
     insufficient: counted.length < MIN_SCORES,
-    competency,
+    assessmentMarks,
+    missingAssessments: (assessments || []).filter((a) => assessmentMarks[a.id] == null).map((a) => a.label),
     final,
     outcome: final == null ? null : final >= PASS_MARK ? 'Pass' : 'Fail'
   };
@@ -153,6 +233,7 @@ function rank(rows) {
 const verdictFor = (final) => (final >= PASS_MARK ? 'Shortlist' : 'Reject');
 
 module.exports = {
-  TOTAL_MARKS, PASS_MARK, MIN_SCORES, MIN_PANELISTS, MAX_CRITERIA, DEFAULT_COMPETENCY_WEIGHT, MAX_COMPETENCY_WEIGHT,
-  defaultCriteria, normalizeCriteria, validMark, complete, totalOf, checkWeight, finalScore, resultFor, rank, verdictFor
+  TOTAL_MARKS, PASS_MARK, MIN_SCORES, MIN_PANELISTS, MAX_CRITERIA, DEFAULT_COMPETENCY_WEIGHT, MAX_COMPETENCY_WEIGHT, MAX_ASSESSMENTS,
+  defaultCriteria, normalizeCriteria, validMark, complete, totalOf, checkWeight, finalScore, resultFor, rank, verdictFor,
+  defaultAssessments, assessmentsOf, assessmentsShare, normalizeAssessments, marksOf, readAssessmentMark
 };

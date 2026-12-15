@@ -191,7 +191,7 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
       stage = { label: 'Interviews', tone: 'info' };
       if (panel?.status === 'Scoring' && scheduled) {
         next = step('closePanel', 'Senior_HR_Officer',
-          `The interview panel is scoring ${plural(scheduled, 'candidate')}. Enter the competency scores, then close the panel once everyone is scored.`, 'interview panel', 'interviews');
+          `The interview panel is scoring ${plural(scheduled, 'candidate')}. The secretary enters the assessment marks; close the panel once everyone is scored.`, 'interview panel', 'interviews');
       } else if (resultsDue) {
         next = step('recordResults', 'HR_Officer',
           `${plural(resultsDue, 'interview')} held with no results recorded. Record them from the panel’s signed score sheet.`, 'record results', 'interviews');

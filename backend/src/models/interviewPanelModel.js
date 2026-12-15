@@ -12,7 +12,7 @@ const LIVE_ROUND = { status: { in: ['Scheduled', 'Completed'] } };
 
 const ROUND_SELECT = {
   id: true, applicationId: true, roundNumber: true, scheduledDate: true, durationMinutes: true, status: true,
-  oralScore: true, score: true, recommendation: true, competencyScore: true, competencySheetUrl: true, competencySheetName: true,
+  oralScore: true, score: true, recommendation: true, assessmentMarks: true, competencyScore: true, competencySheetUrl: true, competencySheetName: true,
   competencyRecordedAt: true, panelReviewNote: true, panelReviewedAt: true, panelReviewedBy: true, panelReviewRequiredAt: true, resultsRecordedAt: true,
   application: { select: { id: true, status: true, candidateId: true, candidate: { select: { fullName: true, candidateType: true } } } },
   panelScores: {

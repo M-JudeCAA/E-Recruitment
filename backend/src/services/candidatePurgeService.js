@@ -72,7 +72,7 @@ async function purgeCandidate(candidateId, { reason, requestId = null, performed
       applications: {
         include: {
           documents: true, offer: { select: { status: true } },
-          interviewRounds: { select: { scoreSheetUrl: true, competencySheetUrl: true } }
+          interviewRounds: { select: { id: true, scoreSheetUrl: true, competencySheetUrl: true, assessmentMarks: true } }
         }
       }
     }
@@ -89,7 +89,7 @@ async function purgeCandidate(candidateId, { reason, requestId = null, performed
       a.cvUrl, a.coverLetterUrl, ...a.documents.map((d) => d.fileUrl),
       // The panel's signed score sheets name the candidate; the score and
       // verdict on the round stay.
-      ...a.interviewRounds.flatMap((r) => [r.scoreSheetUrl, r.competencySheetUrl])
+      ...a.interviewRounds.flatMap((r) => [r.scoreSheetUrl, r.competencySheetUrl, ...Object.values(r.assessmentMarks || {}).map((m) => m?.sheetUrl)])
     ])
   ].filter(Boolean);
   const now = new Date();
@@ -129,6 +129,12 @@ async function purgeCandidate(candidateId, { reason, requestId = null, performed
           competencySheetUrl: null, competencySheetName: null, panelReviewNote: null
         }
       });
+      // The assessment marks stay; their signed sheets go.
+      for (const r of candidate.applications.flatMap((a) => a.interviewRounds)) {
+        if (!r.assessmentMarks || !Object.keys(r.assessmentMarks).length) continue;
+        const marks = Object.fromEntries(Object.entries(r.assessmentMarks).map(([id, m]) => [id, { mark: m?.mark ?? null, at: m?.at ?? null }]));
+        await tx.interviewRound.update({ where: { id: r.id }, data: { assessmentMarks: marks } });
+      }
       // What interview panelists wrote about them (their marks stay).
       await tx.interviewScore.updateMany({
         where: { interviewRound: { applicationId: { in: applicationIds } } },

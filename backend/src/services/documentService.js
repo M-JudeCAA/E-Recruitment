@@ -153,6 +153,13 @@ function dateRange(dates) {
   return days.length === 1 ? days[0] : `${days[0]} to ${days[days.length - 1]}`;
 }
 
+// "the oral interview (60%), the psychometric test (20%) and the practical test (20%)".
+function scoreParts(assessments, share) {
+  if (!assessments.length) return 'the oral interview alone (100%)';
+  const parts = [`the oral interview (${100 - share}%)`, ...assessments.map((a) => `the ${/^[A-Z][a-z]/.test(a.label) ? a.label.charAt(0).toLowerCase() + a.label.slice(1) : a.label} (${a.weight}%)`)];
+  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+}
+
 // The oral interview report, from the closed interview panel's scores
 // (interviewPanelController). Each panelist's total is shown beside the
 // oral, competency and final scores, ranked; the recommendations follow
@@ -200,11 +207,13 @@ async function interviewReport(vacancyId) {
   const criteriaTable = '<table><thead><tr><th>#</th><th>Criterion</th><th>Marks</th></tr></thead><tbody>'
     + criteria.map((c, i) => `<tr><td>${i + 1}</td><td>${e(c.label)}</td><td>${c.maxMarks}</td></tr>`).join('')
     + `<tr><td></td><td><strong>Total</strong></td><td><strong>${panelRules.TOTAL_MARKS}</strong></td></tr></tbody></table>`;
-  const withCompetency = panel.competencyWeight > 0;
+  // The final interview's other assessments, a column each (15 Dec 2026).
+  const assessments = panelRules.assessmentsOf(panel);
+  const share = panelRules.assessmentsShare(assessments);
   // A column for each panelist who scores - not the secretary (UAT, 14 Dec
   // 2026), unless they scored before then.
   const scorers = panel.panelists.filter((p) => !p.isSecretary || rounds.some((r) => (r.panelScores || []).some((s) => s.panelistId === p.id)));
-  const head = ['Rank', 'Candidate', ...scorers.map((p) => e(p.name)), 'Oral (average)', ...(withCompetency ? ['Competency'] : []), 'Final score', 'Remark'];
+  const head = ['Rank', 'Candidate', ...scorers.map((p) => e(p.name)), `Oral (average, ${100 - share}%)`, ...assessments.map((a) => `${e(a.label)} (${a.weight}%)`), 'Final score', 'Remark'];
   const totalBy = (r, p) => {
     const sc = r.panelScores.find((x) => x.panelistId === p.id);
     if (!sc) return '-';
@@ -219,7 +228,7 @@ async function interviewReport(vacancyId) {
       }
       const remark = r.score == null ? '-' : r.score >= panelRules.PASS_MARK ? 'Passed' : 'Not successful';
       return `<tr><td>${rankOf.get(r.id) ?? '-'}</td><td>${e(name(r))}</td>${scorers.map((p) => `<td>${totalBy(r, p)}</td>`).join('')}`
-        + `<td>${fmt(r.oralScore)}</td>${withCompetency ? `<td>${fmt(r.competencyScore)}</td>` : ''}<td><strong>${fmt(r.score)}</strong></td><td>${remark}</td></tr>`;
+        + `<td>${fmt(r.oralScore)}</td>${assessments.map((a) => `<td>${fmt(panelRules.marksOf(r)[a.id]?.mark)}</td>`).join('')}<td><strong>${fmt(r.score)}</strong></td><td>${remark}</td></tr>`;
     }).join('')
     + '</tbody></table>';
 
@@ -288,7 +297,7 @@ async function interviewReport(vacancyId) {
       excoShortlistApproval: excoShortlist ? `on ${longDate(excoShortlist.approvedOn || excoShortlist.uploadedAt)}${excoShortlist.excoReference ? ` (${excoShortlist.excoReference})` : ''}` : 'as recorded',
       interviewDates: dateRange(rounds.map((r) => r.scheduledDate)), venue: venues.join('; ') || 'UCAA Head Office',
       invited, attended: held.length, attendanceRate: invited ? Math.round((held.length / invited) * 100) : 0,
-      oralWeight: 100 - panel.competencyWeight, competencyWeight: panel.competencyWeight, passMark: panelRules.PASS_MARK,
+      oralWeight: 100 - share, competencyWeight: share, finalScoreParts: scoreParts(assessments, share), passMark: panelRules.PASS_MARK,
       panelTable, criteriaTable, scoresTable, analysis: analysis.join(''), reviewNotes, recommendations, signatureTable
     }, `Oral interview report - ${vacancy.jobRef}`)),
     vacancyId, applicationId: null, candidateIds: rounds.map((r) => r.application.candidateId)
@@ -416,7 +425,7 @@ const SAMPLE = {
   shortlistTable: '<table><thead><tr><th>#</th><th>Candidate</th></tr></thead><tbody><tr><td>1</td><td>Jane Achieng</td></tr></tbody></table>',
   directorate: 'Air Navigation Services', postingType: 'externally', closingDate: longDate(Date.now() - 30 * 86400000),
   shortlistingDates: 'from 2 to 5 December 2026', excoShortlistApproval: 'on 9 December 2026 (EXCO 45/2026)', interviewDates: '15 December 2026',
-  venue: 'Board Room, UCAA Head Office', invited: 8, attended: 8, attendanceRate: 100, oralWeight: 70, competencyWeight: 30, passMark: 70,
+  venue: 'Board Room, UCAA Head Office', invited: 8, attended: 8, attendanceRate: 100, oralWeight: 60, competencyWeight: 40, finalScoreParts: 'the oral interview (60%), the psychometric test (20%) and the practical test (20%)', passMark: 70,
   panelTable: '<table><thead><tr><th>#</th><th>Name</th><th>Title</th><th>Role</th></tr></thead><tbody><tr><td>1</td><td>John Okello</td><td>Director ANS</td><td>Chairperson</td></tr></tbody></table>',
   criteriaTable: '<table><thead><tr><th>#</th><th>Criterion</th><th>Marks</th></tr></thead><tbody><tr><td>1</td><td>Technical knowledge</td><td>30</td></tr></tbody></table>',
   scoresTable: '<table><thead><tr><th>Rank</th><th>Candidate</th><th>Final score</th></tr></thead><tbody><tr><td>1</td><td>Jane Achieng</td><td>81.5</td></tr></tbody></table>',

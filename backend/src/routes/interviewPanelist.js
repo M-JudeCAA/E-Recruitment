@@ -1,6 +1,7 @@
 const express = require('express');
 const controller = require('../controllers/interviewPanelistController');
 const { panelLimiters, panelCodeLimiters } = require('../middleware/rateLimit');
+const { uploadSupportingDocument } = require('../middleware/upload');
 
 const router = express.Router();
 
@@ -18,6 +19,8 @@ router.put('/:token/candidates/:roundId/marks', controller.saveMarks);
 router.post('/:token/candidates/:roundId/submit', controller.submit);
 router.post('/:token/candidates/:roundId/conflict', controller.declareConflict);
 router.put('/:token/candidates/:roundId/revise', controller.revise);
+// The secretary enters the marks of the final interview's other assessments, with the signed sheet (15 Dec 2026).
+router.put('/:token/candidates/:roundId/assessments/:assessmentId', uploadSupportingDocument.single('sheet'), controller.enterMark);
 // The chair or the secretary closes the panel once every candidate is scored (UAT, 14 Dec 2026).
 router.post('/:token/close', controller.close);
 // Before scoring (UAT, 14 Dec 2026): the secretary edits and locks the score sheet, the chair opens scoring.
