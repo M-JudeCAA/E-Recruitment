@@ -9,11 +9,12 @@ import InterviewScheduler from './interviews/InterviewScheduler';
 import InterviewRoundPanel from './interviews/InterviewRoundPanel';
 import ExcoShortlistPanel from './ExcoShortlistPanel';
 import InterviewPanel from './InterviewPanel';
+import SelectionStages from './SelectionStages';
 import { ROUND_LABELS, hintText } from './interviews/formStyles';
 import { formatDateTime, venueLabel, resultsDue } from '../utils/interviews';
 
 // Step two of selection, for one vacancy, in order (15 Dec 2026): EXCO's
-// decision on the shortlisting report, then the interview panel (approved by
+// decision on the shortlisting report, any cut-off stages, then the interview panel (approved by
 // the DHRA), then the bookings - and everyone on the approved interview
 // shortlist with where their interview stands. The Interview Hub remains the
 // cross-vacancy view.
@@ -101,6 +102,9 @@ export default function VacancyInterviewsPanel({ vacancy, applications, staffRol
       </Card>
 
       <ExcoShortlistPanel vacancyId={vacancy.id} staffRole={staffRole} onChanged={onUpdated} />
+
+      {/* Cut-off stages between EXCO's approval and the interviews (15 Dec 2026). */}
+      <SelectionStages vacancy={vacancy} staffRole={staffRole} onChanged={onUpdated} />
 
       {/* Interviews scored in the system by the vacancy's panel (UAT, 8 Dec 2026). */}
       <InterviewPanel vacancy={vacancy} staffRole={staffRole} onChanged={onUpdated} onPanel={setPanel} />

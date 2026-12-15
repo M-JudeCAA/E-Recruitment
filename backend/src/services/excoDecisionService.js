@@ -26,10 +26,11 @@ const { notifyCandidate } = require('./candidateNotificationService');
 const OUTCOMES = ['Approved', 'ApprovedWithChanges', 'Rejected'];
 const NEXT_STEPS = {
   Shortlisting: ['ReviseShortlist', 'EndRecruitment'],
-  Interview: ['ReopenPanel', 'EndRecruitment']
+  Interview: ['ReopenPanel', 'EndRecruitment'],
+  Stage: ['ReopenStage', 'EndRecruitment'] // a cut-off stage's report (15 Dec 2026)
 };
 const OUTCOME_WORDS = { Approved: 'approved', ApprovedWithChanges: 'approved with changes', Rejected: 'rejected' };
-const REPORT_WORDS = { Shortlisting: 'shortlisting report', Interview: 'interview report' };
+const REPORT_WORDS = { Shortlisting: 'shortlisting report', Interview: 'interview report', Stage: 'cut-off stage report' };
 const MIN_REASON = 10;
 
 // What My applications shows for it (the rejection reason is shown there).

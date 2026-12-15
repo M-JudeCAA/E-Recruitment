@@ -120,6 +120,17 @@ describe('schedule', () => {
     expect(prisma.interviewRound.create).not.toHaveBeenCalled();
   });
 
+  test('booking waits for every cut-off stage to have EXCO’s decision (15 Dec 2026)', async () => {
+    prisma.application.findUnique.mockResolvedValue({ ...schedulable, vacancyId: 3, candidate: { fullName: 'Jane Doe' } });
+    prisma.interviewRound.count.mockResolvedValue(0);
+    prisma.selectionStage.findFirst.mockResolvedValueOnce({ name: 'Medical' });
+    const res = mockRes();
+    await interviewController.schedule({ params: { applicationId: '1' }, body: { scheduledDate: '2030-10-01T07:00:00Z' }, user: { id: 9 } }, res);
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json.mock.calls[0][0]).toEqual(expect.objectContaining({ code: 'STAGES_NOT_DECIDED', error: expect.stringMatching(/Medical/) }));
+    expect(prisma.interviewRound.create).not.toHaveBeenCalled();
+  });
+
   test('a later round (or one booked before the EXCO step existed) does not need it again', async () => {
     prisma.application.findUnique.mockResolvedValue({ ...schedulable, status: 'Interviewed', excoApprovalId: null });
     prisma.interviewRound.count.mockResolvedValue(1);

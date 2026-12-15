@@ -21,6 +21,7 @@ router.get('/interviews/:interviewId/invitation', ...read, guardVacancy(vacancyF
 router.get('/applications/:applicationId/regret-letter', ...read, guardVacancy(vacancyFrom.application('applicationId')), controller.regretLetter);
 router.get('/vacancies/:id/exco-shortlist', ...read, guardVacancy(vacancyFrom.param('id')), controller.excoShortlist);
 router.get('/vacancies/:id/interview-report', ...read, guardVacancy(vacancyFrom.param('id')), controller.interviewReport);
+router.get('/stages/:stageId/report', ...read, guardVacancy(vacancyFrom.selectionStage('stageId')), controller.stageReport);
 router.get('/vacancies/:id/shortlisting-report', ...read, guardVacancy(vacancyFrom.param('id')), controller.shortlistingReport);
 
 module.exports = router;
