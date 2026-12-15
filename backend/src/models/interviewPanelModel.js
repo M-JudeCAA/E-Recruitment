@@ -74,7 +74,6 @@ module.exports = {
   countRounds: (panelId) => prisma.interviewRound.count({ where: { panelId, ...LIVE_ROUND } }),
   updateRound: (id, data) => prisma.interviewRound.update({ where: { id }, data }),
   // The panel's review starts once - the first time is kept.
-  startReview: (id, at) => prisma.interviewRound.updateMany({ where: { id, panelReviewRequiredAt: null }, data: { panelReviewRequiredAt: at } }),
 
   // --- scores ---
   findScore: (panelistId, interviewRoundId) => prisma.interviewScore.findUnique({

@@ -15,6 +15,8 @@ import Pagination, { usePagination } from '../components/Pagination';
 import { Chips } from '../components/workspace/ui';
 import { Profile, AdvertPane, CodeSignIn, MicrosoftSignIn } from '../components/panel/PanelShared';
 import { showDateTime } from '../utils/dates';
+import { CriteriaEditor } from '../components/ShortlistCommittee';
+import SheetLock from '../components/SheetLock';
 
 // Public page - a shortlisting committee member's private link (no account;
 // committee members are never HR staff). They rate each applicant assigned
@@ -371,6 +373,126 @@ function CommitteeScores({ token, scoring }) {
 
 const ADVERT_KEY = 'committee.advertShown';
 
+const numberInput = { width: 90, padding: '6px 8px', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontSize: 14, display: 'block' };
+
+// Before rating (UAT, 14 Dec 2026): the secretary - the chair when there is
+// none - prepares the assessment sheet and locks it; the chair then opens
+// rating. HR can do both too.
+function CommitteeSetup({ token, ctx, onUpdated }) {
+  const confirm = useConfirm();
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const s = ctx.setup;
+  const base = `/api/shortlist-panel/${token}`;
+  const editable = s.canEditSheet && !s.sheetLockedAt;
+  const act = async (work, done) => {
+    setError(''); setMessage(''); setBusy(true);
+    try {
+      const res = await work();
+      if (res.data?.stage) onUpdated(res.data);
+      if (done) setMessage(typeof done === 'function' ? done(res.data) : done);
+    } catch (err) {
+      setError(err.response?.data?.error || 'That did not work');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const open = async () => {
+    if (!(await confirm('Open rating? Applicants are given out, and every member is emailed their private link.', { title: 'Open rating', confirmLabel: 'Open rating' }))) return;
+    await act(() => client.post(`${base}/open`), (d) => d.message);
+    onUpdated(null);
+  };
+  const setting = (field, label, min, max) => (
+    <label style={muted}>{label}
+      {editable
+        ? <input type="number" min={min} max={max} defaultValue={s[field]} style={numberInput}
+          onBlur={(e) => Number(e.target.value) !== s[field] && act(() => client.patch(`${base}/sheet`, { [field]: Number(e.target.value) }), 'Saved.')} />
+        : <strong style={{ display: 'block', fontSize: 14, color: 'var(--color-text)' }}>{s[field]}</strong>}
+    </label>
+  );
+  return (
+    <Card>
+      <Alert type="error" message={error} />
+      <Alert type="success" message={message} />
+      <p style={{ ...muted, marginTop: 0 }}>
+        {s.canEditSheet
+          ? 'Check the assessment sheet - the criteria, their weights and how many members rate each applicant - make any changes, and lock it.'
+          : 'The secretary prepares the assessment sheet and locks it.'}
+        {ctx.isChair ? ' Once it is locked and the application deadline has passed, you open rating here.' : ' The chair then opens rating.'}
+      </p>
+      <CriteriaEditor criteria={ctx.criteria} readOnly={!editable} saving={busy}
+        onSave={(criteria) => act(() => client.patch(`${base}/sheet`, { criteria }), 'Assessment sheet saved.')} />
+      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginBottom: 16 }}>
+        {setting('ratersPerApplicant', 'Members rating each applicant', 3, 15)}
+        {setting('calibrationCount', 'Calibration set (rated by everyone)', 0, 50)}
+      </div>
+      <SheetLock lockedAt={s.sheetLockedAt} lockedBy={s.sheetLockedBy} noun="assessment sheet" busy={busy}
+        onLock={s.canEditSheet ? () => act(() => client.post(`${base}/sheet/lock`), 'Assessment sheet locked.') : null}
+        onUnlock={s.canEditSheet ? () => act(() => client.delete(`${base}/sheet/lock`), 'Assessment sheet unlocked.') : null} />
+      {s.canOpen && (
+        <div>
+          <Button onClick={open} loading={busy} disabled={s.openProblems.length > 0}>Open rating</Button>
+          {s.openProblems.map((p) => <span key={p} style={{ ...muted, marginLeft: 8 }}>{p}</span>)}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+// The chair and the secretary follow the committee's rating; the chair
+// starts the joint review, and either closes the exercise (UAT, 14 Dec 2026).
+function CommitteeSteps({ token, ctx, onChanged, onClosed }) {
+  const confirm = useConfirm();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const base = `/api/shortlist-panel/${token}`;
+  const act = async (work) => {
+    setError(''); setBusy(true);
+    try {
+      return await work();
+    } catch (err) {
+      setError(err.response?.data?.error || 'That did not work');
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const startReview = async () => {
+    if (!(await confirm('Close rating and start the joint review? Every member then sees the scores and the items the committee disagreed on.', { title: 'Start the joint review', confirmLabel: 'Start the joint review' }))) return;
+    if (await act(() => client.post(`${base}/moderation`))) onChanged();
+  };
+  const close = async () => {
+    if (!(await confirm('Close the exercise? The committee\'s ranking becomes final, and HR prints the shortlisting report for signature.', { title: 'Close the exercise', confirmLabel: 'Close the exercise' }))) return;
+    const res = await act(() => client.post(`${base}/close`));
+    if (res) onClosed(res.data?.message || 'The shortlisting exercise is closed.');
+  };
+  const progress = ctx.progress || [];
+  return (
+    <Card style={{ marginBottom: 16 }}>
+      <h3 style={{ marginTop: 0 }}>The committee&apos;s progress</h3>
+      <Alert type="error" message={error} />
+      <ul style={{ margin: '0 0 12px', paddingLeft: 18, fontSize: 14 }}>
+        {progress.map((p) => (
+          <li key={p.name}>{p.name}{p.isChair ? ' (chair)' : ''}: {p.submitted ? 'submitted' : 'not submitted yet'} · {p.assigned} applicant{p.assigned === 1 ? '' : 's'}</li>
+        ))}
+      </ul>
+      {ctx.moderation?.allowed && (
+        <div>
+          <Button onClick={startReview} loading={busy} disabled={ctx.moderation.pending.length > 0}>Close rating and start the joint review</Button>
+          {ctx.moderation.pending.length > 0 && <span style={{ ...muted, marginLeft: 8 }}>Still to submit: {ctx.moderation.pending.join(', ')}. Ask them to submit, or ask HR to close rating.</span>}
+        </div>
+      )}
+      {ctx.close?.allowed && (
+        <div>
+          <Button onClick={close} loading={busy} disabled={ctx.close.disputed.length > 0}>Close the exercise</Button>
+          {ctx.close.disputed.length > 0 && <span style={{ ...muted, marginLeft: 8 }}>The chair still has to settle: {ctx.close.disputed.join(', ')}.</span>}
+        </div>
+      )}
+    </Card>
+  );
+}
+
 export default function ShortlistPanelAccess() {
   const { token } = useParams();
   const confirm = useConfirm();
@@ -390,6 +512,7 @@ export default function ShortlistPanelAccess() {
   const [navIds, setNavIds] = useState([]);
   const [advert, setAdvert] = useState(null);
   const [advertError, setAdvertError] = useState('');
+  const [closedMessage, setClosedMessage] = useState('');
   const [showAdvert, setShowAdvert] = useState(() => {
     try { return localStorage.getItem(ADVERT_KEY) !== 'no'; } catch { return true; }
   });
@@ -444,6 +567,7 @@ export default function ShortlistPanelAccess() {
 
   const wide = Boolean(openId && showAdvert && !['disputes', 'advert', 'scores'].includes(tab));
   const wrap = (children) => <div style={{ maxWidth: wide ? 1440 : 1000, margin: '0 auto' }}>{children}</div>;
+  if (closedMessage) return wrap(<><PageHeader title="Shortlisting" /><Alert type="success" message={closedMessage} /></>);
   if (signIn?.method === 'microsoft') return <MicrosoftSignIn apiBase={`/api/shortlist-panel/${token}`} info={signIn} onSignedIn={load} />;
   if (signIn) return <CodeSignIn apiBase={`/api/shortlist-panel/${token}`} info={signIn} onSignedIn={load} />;
   if (error && !ctx) return wrap(<><PageHeader title="Shortlisting" /><Alert type="error" message={error} /></>);
@@ -460,6 +584,16 @@ export default function ShortlistPanelAccess() {
     ...(count('calibration') ? [{ key: 'calibration', label: 'Calibration', count: count('calibration') }] : [])
   ];
   const readOnly = ctx.stage !== 'Rating' || Boolean(ctx.submittedAt);
+  const roleText = ctx.isChair ? ', you chair this committee' : ctx.isSecretary ? ', you are the committee secretary' : '';
+  if (ctx.stage === 'Setup') {
+    return wrap(
+      <>
+        <PageHeader title={`Shortlisting - ${ctx.vacancy.jobRef} ${ctx.vacancy.title}`} subtitle={`Hi ${ctx.name}${roleText}. Rating hasn't opened yet.`}
+          actions={<Button variant="ghost" onClick={signOut}><LogOut size={14} /> Sign out</Button>} />
+        <CommitteeSetup token={token} ctx={ctx} onUpdated={(next) => (next ? setCtx(next) : load())} />
+      </>
+    );
+  }
 
   const submit = async () => {
     if (!(await confirm('Submit your ratings? You won\'t be able to change them afterwards.', { title: 'Submit ratings', confirmLabel: 'Submit' }))) return;
@@ -480,7 +614,7 @@ export default function ShortlistPanelAccess() {
       <PageHeader
         title={`Shortlisting - ${ctx.vacancy.jobRef} ${ctx.vacancy.title}`}
         actions={<Button variant="ghost" onClick={signOut}><LogOut size={14} /> Sign out</Button>}
-        subtitle={`Hi ${ctx.name}${ctx.isChair ? ', you chair this committee' : ctx.isSecretary ? ', you are the committee secretary' : ''}. ${ctx.stage === 'Moderation' ? 'Rating has closed - the committee is reviewing what it disagreed on.' : "Rate each applicant against the job's requirements - the other members can't see your ratings until rating closes."}`}
+        subtitle={`Hi ${ctx.name}${roleText}. ${ctx.stage === 'Moderation' ? 'Rating has closed - the committee is reviewing what it disagreed on.' : ctx.rates === false ? 'The secretary doesn\'t rate: follow the committee\'s progress here.' : "Rate each applicant against the job's requirements - the other members can't see your ratings until rating closes."}`}
       />
       <Alert type="error" message={error} />
       <Alert type="success" message={message} />
@@ -491,6 +625,7 @@ export default function ShortlistPanelAccess() {
         ].filter(Boolean).join(' ')} />
       )}
       {ctx.submittedAt && <Alert type="success" message="You have submitted your ratings. Thank you." />}
+      {ctx.progress && <CommitteeSteps token={token} ctx={ctx} onChanged={load} onClosed={setClosedMessage} />}
       {ctx.stage === 'Moderation' && !ctx.isChair && (
         <Alert type="info" message={(ctx.disputes || []).some((d) => d.canRule)
           ? 'Rating has closed. HR has asked you to rule, in the chair\'s place, on an applicant the chair stood down from - see "Disputed items".'
@@ -499,7 +634,7 @@ export default function ShortlistPanelAccess() {
 
       <div role="tablist" style={{ display: 'flex', gap: 4, borderBottom: '1px solid var(--color-border)', marginBottom: 12 }}>
         {[
-          ['applicants', 'My ratings'],
+          ...(ctx.rates === false ? [] : [['applicants', 'My ratings']]),
           ['advert', 'The advert'],
           ...(ctx.disputes && ctx.stage === 'Moderation' ? [['disputes', `Disputed items (${ctx.disputes.filter((d) => d.items.some((i) => !i.decision && !i.agreed)).length})`]] : []),
           ...(ctx.stage === 'Moderation' && ctx.scoring !== 1 ? [['scores', 'Committee scores']] : [])
@@ -517,6 +652,8 @@ export default function ShortlistPanelAccess() {
         <CommitteeScores token={token} scoring={ctx.scoring} />
       ) : tab === 'disputes' && ctx.disputes && ctx.stage === 'Moderation' ? (
         <Disputes token={token} disputes={ctx.disputes || []} onChanged={load} />
+      ) : ctx.rates === false ? (
+        <p style={muted}>Open the advert, or - at the joint review - the disputed items and the committee&apos;s scores, from the tabs above.</p>
       ) : openId ? (
         <>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>

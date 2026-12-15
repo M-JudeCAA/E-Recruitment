@@ -27,6 +27,9 @@ router.post('/vacancies/:vacancyId/members', ...write, guardVacancy(vacancyFrom.
 router.patch('/vacancies/:vacancyId/members/:memberId', ...write, guardVacancy(vacancyFrom.param('vacancyId')), casing({ name: 'name' }), controller.updateMember);
 router.delete('/vacancies/:vacancyId/members/:memberId', ...write, guardVacancy(vacancyFrom.param('vacancyId')), controller.removeMember);
 router.post('/vacancies/:vacancyId/members/:memberId/link', ...write, guardVacancy(vacancyFrom.param('vacancyId')), controller.reissueLink);
+// The secretary locks the sheet on their link; HR can too (UAT, 14 Dec 2026).
+router.post('/vacancies/:vacancyId/sheet/lock', ...write, guardVacancy(vacancyFrom.param('vacancyId')), controller.lockSheet);
+router.delete('/vacancies/:vacancyId/sheet/lock', ...write, guardVacancy(vacancyFrom.param('vacancyId')), controller.lockSheet);
 router.post('/vacancies/:vacancyId/open', ...write, guardVacancy(vacancyFrom.param('vacancyId')), controller.openRating);
 router.post('/vacancies/:vacancyId/assignments', ...write, guardVacancy(vacancyFrom.param('vacancyId')), controller.addAssignment);
 router.put('/vacancies/:vacancyId/acting-chairs', ...write, guardVacancy(vacancyFrom.param('vacancyId')), controller.setActingChair);

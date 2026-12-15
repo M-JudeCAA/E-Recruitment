@@ -21,6 +21,7 @@ const accessLog = require('../services/accessLogService');
 const { sendRequisitionError } = require('./requisitionController');
 const headcount = require('../services/headcountService');
 const closure = require('../services/vacancyClosureService');
+const heldRegrets = require('../services/heldRegretService');
 const advertEvidence = require('../models/vacancyAdvertEvidenceModel');
 const { fileUrl } = require('../middleware/upload');
 const { removeUploads } = require('../utils/uploadFiles');
@@ -694,12 +695,36 @@ async function closeVacancy(req, res, files, stored) {
     } } : {})
   });
   if (ended) await closure.afterEnded(vacancy, ended, reason, audit.actorFrom(req));
+  // Closed with nobody left in progress: the job is over, so those
+  // rejected along the way are thanked now (heldRegretService). While
+  // selection continues from the applicants, they wait.
+  else if (!inProgress.any) await heldRegrets.release(vacancy, 'closed', audit.actorFrom(req));
   await hiringManagers.notify(vacancy, ending ? 'recruitmentEnded' : 'closed', { reason });
   broadcastDashboardEvent('VacancyClosed', { vacancyId });
   res.json({
     ...(await vacancyModel.findById(vacancyId)),
     ...(ended ? { recruitmentEnded: { applicationsClosed: ended.applications.length, offersWithdrawn: ended.offers.length } } : {})
   });
+}
+
+// GET /api/vacancies/:id/held-regrets - how many unsuccessful candidates
+// are still to be thanked (they are told once the job is closed).
+async function heldRegretCount(req, res) {
+  const vacancyId = Number(req.params.id);
+  const vacancy = await vacancyModel.findById(vacancyId);
+  if (!vacancy) return res.status(404).json({ error: 'Vacancy not found' });
+  res.json({ held: await heldRegrets.countHeld(vacancyId) });
+}
+
+// POST /api/vacancies/:id/held-regrets - a Principal HR Officer sends the
+// held thank-yous now (audited on each application, "Regret sent by HR").
+async function sendHeldRegrets(req, res) {
+  const vacancyId = Number(req.params.id);
+  const vacancy = await vacancyModel.findById(vacancyId);
+  if (!vacancy) return res.status(404).json({ error: 'Vacancy not found' });
+  const sent = await heldRegrets.release(vacancy, 'hr', audit.actorFrom(req));
+  if (sent) broadcastDashboardEvent('ApplicationUpdated', { vacancyId });
+  res.json({ sent, held: await heldRegrets.countHeld(vacancyId) });
 }
 
 // POST /api/vacancies/:id/advert-evidence - more evidence of the advert
@@ -1177,4 +1202,4 @@ async function saveRanking(req, res) {
   res.json(results);
 }
 
-module.exports = { create, update, close, addAdvertEvidence, approve, returnForRevision, reject, resubmit, transitionPostingType, readvertise, listPublic, listForAdmin, progress, getOne, listApplications, saveRanking };
+module.exports = { create, update, close, addAdvertEvidence, heldRegrets: heldRegretCount, sendHeldRegrets, approve, returnForRevision, reject, resubmit, transitionPostingType, readvertise, listPublic, listForAdmin, progress, getOne, listApplications, saveRanking };

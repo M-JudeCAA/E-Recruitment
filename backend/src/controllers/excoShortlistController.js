@@ -77,7 +77,7 @@ async function get(req, res) {
     decisions,
     // EXCO receives the shortlisting report when a committee ran (else the one-page sheet).
     hasCommitteeReport: Boolean(await prisma.shortlistExercise.findFirst({ where: { vacancyId, status: 'Closed' }, select: { id: true } })),
-    // Applicants the committee did not pass, still in the pool: thanked when EXCO's approval is recorded.
+    // Applicants the committee did not pass, still in the pool: rejected when EXCO's approval is recorded, thanked once the job is closed.
     notPassedToThank: await poolRegrets.countToThank(vacancyId, 'committee'),
     vacancy: {
       id: vacancy.id, jobRef: vacancy.jobRef, title: vacancy.title, positionsRequired: vacancy.positionsRequired,
@@ -220,6 +220,8 @@ async function attach(req, res) {
             // What the candidate sees is only that it was not successful.
             status: 'Rejected', rejectedAt: now, rejectedById: req.user.id, rejectionReason: excoDecisions.CANDIDATE_REASON,
             statusBeforeRejection: 'Shortlisted',
+            // Told once the job is closed (heldRegretService), not now.
+            regretHeldAt: now,
             rank: null, listStatus: null, ...meritList.CLEARED_MERIT, rankVersion: { increment: 1 }
           }
         });
@@ -261,13 +263,16 @@ async function attach(req, res) {
         `Good news - you've been shortlisted for interview for "${vacancy.title}". We'll be in touch with the date and time.`)
         .catch((err) => console.error(`Shortlisted notice to candidate ${a.candidateId} failed:`, err));
     }
-    await excoDecisions.tellStruckOff(struck, vacancy.title);
-    // Those the committee did not pass will not be interviewed - they hear now too.
+    // The struck-off and those the committee did not pass will not be
+    // interviewed: rejected now, thanked once the job is closed (UAT, 14 Dec 2026).
     const notPassed = await poolRegrets.thankPool(vacancy, 'committee', actor);
     await hiringManagers.notify(vacancy, 'shortlistApproved', { names: approved.map((a) => a.candidate.fullName) });
     await excoDecisions.announce(vacancy, 'Shortlisting', input.decision, struck.length ? `${struck.length} candidate(s) struck off.` : null);
     broadcastDashboardEvent('ShortlistApproved', { vacancyId, excoApproved: true });
-    res.status(201).json({ id: approval.id, decision: input.decision, approved: approved.length, struckOff: struck.length, notPassedThanked: notPassed });
+    res.status(201).json({
+      id: approval.id, decision: input.decision, approved: approved.length, struckOff: struck.length,
+      notPassedRejected: notPassed, regretsHeld: struck.length + notPassed
+    });
   } catch (err) {
     discard(req.file);
     throw err;

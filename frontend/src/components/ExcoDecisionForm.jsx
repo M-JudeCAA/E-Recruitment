@@ -110,7 +110,7 @@ export default function ExcoDecisionForm({ report, candidates, allowReorder = fa
         <div style={{ marginBottom: 12 }}>
           <span style={{ ...hintText, display: 'block', marginBottom: 6 }}>
             {allowReorder ? 'Tick anyone EXCO did not approve for appointment, and set the order EXCO approved.' : 'Tick anyone EXCO did not approve for interview.'}
-            {' '}Each is told only that their application was not successful, and thanked.
+            {' '}Each is thanked and told only that their application was not successful - once the vacancy is filled or closed, not now.
           </span>
           {(allowReorder ? order : candidates.map((c) => c.applicationId)).map((id, i) => {
             const out = struck.includes(id);

@@ -14,6 +14,7 @@ import DirectoryPersonField from './DirectoryPersonField';
 import { searchDirectory } from '../models/directorySearch';
 import ReasonDialog from './ReasonDialog';
 import InfoTip from './InfoTip';
+import SheetLock from './SheetLock';
 import { printFromApi } from '../utils/printDocument';
 import { inputStyle, sectionLabel, hintText, chipStyle } from './interviews/formStyles';
 import { BAND_LABELS, CONSENSUS_LABELS, QUALIFIED_BANDS, STAGE_LABELS, PASS_MARK, ratingLabel, sheetPoints, formatPoints } from '../utils/shortlistCommittee';
@@ -70,7 +71,9 @@ const LABEL_MAX = 600;
 
 const columnHead = { ...hintText, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 2 };
 
-export function CriteriaEditor({ criteria, onSave, saving }) {
+// readOnly: the sheet as it stands, for a locked sheet or someone who
+// doesn't edit it (the chair's link while there is a secretary).
+export function CriteriaEditor({ criteria, onSave, saving, readOnly = false }) {
   const [rows, setRows] = useState(criteria);
   useEffect(() => setRows(criteria), [criteria]);
   const set = (i, patch) => setRows(rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
@@ -84,7 +87,8 @@ export function CriteriaEditor({ criteria, onSave, saving }) {
       <span style={sectionLabel}>Assessment sheet</span>
       <p style={{ ...hintText, marginTop: 0 }}>
         Built from the vacancy's requirements. Essential criteria are rated Met / Not met and share 70 points; desirable criteria are
-        rated 0 (not held) to 5 and share 30. An applicant passes with {PASS_MARK} points or more. The sheet locks when rating opens.
+        rated 0 (not held) to 5 and share 30. An applicant passes with {PASS_MARK} points or more. The secretary prepares the sheet and locks it
+        before rating opens (HR can too).
       </p>
       {rows.length > 0 && (
         <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 4, flexWrap: 'wrap' }}>
@@ -111,6 +115,16 @@ export function CriteriaEditor({ criteria, onSave, saving }) {
       {rows.map((c, i) => {
         const key = c.id || `#${i}`;
         const length = (c.label || '').length;
+        if (readOnly) {
+          return (
+            <div key={key} style={{ display: 'flex', gap: 6, alignItems: 'flex-start', marginBottom: 6, fontSize: 14 }}>
+              <span style={{ width: 120, flexShrink: 0 }}>{c.kind}</span>
+              <span style={{ flex: '1 1 260px', whiteSpace: 'pre-wrap' }}>{c.label}</span>
+              <span style={{ width: 130, flex: '0 0 130px' }}>{(WEIGHT_OPTIONS.find(([w]) => w === c.weight) || [null, c.weight])[1]}</span>
+              <span style={{ ...hintText, width: 70, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{formatPoints(sheet.points[key])} pts</span>
+            </div>
+          );
+        }
         return (
           <div key={key} style={{ marginBottom: 6 }}>
             <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -144,10 +158,12 @@ export function CriteriaEditor({ criteria, onSave, saving }) {
         );
       })}
       <MakeUpLine rows={rows} sheet={sheet} />
+      {!readOnly && (
       <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
         <Button variant="ghost" onClick={() => setRows([...rows, { kind: 'Essential', label: '', weight: DEFAULT_WEIGHT }])}><Plus size={14} /> Add criterion</Button>
         <Button onClick={() => onSave(rows)} disabled={!dirty || tooLong} loading={saving} loadingText="Saving...">Save sheet</Button>
       </div>
+      )}
     </div>
   );
 }
@@ -216,8 +232,10 @@ function MembersEditor({ members, editable, onAdd, onRemove, onMakeChair, onSetS
       <span style={sectionLabel}>Committee</span>
       <p style={{ ...hintText, marginTop: 0 }}>
         Anyone at UCAA, HR included - but not an applicant for this vacancy. Someone from outside UCAA only as a special case,
-        with the reason. One member chairs: at moderation the chair rules on the items the committee disagreed on. One member can
-        be the secretary, who rates like everyone else and is named on the reports. Both can be changed until the exercise closes.
+        with the reason. At least three members rate. One member chairs: the chair opens rating, starts the joint review, rules on
+        the items the committee disagreed on and closes the exercise. One member can be the secretary, who doesn't rate: they prepare and lock
+        the assessment sheet and can close the exercise. Once the DHRA approves the committee, the chair and secretary get their links. The
+        secretary can only be changed before rating opens.
       </p>
       {members.map((m) => (
         <div key={m.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '6px 0', borderTop: '1px solid var(--color-border)', flexWrap: 'wrap' }}>
@@ -528,7 +546,7 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
   const setActingChair = (row, memberId) => run(() => staffClient.put(`${base}/acting-chairs`, { applicationId: row.applicationId, memberId }),
     memberId ? `Acting chair named for ${row.candidateName} and emailed.` : `Acting chair cleared for ${row.candidateName}.`);
   const openRating = async () => {
-    if (!(await confirm('Open rating? The assessment sheet locks, applicants are assigned, and every member is emailed their private link.', { title: 'Open rating', confirmLabel: 'Open rating' }))) return;
+    if (!(await confirm('Open rating? Applicants are assigned, and every member is emailed their private link.', { title: 'Open rating', confirmLabel: 'Open rating' }))) return;
     const result = await run(() => staffClient.post(`${base}/open`), (d) => `Rating is open: ${d.applicants} applicants, ${d.assignments} assignments.`);
     if (result?.links) setLinks(result.links.filter((l) => !l.emailed));
   };
@@ -537,7 +555,7 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
     run(() => staffClient.post(`${base}/nomination/submit`), 'Sent to the DHRA for approval.');
   };
   const approveNomination = async () => {
-    if (!(await confirm('Approve this shortlisting committee? HR can then open rating and the members get their links.', { title: 'Approve committee', confirmLabel: 'Approve' }))) return;
+    if (!(await confirm('Approve this shortlisting committee? The chair and the secretary get their links: the secretary locks the assessment sheet, and the chair then opens rating.', { title: 'Approve committee', confirmLabel: 'Approve' }))) return;
     run(() => staffClient.post(`${base}/nomination/approve`), 'Committee approved.');
   };
   // The committee's joint review deadline (UAT, 3 Dec 2026), after each
@@ -611,17 +629,18 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
 
       {stage === 'Setup' && (
         <>
-          {canEdit ? <CriteriaEditor criteria={exercise.criteria} onSave={saveCriteria} saving={busy} /> : (
-            <p style={hintText}>{exercise.criteria.length} criteria on the assessment sheet.</p>
-          )}
+          <CriteriaEditor criteria={exercise.criteria} onSave={saveCriteria} saving={busy} readOnly={!canEdit || Boolean(exercise.sheetLockedAt)} />
+          <SheetLock lockedAt={exercise.sheetLockedAt} lockedBy={exercise.sheetLockedBy} noun="assessment sheet" busy={busy}
+            onLock={canEdit ? () => run(() => staffClient.post(`${base}/sheet/lock`), 'Assessment sheet locked.') : null}
+            onUnlock={canEdit ? () => run(() => staffClient.delete(`${base}/sheet/lock`), 'Assessment sheet unlocked - it can be changed again.') : null} />
           {canEdit && (
             <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 16 }}>
               <label style={hintText}>Raters per applicant
-                <input type="number" min="3" max="15" defaultValue={exercise.ratersPerApplicant} style={{ ...inputStyle, display: 'block', width: 90 }}
+                <input type="number" min="3" max="15" defaultValue={exercise.ratersPerApplicant} disabled={Boolean(exercise.sheetLockedAt)} style={{ ...inputStyle, display: 'block', width: 90 }}
                   onBlur={(e) => Number(e.target.value) !== exercise.ratersPerApplicant && run(() => staffClient.patch(base, { ratersPerApplicant: Number(e.target.value) }))} />
               </label>
               <label style={hintText}>Calibration set (rated by everyone)
-                <input type="number" min="0" max="50" defaultValue={exercise.calibrationCount} style={{ ...inputStyle, display: 'block', width: 90 }}
+                <input type="number" min="0" max="50" defaultValue={exercise.calibrationCount} disabled={Boolean(exercise.sheetLockedAt)} style={{ ...inputStyle, display: 'block', width: 90 }}
                   onBlur={(e) => Number(e.target.value) !== exercise.calibrationCount && run(() => staffClient.patch(base, { calibrationCount: Number(e.target.value) }))} />
               </label>
               <label style={hintText}>Each member's ratings due (optional)
@@ -645,9 +664,15 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
             onSubmit={submitNomination} onApprove={approveNomination} onReturn={() => setReturning(true)} />
           {canEdit && <div style={{ marginBottom: 12 }}>{accessEnd}</div>}
           {canEdit && exercise.nominationStatus === 'Approved' && (
-            <Button onClick={openRating} loading={busy} loadingText="Opening...">
-              <Send size={16} /> Open rating ({data.poolCount} applicants)
-            </Button>
+            <>
+              <p style={{ ...hintText, marginTop: 0 }}>
+                The chair opens rating from their link once the sheet is locked; you can open it here too.
+              </p>
+              <Button onClick={openRating} loading={busy} loadingText="Opening..." disabled={!exercise.sheetLockedAt}>
+                <Send size={16} /> Open rating ({data.poolCount} applicants)
+              </Button>
+              {!exercise.sheetLockedAt && <span style={{ ...hintText, marginLeft: 8 }}>Lock the assessment sheet first.</span>}
+            </>
           )}
           {returning && (
             <ReasonDialog title="Return the committee to HR" intro="HR will see your reason and can change the members and submit again."

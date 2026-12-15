@@ -28,7 +28,10 @@ async function withdraw(application, reason) {
   if (application.status === 'Offered') {
     throw new AppError('You have been made an offer for this vacancy - decline the offer instead', 422);
   }
-  if (!WITHDRAWABLE_STATUSES.includes(application.status)) {
+  // Rejected but not told yet (heldRegretService): to the candidate it is
+  // still in progress, so they may withdraw it - and are not thanked later.
+  const untold = application.status === 'Rejected' && Boolean(application.regretHeldAt);
+  if (!WITHDRAWABLE_STATUSES.includes(application.status) && !untold) {
     throw new AppError('This application can no longer be withdrawn', 422);
   }
   const wasPrimary = application.meritStatus === 'Approved' && application.meritListStatus === 'Primary';
@@ -39,6 +42,7 @@ async function withdraw(application, reason) {
     where: { id: application.id, status: application.status },
     data: {
       status: 'Withdrawn', withdrawalReason: reason || null,
+      ...(untold ? { regretHeldAt: null } : {}),
       rank: null, listStatus: null, ...CLEARED_MERIT, rankVersion: { increment: 1 }
     }
   });

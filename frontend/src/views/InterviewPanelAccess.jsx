@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { ChevronLeft, CheckCircle2, Circle, CircleDot, FileText, LogOut, RefreshCw, Users, AlertTriangle } from 'lucide-react';
+import { ChevronLeft, CheckCircle2, Circle, CircleDot, FileText, LogOut, RefreshCw, Users, Lock } from 'lucide-react';
 import client, { COMMITTEE_SIGN_IN_EVENT } from '../models/panelClient';
 import PageHeader from '../components/PageHeader';
 import Card from '../components/Card';
@@ -10,6 +10,8 @@ import TextArea from '../components/TextArea';
 import Skeleton from '../components/Skeleton';
 import { useConfirm } from '../components/ConfirmDialog';
 import { Profile, AdvertPane, CodeSignIn, MicrosoftSignIn } from '../components/panel/PanelShared';
+import { SheetEditor } from '../components/InterviewPanel';
+import SheetLock from '../components/SheetLock';
 import { totalOf, complete, validMark, formatScore, groupChanges, TOTAL_MARKS } from '../utils/interviewPanel';
 
 // Public page - an interview panelist's private link (UAT, 8 Dec 2026:
@@ -17,9 +19,11 @@ import { totalOf, complete, validMark, formatScore, groupChanges, TOTAL_MARKS } 
 // each candidate on the score sheet - marks per criterion out of 100 - at
 // any time once the candidate is there; the booked time doesn't matter.
 // Their marks stay private until every panelist has scored that candidate;
-// then everyone's are shown. Where the totals are more than 15 apart the
-// panel reviews them together: each panelist may change their own marks
-// with a reason (kept) and the chair confirms the result. See backend
+// then everyone's are shown. Since 14 Dec 2026 a panelist may change their
+// own submitted marks at any time until the panel closes, giving a reason
+// (kept, and printed in the interview report); there is no review of far
+// apart totals any more. The secretary doesn't score: they follow the
+// results and, with the chair, close the panel from here. See backend
 // interviewPanelistController.js.
 
 const muted = { fontSize: 13, color: 'var(--color-text-muted)' };
@@ -73,6 +77,8 @@ function ScoreSheet({ apiBase, data, onChanged }) {
   }, [data]);
 
   if (data.mine?.conflict) return <Card><Alert type="info" message={`You stood down for this candidate: ${data.mine.conflict.reason}`} /></Card>;
+  // The secretary doesn't score (14 Dec 2026).
+  if (!data.scores) return null;
 
   const total = totalOf(data.criteria, marks);
   const body = () => ({
@@ -93,7 +99,7 @@ function ScoreSheet({ apiBase, data, onChanged }) {
   };
   const save = () => run(() => client.put(`${apiBase}/candidates/${data.roundId}/marks`, body()), 'Saved. Submit when you have finished.');
   const submit = async () => {
-    if (!(await confirm(`Submit your marks for ${data.candidate.fullName} (${formatScore(total)} out of ${TOTAL_MARKS})? You can't change them afterwards, unless the panel reviews this result.`,
+    if (!(await confirm(`Submit your marks for ${data.candidate.fullName} (${formatScore(total)} out of ${TOTAL_MARKS})? You can still change them until the panel closes, giving your reason.`,
       { title: 'Submit marks', confirmLabel: 'Submit' }))) return;
     await run(() => client.post(`${apiBase}/candidates/${data.roundId}/submit`, body()));
   };
@@ -108,6 +114,7 @@ function ScoreSheet({ apiBase, data, onChanged }) {
       <Alert type="error" message={error} />
       <Alert type="success" message={message} />
       {data.mine?.submitted && <Alert type="success" message={`You submitted ${formatScore(data.mine.total)} out of ${TOTAL_MARKS}.`} />}
+      {data.canRevise && !data.panel && <ReviseMarks apiBase={apiBase} data={data} onChanged={onChanged} />}
       <MarksFields criteria={data.criteria} marks={marks} comments={comments} disabled={!data.editable}
         onMark={(id, v) => setMarks({ ...marks, [id]: v })} onComment={(id, v) => setComments({ ...comments, [id]: v })} />
       <p style={{ fontSize: 16, fontWeight: 600, margin: '4px 0 12px' }}>Total: {formatScore(total)} / {TOTAL_MARKS}</p>
@@ -134,21 +141,20 @@ function ScoreSheet({ apiBase, data, onChanged }) {
   );
 }
 
-// Everyone's marks, once every panelist has scored the candidate - and the
-// review when their totals are far apart.
-function PanelScores({ apiBase, data, onChanged }) {
-  const p = data.panel;
+// Everyone's marks, once every panelist has scored the candidate.
+// A panelist changes their own submitted marks, with the reason (kept) - at
+// any time until the panel closes.
+function ReviseMarks({ apiBase, data, onChanged }) {
   const [revising, setRevising] = useState(false);
   const [marks, setMarks] = useState({});
   const [reason, setReason] = useState('');
-  const [note, setNote] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const act = async (work) => {
+  const save = async () => {
     setError(''); setBusy(true);
     try {
-      await work();
-      setRevising(false); setReason(''); setNote('');
+      await client.put(`${apiBase}/candidates/${data.roundId}/revise`, { marks, reason });
+      setRevising(false); setReason('');
       await onChanged();
     } catch (err) {
       setError(err.response?.data?.error || 'That did not work');
@@ -156,6 +162,26 @@ function PanelScores({ apiBase, data, onChanged }) {
       setBusy(false);
     }
   };
+  if (!revising) {
+    return <Button variant="secondary" onClick={() => { setRevising(true); setMarks(data.mine?.marks || {}); }}>Change my marks</Button>;
+  }
+  return (
+    <div style={{ marginTop: 12 }}>
+      <Alert type="error" message={error} />
+      <MarksFields criteria={data.criteria} marks={marks} onMark={(id, v) => setMarks({ ...marks, [id]: v })} />
+      <p style={{ fontWeight: 600 }}>New total: {formatScore(totalOf(data.criteria, marks))} / {TOTAL_MARKS}</p>
+      <TextArea label="Why you are changing your marks (kept with the change, and printed in the interview report)" required value={reason} onChange={(e) => setReason(e.target.value)} />
+      <div style={{ display: 'flex', gap: 8 }}>
+        <Button onClick={save} disabled={!complete(data.criteria, marks) || reason.trim().length < 10} loading={busy}>Change my marks</Button>
+        <Button variant="ghost" onClick={() => setRevising(false)} disabled={busy}>Cancel</Button>
+      </div>
+      {reason.trim().length > 0 && reason.trim().length < 10 && <p style={{ ...muted, marginTop: 6 }}>Give a reason of at least 10 characters.</p>}
+    </div>
+  );
+}
+
+function PanelScores({ apiBase, data, onChanged }) {
+  const p = data.panel;
   const history = p.scores.flatMap((s) => s.changes || []);
   const cell = { padding: '6px 8px', borderBottom: '1px solid var(--color-border)', textAlign: 'right' };
   return (
@@ -184,39 +210,15 @@ function PanelScores({ apiBase, data, onChanged }) {
         </table>
       </div>
       <p style={{ fontSize: 14, margin: '10px 0' }}>
-        Oral interview score (the average): <strong>{formatScore(p.oral)}</strong> · totals {formatScore(p.spread)} marks apart
+        Oral interview score (the average): <strong>{formatScore(p.oral)}</strong>
+        {p.final != null && p.final !== p.oral && <> · final score <strong>{formatScore(p.final)}</strong></>}
       </p>
-      <Alert type="error" message={error} />
-      {p.needsReview && (
-        <Alert type="warning" message={`${p.spread > 15 ? 'The panelists\' totals are more than 15 marks apart.' : 'The panelists\' totals were more than 15 marks apart, so the panel is reviewing this result.'} Discuss this candidate together: any panelist may change their own marks, giving the reason, and ${p.confirmer || 'the chair'} then confirms the result - also once the totals are closer.`} />
-      )}
+      {/* A review the chair confirmed before 14 Dec 2026, kept for the record. */}
       {p.review && <Alert type="success" message={`Result confirmed by ${p.review.by}: ${p.review.note}`} />}
-      {p.canRevise && !revising && (
-        <Button variant="secondary" onClick={() => { setRevising(true); setMarks(data.mine?.marks || {}); }}>Change my marks</Button>
-      )}
-      {revising && (
-        <div style={{ marginTop: 12 }}>
-          <MarksFields criteria={data.criteria} marks={marks} onMark={(id, v) => setMarks({ ...marks, [id]: v })} />
-          <p style={{ fontWeight: 600 }}>New total: {formatScore(totalOf(data.criteria, marks))} / {TOTAL_MARKS}</p>
-          <TextArea label="Why you are changing your marks (kept with the change)" required value={reason} onChange={(e) => setReason(e.target.value)} />
-          <div style={{ display: 'flex', gap: 8 }}>
-            <Button onClick={() => act(() => client.put(`${apiBase}/candidates/${data.roundId}/revise`, { marks, reason }))}
-              disabled={!complete(data.criteria, marks) || reason.trim().length < 10} loading={busy}>Change my marks</Button>
-            <Button variant="ghost" onClick={() => setRevising(false)} disabled={busy}>Cancel</Button>
-          </div>
-        </div>
-      )}
-      {p.canConfirm && !revising && (
-        <div style={{ marginTop: 12 }}>
-          <TextArea label="What the panel agreed (recorded in the interview report)" required value={note} onChange={(e) => setNote(e.target.value)} />
-          <Button onClick={() => act(() => client.post(`${apiBase}/candidates/${data.roundId}/confirm`, { note }))} disabled={note.trim().length < 10} loading={busy}>
-            Confirm the result
-          </Button>
-        </div>
-      )}
+      {p.canRevise && <ReviseMarks apiBase={apiBase} data={data} onChanged={onChanged} />}
       {history.length > 0 && (
         <div style={{ marginTop: 12 }}>
-          <strong style={{ fontSize: 14 }}>Changes at the review</strong>
+          <strong style={{ fontSize: 14 }}>Changes panelists made to their marks</strong>
           <ul style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: 13 }}>
             {groupChanges(history).map((g, i) => (
               <li key={i}>
@@ -227,6 +229,96 @@ function PanelScores({ apiBase, data, onChanged }) {
           </ul>
         </div>
       )}
+    </Card>
+  );
+}
+
+// Before scoring (UAT, 14 Dec 2026): the secretary - the chair when there is
+// none - prepares the score sheet and locks it; the chair then opens scoring.
+function SetupView({ apiBase, ctx, onUpdated }) {
+  const confirm = useConfirm();
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const s = ctx.setup;
+  const act = async (work, done) => {
+    setError(''); setMessage(''); setBusy(true);
+    try {
+      const res = await work();
+      onUpdated(res.data);
+      if (done) setMessage(done);
+    } catch (err) {
+      setError(err.response?.data?.error || 'That did not work');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const open = async () => {
+    if (!(await confirm('Open scoring? The booked interviews are given to the panel, and every panelist is emailed their private link.', { title: 'Open scoring', confirmLabel: 'Open scoring' }))) return;
+    act(() => client.post(`${apiBase}/open`), 'Scoring is open - every panelist has been emailed their link.');
+  };
+  return (
+    <Card>
+      <Alert type="error" message={error} />
+      <Alert type="success" message={message} />
+      <p style={{ ...muted, marginTop: 0 }}>
+        {s.canEditSheet
+          ? 'Check the score sheet - the criteria, their marks and the competency assessment\'s weight - make any changes, and lock it.'
+          : 'The secretary prepares the score sheet and locks it.'}
+        {ctx.isChair ? ' Once it is locked you open scoring here.' : ' The chair then opens scoring.'}
+      </p>
+      <SheetEditor criteria={ctx.criteria} competencyWeight={ctx.competencyWeight} editable={s.canEditSheet && !s.sheetLockedAt} busy={busy}
+        onSave={(criteria, competencyWeight) => act(() => client.patch(`${apiBase}/sheet`, { criteria, competencyWeight }), 'Score sheet saved.')} />
+      <SheetLock lockedAt={s.sheetLockedAt} lockedBy={s.sheetLockedBy} noun="score sheet" busy={busy}
+        onLock={s.canEditSheet ? () => act(() => client.post(`${apiBase}/sheet/lock`), 'Score sheet locked.') : null}
+        onUnlock={s.canEditSheet ? () => act(() => client.delete(`${apiBase}/sheet/lock`), 'Score sheet unlocked.') : null} />
+      {s.canOpen && (
+        <div>
+          <Button onClick={open} loading={busy} disabled={s.openProblems.length > 0}>Open scoring</Button>
+          {s.openProblems.map((p) => <span key={p} style={{ ...muted, marginLeft: 8 }}>{p}</span>)}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+// The chair and the secretary close the panel from their link once every
+// candidate on the list is scored - what still stops it is listed. HR can
+// also close it (and only HR can close it with marks left unsubmitted).
+function ClosePanel({ apiBase, ctx, onClosed }) {
+  const confirm = useConfirm();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const p = ctx.closeProblems || {};
+  const lines = [
+    p.notScored?.length && `Not scored yet: ${p.notScored.join(', ')}.`,
+    p.tooFew?.length && `Fewer than two panelists have scored: ${p.tooFew.join(', ')}.`,
+    p.competency?.length && `HR still has to enter the competency score of: ${p.competency.join(', ')}.`,
+    p.drafts?.length && `Marks saved but not submitted: ${p.drafts.join(', ')}.`
+  ].filter(Boolean);
+  const close = async () => {
+    if (!(await confirm('Close the interview panel? Nobody can change their marks after this, and HR prints the interview report for signature.', { title: 'Close the panel', confirmLabel: 'Close the panel' }))) return;
+    setError(''); setBusy(true);
+    try {
+      const res = await client.post(`${apiBase}/close`);
+      onClosed(res.data?.message || 'The interview panel is closed.');
+    } catch (err) {
+      setError(err.response?.data?.error || 'The panel could not be closed');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card style={{ marginTop: 16 }}>
+      <h3 style={{ marginTop: 0, display: 'flex', gap: 8, alignItems: 'center' }}><Lock size={18} /> Close the panel</h3>
+      <p style={{ ...muted, marginTop: 0 }}>
+        As {ctx.isChair ? 'the chair' : 'the secretary'}, you close the panel once every candidate has been scored. Panelists can change their marks until then.
+      </p>
+      <Alert type="error" message={error} />
+      {lines.length > 0 && (
+        <ul style={{ margin: '0 0 12px', paddingLeft: 18, fontSize: 14 }}>{lines.map((l) => <li key={l}>{l}</li>)}</ul>
+      )}
+      <Button onClick={close} disabled={lines.length > 0 || ctx.candidates.length === 0} loading={busy}>Close the panel</Button>
     </Card>
   );
 }
@@ -242,6 +334,7 @@ export default function InterviewPanelAccess() {
   const [candidate, setCandidate] = useState(null);
   const [advert, setAdvert] = useState(null);
   const [advertError, setAdvertError] = useState('');
+  const [closed, setClosed] = useState('');
 
   const load = useCallback(() => client.get(apiBase)
     .then((res) => { setCtx(res.data); setSignIn(null); setError(''); })
@@ -279,19 +372,33 @@ export default function InterviewPanelAccess() {
   };
 
   const wrap = (children) => <div style={{ maxWidth: 1200, margin: '0 auto' }}>{children}</div>;
+  if (closed) return wrap(<><PageHeader title="Interview panel" /><Alert type="success" message={closed} /></>);
   if (signIn?.method === 'microsoft') return <MicrosoftSignIn apiBase={apiBase} title="Interview panel" info={signIn} onSignedIn={load} />;
   if (signIn) return <CodeSignIn apiBase={apiBase} title="Interview panel" info={signIn} onSignedIn={load} />;
   if (error && !ctx) return wrap(<><PageHeader title="Interview panel" /><Alert type="error" message={error} /></>);
   if (!ctx) return wrap(<><Skeleton width={260} height={22} style={{ marginBottom: 12 }} /><Skeleton width="100%" height={200} radius={6} /></>);
 
   const role = ctx.isChair ? ', you chair this panel' : ctx.isSecretary ? ', you are the panel secretary' : '';
-  const done = ctx.candidates.filter((c) => c.state === 'submitted' || c.state === 'stoodDown').length;
+  if (ctx.stage === 'Setup') {
+    return wrap(
+      <>
+        <PageHeader title={`Interview panel - ${ctx.vacancy.jobRef} ${ctx.vacancy.title}`} subtitle={`Hi ${ctx.name}${role}. Scoring hasn't opened yet.`}
+          actions={<Button variant="ghost" onClick={signOut}><LogOut size={14} /> Sign out</Button>} />
+        <SetupView apiBase={apiBase} ctx={ctx} onUpdated={setCtx} />
+      </>
+    );
+  }
+  const done = ctx.scores
+    ? ctx.candidates.filter((c) => c.state === 'submitted' || c.state === 'stoodDown').length
+    : ctx.candidates.filter((c) => c.panelDone).length;
 
   return wrap(
     <>
       <PageHeader
         title={`Interview panel - ${ctx.vacancy.jobRef} ${ctx.vacancy.title}`}
-        subtitle={`Hi ${ctx.name}${role}. Score each candidate during or straight after their interview - your marks stay private until every panelist has scored them.`}
+        subtitle={ctx.scores
+          ? `Hi ${ctx.name}${role}. Score each candidate during or straight after their interview - your marks stay private until every panelist has scored them.`
+          : `Hi ${ctx.name}${role}. The secretary doesn't score: you see each candidate's results once the panel has scored them, and close the panel with the chair.`}
         actions={<div style={{ display: 'flex', gap: 6 }}>
           <Button variant="ghost" onClick={refresh}><RefreshCw size={14} /> Refresh</Button>
           <Button variant="ghost" onClick={signOut}><LogOut size={14} /> Sign out</Button>
@@ -326,7 +433,7 @@ export default function InterviewPanelAccess() {
                 <ScoreSheet apiBase={apiBase} data={candidate} onChanged={refresh} />
                 {candidate.panel
                   ? <PanelScores apiBase={apiBase} data={candidate} onChanged={refresh} />
-                  : candidate.mine?.submitted && candidate.waitingFor.length > 0 && (
+                  : (candidate.mine?.submitted || !candidate.scores) && candidate.waitingFor.length > 0 && (
                     <Alert type="info" message={`The panel's marks show here once everyone has scored. Still to score: ${candidate.waitingFor.join(', ')}.`} />
                   )}
               </div>
@@ -336,7 +443,7 @@ export default function InterviewPanelAccess() {
       ) : (
         <>
           <p style={muted}>
-            {done} of {ctx.candidates.length} done. The score sheet is out of {TOTAL_MARKS}
+            {done} of {ctx.candidates.length} {ctx.scores ? 'done' : 'scored by the panel'}. The score sheet is out of {TOTAL_MARKS}
             {ctx.competencyWeight ? `; HR adds the competency assessment (${ctx.competencyWeight}%) for the final score` : ''}, and {ctx.passMark} passes.
           </p>
           <Card style={{ padding: 0, overflow: 'hidden' }}>
@@ -355,13 +462,13 @@ export default function InterviewPanelAccess() {
                   </span>
                 </span>
                 <span style={{ ...muted, display: 'flex', gap: 10, alignItems: 'center' }}>
-                  {c.needsReview && <span style={{ color: 'var(--color-danger)', display: 'flex', gap: 4, alignItems: 'center' }}><AlertTriangle size={14} /> Panel review</span>}
-                  <span>{STATE[c.state].label}{c.myTotal != null && c.state !== 'notStarted' ? ` · ${formatScore(c.myTotal)}` : ''}</span>
-                  <span>{c.panelDone ? `Panel average ${formatScore(c.oral)}` : `${c.scored} of ${ctx.panelists.length} scored`}</span>
+                  {ctx.scores && <span>{STATE[c.state].label}{c.myTotal != null && c.state !== 'notStarted' ? ` · ${formatScore(c.myTotal)}` : ''}</span>}
+                  <span>{c.panelDone && c.oral != null ? `Panel average ${formatScore(c.oral)}` : `${c.scored} of ${c.scorers ?? ctx.panelists.length} scored`}</span>
                 </span>
               </button>
             ))}
           </Card>
+          {ctx.canClose && <ClosePanel apiBase={apiBase} ctx={ctx} onClosed={setClosed} />}
         </>
       )}
     </>

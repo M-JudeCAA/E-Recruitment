@@ -22,17 +22,17 @@ import { renderAt } from '../helpers';
 const SHEET = [{ id: 'k', label: 'Knowledge', maxMarks: 60 }, { id: 'c', label: 'Communication', maxMarks: 40 }];
 const CTX = {
   name: 'Grace', isChair: false, isSecretary: false, vacancy: { jobRef: 'UCAA/ADV/EXT/001/2026', title: 'Accountant' },
-  criteria: SHEET, competencyWeight: 30, passMark: 70, reviewGap: 15,
+  stage: 'Scoring', criteria: SHEET, competencyWeight: 30, passMark: 70, scores: true, canClose: false, closeProblems: null,
   panelists: [{ name: 'Grace' }, { name: 'Chair' }, { name: 'Third' }],
   candidates: [
-    { roundId: 1, candidateName: 'Ann Strong', scheduledDate: new Date(Date.now() + 86400000).toISOString(), state: 'notStarted', scored: 0, panelDone: false },
-    { roundId: 2, candidateName: 'Bob Weak', scheduledDate: null, state: 'submitted', myTotal: 70, scored: 3, panelDone: true, oral: 75 }
+    { roundId: 1, candidateName: 'Ann Strong', scheduledDate: new Date(Date.now() + 86400000).toISOString(), state: 'notStarted', scored: 0, scorers: 3, panelDone: false },
+    { roundId: 2, candidateName: 'Bob Weak', scheduledDate: null, state: 'submitted', myTotal: 70, scored: 3, scorers: 3, panelDone: true, oral: 75 }
   ]
 };
 const detail = (overrides = {}) => ({
   roundId: 1, roundNumber: 1, scheduledDate: CTX.candidates[0].scheduledDate,
   candidate: { fullName: 'Ann Strong', candidateType: 'External', education: [], workExperience: [], certificates: [] },
-  documents: [], criteria: SHEET, mine: null, editable: true, panelDone: false, waitingFor: ['Chair', 'Third'], panel: null, ...overrides
+  documents: [], criteria: SHEET, mine: null, scores: true, editable: true, canRevise: false, panelDone: false, waitingFor: ['Chair', 'Third'], panel: null, ...overrides
 });
 
 const renderPage = () => renderAt('/interview-panel/tok', <ConfirmProvider><InterviewPanelAccess /></ConfirmProvider>, { route: '/interview-panel/:token' });
@@ -87,4 +87,70 @@ test('after submitting, the panel\'s marks show only once everyone has scored', 
   await user.click(await screen.findByText('Ann Strong'));
   expect(await screen.findByText(/Still to score: Chair, Third/)).toBeInTheDocument();
   expect(screen.queryByText("The panel's marks")).not.toBeInTheDocument();
+});
+
+// UAT, 14 Dec 2026: no review of far-apart totals; a panelist changes their
+// own submitted marks, with a reason, until the panel closes; the secretary
+// doesn't score; the secretary locks the sheet and the chair opens scoring.
+
+test('a panelist can change their submitted marks before everyone has scored, giving a reason', async () => {
+  const user = userEvent.setup();
+  client.get.mockImplementation((url) => Promise.resolve({ data: /candidates\/\d+$/.test(url)
+    ? detail({ mine: { marks: { k: 50, c: 30 }, total: 80, submitted: true, changes: [] }, editable: false, canRevise: true })
+    : CTX }));
+  renderPage();
+  await user.click(await screen.findByText('Ann Strong'));
+  await user.click(await screen.findByRole('button', { name: 'Change my marks' }));
+  const reason = screen.getByLabelText(/Why you are changing your marks/);
+  await user.type(reason, 'Too short');
+  expect(screen.getAllByRole('button', { name: 'Change my marks' }).at(-1)).toBeDisabled();
+  await user.type(reason, ' - misread the answer');
+  await user.click(screen.getAllByRole('button', { name: 'Change my marks' }).at(-1));
+  expect(client.put).toHaveBeenCalledWith('/api/interview-panel/tok/candidates/1/revise', { marks: { k: 50, c: 30 }, reason: 'Too short - misread the answer' });
+  expect(screen.queryByText(/Confirm the result/)).not.toBeInTheDocument();
+});
+
+test('the secretary sees the results without a score sheet of their own, and can close the panel', async () => {
+  const user = userEvent.setup();
+  client.get.mockImplementation((url) => Promise.resolve({ data: /candidates\/\d+$/.test(url)
+    ? detail({ scores: false, editable: false, panelDone: true, waitingFor: [], panel: { scores: [{ name: 'Chair', total: 75, marks: { k: 45, c: 30 }, changes: [] }], oral: 75, final: 75, canRevise: false } })
+    : { ...CTX, isSecretary: true, scores: false, canClose: true, closeProblems: { notScored: [], tooFew: [], competency: [], drafts: [] } } }));
+  client.post.mockResolvedValue({ data: { message: 'The interview panel is closed. Thank you.' } });
+  renderPage();
+  expect(await screen.findByText(/The secretary doesn't score/)).toBeInTheDocument();
+  await user.click(screen.getByText('Ann Strong'));
+  expect(await screen.findByText("The panel's marks")).toBeInTheDocument();
+  expect(screen.queryByText('Your marks')).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: /All candidates/ }));
+  await user.click(await screen.findByRole('button', { name: 'Close the panel' }));
+  // The confirm dialog's own button.
+  await user.click(screen.getAllByRole('button', { name: 'Close the panel' }).at(-1));
+  expect(client.post).toHaveBeenCalledWith('/api/interview-panel/tok/close');
+  expect(await screen.findByText(/The interview panel is closed/)).toBeInTheDocument();
+});
+
+test('the chair can\'t close while a candidate is still to be scored', async () => {
+  client.get.mockResolvedValue({ data: { ...CTX, isChair: true, canClose: true, closeProblems: { notScored: ['Ann Strong'], tooFew: [], competency: [], drafts: [] } } });
+  renderPage();
+  expect(await screen.findByText('Not scored yet: Ann Strong.')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Close the panel' })).toBeDisabled();
+});
+
+test('before scoring, the secretary locks the score sheet and the chair opens scoring', async () => {
+  const user = userEvent.setup();
+  const setup = (over) => ({ ...CTX, stage: 'Setup', candidates: [], setup: { sheetLockedAt: null, sheetLockedBy: null, canEditSheet: false, canOpen: false, openProblems: [], ...over } });
+  client.get.mockResolvedValue({ data: { ...setup({ canEditSheet: true, openProblems: ['Lock the score sheet first.'] }), isSecretary: true, scores: false } });
+  client.post.mockResolvedValue({ data: { ...setup({ canEditSheet: true, sheetLockedAt: new Date().toISOString(), sheetLockedBy: 'Grace (secretary)' }), isSecretary: true } });
+  renderPage();
+  await user.click(await screen.findByRole('button', { name: /Lock the score sheet/ }));
+  expect(client.post).toHaveBeenCalledWith('/api/interview-panel/tok/sheet/lock');
+  expect(await screen.findByText(/locked by Grace \(secretary\)/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Open scoring' })).not.toBeInTheDocument();
+});
+
+test('the chair can\'t open scoring until the secretary has locked the sheet', async () => {
+  client.get.mockResolvedValue({ data: { ...CTX, isChair: true, stage: 'Setup', candidates: [], setup: { sheetLockedAt: null, canEditSheet: false, canOpen: true, openProblems: ['The secretary has not locked the score sheet yet.'] } } });
+  renderPage();
+  expect(await screen.findByRole('button', { name: 'Open scoring' })).toBeDisabled();
+  expect(screen.getByText('The secretary has not locked the score sheet yet.')).toBeInTheDocument();
 });

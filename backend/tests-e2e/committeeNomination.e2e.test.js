@@ -89,6 +89,8 @@ test("members' links stop working once their access end has passed", async () =>
   expectStatus(await api(tokens.shro).post(`${base}/nomination/submit`, {}), 200);
   expectStatus(await api(tokens.dhra).post(`${base}/nomination/approve`, {}), 200);
   await prisma.application.create({ data: { candidate: { create: { fullName: 'A Candidate', email: 'cand@example.com', candidateType: 'External' } }, vacancy: { connect: { id: vacancy.id } }, status: 'UnderReview', submittedDate: new Date() } });
+  // The sheet is locked before rating opens (UAT, 14 Dec 2026) - by the secretary on their link, or HR.
+  expectStatus(await api(tokens.shro).post(`${base}/sheet/lock`, {}), 200);
   expectStatus(await api(tokens.shro).post(`${base}/open`, {}), 200);
   const member = await prisma.shortlistMember.findFirst({ where: { isChair: true } });
   // The link alone opens nothing (two-step sign-in); a signed-in session does.
@@ -114,6 +116,8 @@ test('closing a scoring-2 committee snapshots Passed and Failed onto the applica
   for (const name of ['Ann Strong', 'Bob Weak']) {
     apps.push(await prisma.application.create({ data: { candidate: { create: { fullName: name, email: `${name.split(' ')[0].toLowerCase()}@example.com`, candidateType: 'External' } }, vacancy: { connect: { id: vacancy.id } }, status: 'UnderReview', submittedDate: new Date() } }));
   }
+  // The sheet is locked before rating opens (UAT, 14 Dec 2026) - by the secretary on their link, or HR.
+  expectStatus(await api(tokens.shro).post(`${base}/sheet/lock`, {}), 200);
   expectStatus(await api(tokens.shro).post(`${base}/open`, {}), 200);
   const exercise = await prisma.shortlistExercise.findUnique({ where: { vacancyId: vacancy.id } });
   expect(exercise.scoring).toBe(2);

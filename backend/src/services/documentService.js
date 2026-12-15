@@ -201,7 +201,10 @@ async function interviewReport(vacancyId) {
     + criteria.map((c, i) => `<tr><td>${i + 1}</td><td>${e(c.label)}</td><td>${c.maxMarks}</td></tr>`).join('')
     + `<tr><td></td><td><strong>Total</strong></td><td><strong>${panelRules.TOTAL_MARKS}</strong></td></tr></tbody></table>`;
   const withCompetency = panel.competencyWeight > 0;
-  const head = ['Rank', 'Candidate', ...panel.panelists.map((p) => e(p.name)), 'Oral (average)', ...(withCompetency ? ['Competency'] : []), 'Final score', 'Remark'];
+  // A column for each panelist who scores - not the secretary (UAT, 14 Dec
+  // 2026), unless they scored before then.
+  const scorers = panel.panelists.filter((p) => !p.isSecretary || rounds.some((r) => (r.panelScores || []).some((s) => s.panelistId === p.id)));
+  const head = ['Rank', 'Candidate', ...scorers.map((p) => e(p.name)), 'Oral (average)', ...(withCompetency ? ['Competency'] : []), 'Final score', 'Remark'];
   const totalBy = (r, p) => {
     const sc = r.panelScores.find((x) => x.panelistId === p.id);
     if (!sc) return '-';
@@ -215,7 +218,7 @@ async function interviewReport(vacancyId) {
         return `<tr><td>-</td><td>${e(name(r))}</td><td colspan="${head.length - 3}">Did not attend</td><td>Absent</td></tr>`;
       }
       const remark = r.score == null ? '-' : r.score >= panelRules.PASS_MARK ? 'Passed' : 'Not successful';
-      return `<tr><td>${rankOf.get(r.id) ?? '-'}</td><td>${e(name(r))}</td>${panel.panelists.map((p) => `<td>${totalBy(r, p)}</td>`).join('')}`
+      return `<tr><td>${rankOf.get(r.id) ?? '-'}</td><td>${e(name(r))}</td>${scorers.map((p) => `<td>${totalBy(r, p)}</td>`).join('')}`
         + `<td>${fmt(r.oralScore)}</td>${withCompetency ? `<td>${fmt(r.competencyScore)}</td>` : ''}<td><strong>${fmt(r.score)}</strong></td><td>${remark}</td></tr>`;
     }).join('')
     + '</tbody></table>';
@@ -226,9 +229,8 @@ async function interviewReport(vacancyId) {
     const gap = ranked[1] ? ` - ${fmt(ranked[0].score - ranked[1].score)} marks ahead of ${e(name(ranked[1]))} with ${fmt(ranked[1].score)}%` : '';
     analysis.push(`<p>${e(name(ranked[0]))} had the highest final score, ${fmt(ranked[0].score)}%${gap}.</p>`);
   }
-  const reviewed = held.filter((r) => r.panelReviewedAt);
-  // Each change of marks at the review: who, their total before and after,
-  // and why (one change of several marks is one line).
+  // Each change a panelist made to their submitted marks: who, their total
+  // before and after, and why (one change of several marks is one line).
   const reviewChanges = (r) => r.panelScores.flatMap((sc) => {
     const panelist = panel.panelists.find((p) => p.id === sc.panelistId);
     const groups = [];
@@ -245,14 +247,17 @@ async function interviewReport(vacancyId) {
     }
     return lines;
   });
-  const reviewNotes = reviewed.length
-    ? `<p>The panelists' scores for the following candidate(s) were more than ${panelRules.REVIEW_GAP} marks apart; the panel discussed them and the chair confirmed the result:</p><ul>`
-      + reviewed.map((r) => {
+  // What the panel changed after scoring - and, on panels from before 14 Dec
+  // 2026, the chair's note on a result the panel reviewed.
+  const observed = held.filter((r) => r.panelReviewedAt || reviewChanges(r).length);
+  const reviewNotes = observed.length
+    ? '<p>Changes the panelists made to their submitted marks, and why:</p><ul>'
+      + observed.map((r) => {
         const changes = reviewChanges(r);
-        return `<li>${e(name(r))}: ${e(r.panelReviewNote)} (${e(r.panelReviewedBy)})`
+        return `<li>${e(name(r))}${r.panelReviewedAt ? `: ${e(r.panelReviewNote)} (${e(r.panelReviewedBy)})` : ''}`
           + (changes.length ? `<ul>${changes.map((t) => `<li>${t}</li>`).join('')}</ul>` : '') + '</li>';
       }).join('') + '</ul>'
-    : '';
+    : '<p>No panelist changed their marks after submitting them.</p>';
   const items = [];
   if (appoint.length) items.push(`That ${appoint.map((r) => `<strong>${e(name(r))}</strong> (${fmt(r.score)}%)`).join(', ')} be appointed to the position of ${e(vacancy.title)}.`);
   else items.push(`That the position of ${e(vacancy.title)} be re-advertised, as no candidate reached the pass mark of ${panelRules.PASS_MARK}%.`);

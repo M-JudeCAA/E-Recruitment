@@ -9,6 +9,7 @@ const accessLog = require('../services/accessLogService');
 const audit = require('../services/auditService');
 const meritList = require('../services/meritListService');
 const { notifyCandidate } = require('../services/candidateNotificationService');
+const heldRegrets = require('../services/heldRegretService');
 const reinstatement = require('../services/applicationReinstatementService');
 const { cancelUpcomingInterviews } = require('../services/applicationWithdrawalService');
 const { broadcastDashboardEvent } = require('../realtime/dashboardSocket');
@@ -211,6 +212,8 @@ async function reject(req, res) {
   const result = await applicationModel.updateIfStatus(applicationId, application.status, {
     status: 'Rejected', rejectedAt: new Date(), rejectedById: req.user.id, rejectionReason: reason,
     statusBeforeRejection: application.status,
+    // The candidate is told once the job is closed (heldRegretService).
+    regretHeldAt: new Date(),
     rank: null, listStatus: null, ...meritList.CLEARED_MERIT, rankVersion: { increment: 1 }
   });
   if (result.count === 0) {
@@ -228,19 +231,10 @@ async function reject(req, res) {
     before: application, after: { status: 'Rejected' }, fields: ['status'], comment: reason
   });
 
-  // The rejection itself already committed above - a notification/mail
-  // failure here must not turn an otherwise-successful reject into a 500
-  // (which would also make the frontend show an error for an action that
-  // actually succeeded, and any retry would then hit the 409 above).
-  try {
-    await notifyCandidate(
-      application.candidateId, 'ApplicationRejected',
-      `We're sorry to let you know your application for "${application.vacancy.title}" was not successful this time.` +
-        (reason ? ` ${reason}` : '')
-    );
-  } catch (err) {
-    console.error(`Failed to notify candidate ${application.candidateId} of rejection for application ${applicationId}:`, err);
-  }
+  // No message now: unsuccessful candidates are thanked together once the
+  // vacancy is filled or its recruitment ends (UAT, 14 Dec 2026 -
+  // heldRegretService) - straight away if that has already happened.
+  await heldRegrets.releaseIfConcluded(application.vacancyId, audit.actorFrom(req));
 
   const updated = await applicationModel.findById(applicationId, { vacancy: true, rejectedBy: { select: { name: true } } });
   res.json(updated);
@@ -266,14 +260,18 @@ async function reinstate(req, res) {
     fields: ['status', 'rejectionReason'], comment: reason,
     details: { rejectedById: application.rejectedById, rejectedAt: application.rejectedAt }
   });
-  try {
-    await notifyCandidate(
-      application.candidateId, 'ApplicationReinstated',
-      `An update on your application for "${application.vacancy.title}": it is being considered again. `
-        + 'Please disregard our earlier message that it was unsuccessful - we apologise for the confusion. We will be in touch about the next step.'
-    );
-  } catch (err) {
-    console.error(`Failed to notify candidate ${application.candidateId} that application ${applicationId} was reinstated:`, err);
+  // A candidate whose thank-you was still held never heard they were
+  // unsuccessful - there is nothing to take back, so nothing is sent.
+  if (!application.regretHeldAt) {
+    try {
+      await notifyCandidate(
+        application.candidateId, 'ApplicationReinstated',
+        `An update on your application for "${application.vacancy.title}": it is being considered again. `
+          + 'Please disregard our earlier message that it was unsuccessful - we apologise for the confusion. We will be in touch about the next step.'
+      );
+    } catch (err) {
+      console.error(`Failed to notify candidate ${application.candidateId} that application ${applicationId} was reinstated:`, err);
+    }
   }
   broadcastDashboardEvent('ApplicationUpdated', { applicationId, vacancyId: application.vacancyId });
   res.json(await applicationModel.findById(applicationId, { vacancy: true }));

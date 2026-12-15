@@ -1,6 +1,10 @@
 const model = require('../models/interviewPanelModel');
 const rules = require('../services/interviewPanelService');
-const { computeResults } = require('./interviewPanelController');
+const prisma = require('../config/db');
+const { sendError } = require('../utils/errorResponse');
+const {
+  computeResults, closePanel, scorersOf, sheetChanges, sheetEditor, setSheetLock, setupAccess, openScoringFor
+} = require('./interviewPanelController');
 const { sendUploadedFile, sendPreview, downloadOptions } = require('./fileController');
 const accessLog = require('../services/accessLogService');
 const verification = require('../services/committeeVerificationService');
@@ -18,11 +22,19 @@ const { internalFrontendUrl } = require('../config/frontendUrl');
 // otherwise. The panelist sees every candidate the panel interviews and can
 // score any of them at any time once scoring is open - the candidate being
 // there is what matters, not the booked time. Their marks are private until
-// every panelist has scored that candidate; then everyone's are shown, and
-// where the totals are more than REVIEW_GAP apart the panel reviews them:
-// each panelist may change their own marks with a reason (kept), and the
-// chair confirms the result - or the secretary, if the chair stood down for
-// that candidate.
+// every scoring panelist has scored that candidate; then everyone's are
+// shown. A panelist may change their own submitted marks until the panel
+// closes, with a reason (kept). No review of far-apart totals (UAT, 14 Dec
+// 2026).
+//
+// The secretary scores nobody (UAT, 14 Dec 2026): their link shows how
+// scoring stands and lets them - or the chair - close the panel once every
+// candidate is scored. A secretary who scored before then keeps those marks.
+//
+// Before scoring (UAT, 14 Dec 2026): once the DHRA approves the panel the
+// chair's and secretary's links work. The secretary - the chair when there
+// is none - edits the score sheet and locks it; the chair opens scoring.
+// HR can do each of these too.
 
 const SCOPE = 'interview';
 // A panel EXCO sent back for review lists the candidates already recorded too.
@@ -34,7 +46,7 @@ async function loadPanelist(req, res, { verified = true } = {}) {
   if (!panelist) { res.status(410).json({ error: 'This link is no longer valid - ask HR for the current one' }); return null; }
   req.committeeMember = { id: panelist.id, name: `${panelist.name} (interview panel)`, email: panelist.email };
   const { panel } = panelist;
-  if (panel.status === 'Setup') { res.status(410).json({ error: 'Scoring has not opened yet - HR will let you know' }); return null; }
+  if (panel.status === 'Setup' && !setupAccess(panel, panelist)) { res.status(410).json({ error: 'Scoring has not opened yet - HR will let you know' }); return null; }
   if (panel.status === 'Closed') { res.status(410).json({ error: 'This interview panel has closed. Thank you.' }); return null; }
   if (panel.accessExpiresAt && new Date(panel.accessExpiresAt) <= new Date()) {
     res.status(410).json({ error: 'Access to this interview panel has ended. Please contact HR if you still need it.' }); return null;
@@ -135,13 +147,21 @@ async function signOut(req, res) {
 
 const mineOf = (row, panelist) => row.scores.find((s) => s.panelistId === panelist.id) || null;
 
-// Who confirms a result the panel reviewed: the chair, or the secretary if
-// the chair stood down for that candidate.
-function confirmerFor(panel, row) {
-  const chair = panel.panelists.find((p) => p.isChair);
-  const chairOut = !chair || row.scores.some((s) => s.panelistId === chair.id && s.conflict);
-  if (!chairOut) return chair;
-  return panel.panelists.find((p) => p.isSecretary && !row.scores.some((s) => s.panelistId === p.id && s.conflict)) || null;
+// The secretary scores nobody - unless they already had, before 14 Dec 2026.
+const scoresHere = (panelist, row) => !panelist.isSecretary || row.scores.some((s) => s.panelistId === panelist.id);
+const NOT_A_SCORER = 'The secretary doesn\'t score candidates';
+// Who may close the panel from their link.
+const mayClose = (panelist) => panelist.isChair || panelist.isSecretary;
+
+// What still stops the panel closing, in plain words, for the chair and secretary.
+function closeProblems(rows, panel) {
+  const live = rows.filter(onList(panel));
+  return {
+    notScored: live.filter((r) => r.counted === 0).map((r) => r.candidateName),
+    tooFew: live.filter((r) => r.counted > 0 && r.insufficient).map((r) => r.candidateName),
+    competency: panel.competencyWeight > 0 ? live.filter((r) => !r.insufficient && r.competency == null).map((r) => r.candidateName) : [],
+    drafts: live.flatMap((r) => r.scores.filter((s) => !s.submitted && !s.conflict).map((s) => `${s.name} (${r.candidateName})`))
+  };
 }
 
 function stateOf(mine) {
@@ -155,9 +175,26 @@ async function view(req, res) {
   const panelist = await loadPanelist(req, res);
   if (!panelist) return;
   const { panel } = panelist;
+  // Before scoring: the sheet, for the secretary to lock and the chair to open.
+  if (panel.status === 'Setup') {
+    return res.json({
+      stage: 'Setup',
+      name: panelist.name, isChair: panelist.isChair, isSecretary: panelist.isSecretary,
+      vacancy: panel.vacancy, criteria: panel.criteria, competencyWeight: panel.competencyWeight, passMark: rules.PASS_MARK,
+      scores: !panelist.isSecretary, candidates: [],
+      panelists: panel.panelists.map((p) => ({ name: p.name, isChair: p.isChair, isSecretary: p.isSecretary })),
+      setup: {
+        sheetLockedAt: panel.sheetLockedAt, sheetLockedBy: panel.sheetLockedBy,
+        canEditSheet: sheetEditor(panelist, panel),
+        canOpen: panelist.isChair,
+        openProblems: panel.sheetLockedAt ? [] : [sheetEditor(panelist, panel) ? 'Lock the score sheet first.' : 'The secretary has not locked the score sheet yet.']
+      }
+    });
+  }
   await model.attachRounds(panel.id, panel.vacancyId);
   const rows = await computeResults(panel);
   res.json({
+    stage: panel.status,
     name: panelist.name,
     isChair: panelist.isChair,
     isSecretary: panelist.isSecretary,
@@ -165,7 +202,9 @@ async function view(req, res) {
     criteria: panel.criteria,
     competencyWeight: panel.competencyWeight,
     passMark: rules.PASS_MARK,
-    reviewGap: rules.REVIEW_GAP,
+    scores: !panelist.isSecretary || rows.some((r) => r.scores.some((s) => s.panelistId === panelist.id)),
+    canClose: mayClose(panelist),
+    closeProblems: mayClose(panelist) ? closeProblems(rows, panel) : null,
     panelists: panel.panelists.map((p) => ({ name: p.name, isChair: p.isChair, isSecretary: p.isSecretary })),
     // EXCO sent the report back: why, for every panelist to see.
     reopened: panel.reopenedAt ? { at: panel.reopenedAt, reason: panel.reopenReason } : null,
@@ -180,20 +219,14 @@ async function view(req, res) {
         myTotal: mine && !mine.conflict ? mine.total : null,
         panelDone: r.panelDone,
         scored: r.counted,
-        needsReview: r.panelDone && r.needsReview,
+        scorers: scorersOf(panel, { panelScores: r.scores }).length,
         reviewed: r.reviewed,
-        oral: r.panelDone && mine?.submitted ? r.oral : null
+        // The secretary follows the results; a panelist sees them once they have scored.
+        oral: r.panelDone && (mine?.submitted || panelist.isSecretary) ? r.oral : null,
+        final: r.panelDone && (mine?.submitted || panelist.isSecretary) ? r.final : null
       };
     })
   });
-}
-
-// After a panelist's marks change: once everyone has scored a candidate and
-// the totals are more than REVIEW_GAP apart, the panel's review starts -
-// recorded on the round, so it lasts until the chair confirms the result.
-async function startReviewIfFar(panel, roundId) {
-  const row = (await computeResults(panel)).find((r) => r.roundId === roundId);
-  if (row && row.panelDone && row.flagged && !row.panelReviewRequiredAt && !row.reviewed) await model.startReview(roundId, new Date());
 }
 
 async function loadRow(req, res, panelist) {
@@ -219,9 +252,8 @@ async function candidate(req, res) {
     action: 'Viewed a candidate (interview panel)', vacancyId: app.vacancyId, applicationId: app.id, candidateIds: [app.candidateId], committeeMember: req.committeeMember
   });
   const mine = mineOf(row, panelist);
-  const confirmer = confirmerFor(panel, row);
-  // Not for a panelist who stood down for this candidate.
-  const shown = row.panelDone && Boolean(mine?.submitted);
+  // Not for a panelist who stood down for this candidate; the secretary sees them.
+  const shown = row.panelDone && (Boolean(mine?.submitted) || (panelist.isSecretary && !mine));
   res.json({
     roundId: row.roundId,
     roundNumber: row.roundNumber,
@@ -232,20 +264,21 @@ async function candidate(req, res) {
     coverLetterUrl: fileUrl(app.coverLetterUrl),
     criteria: panel.criteria,
     mine: mine ? { marks: mine.marks, comments: mine.comments, comment: mine.comment, total: mine.total, submitted: mine.submitted, conflict: mine.conflict ? { reason: mine.conflictReason } : null, changes: mine.changes } : null,
-    editable: !mine || (!mine.submitted && !mine.conflict),
+    scores: scoresHere(panelist, row),
+    editable: scoresHere(panelist, row) && (!mine || (!mine.submitted && !mine.conflict)),
     panelDone: row.panelDone,
-    waitingFor: row.panelDone ? [] : panel.panelists
+    waitingFor: row.panelDone ? [] : scorersOf(panel, { panelScores: row.scores })
       .filter((p) => !row.scores.some((s) => s.panelistId === p.id && (s.submitted || s.conflict)))
       .map((p) => p.name),
     panel: shown ? {
       scores: row.scores.filter((s) => s.submitted && !s.conflict).map((s) => ({ name: s.name, total: s.total, marks: s.marks, comment: s.comment, changes: s.changes })),
-      oral: row.oral, spread: row.spread, flagged: row.flagged, needsReview: row.needsReview,
+      oral: row.oral, spread: row.spread, final: row.final,
+      // A review confirmed before 14 Dec 2026, kept for the record.
       review: row.reviewed ? { note: row.panelReviewNote, by: row.panelReviewedBy, at: row.panelReviewedAt } : null,
-      // At EXCO's review any submitted marks may change, not only far-apart ones.
-      canRevise: (row.needsReview || Boolean(panel.reopenedAt)) && Boolean(mine?.submitted),
-      canConfirm: row.needsReview && confirmer?.id === panelist.id,
-      confirmer: confirmer?.name || null
-    } : null
+      canRevise: Boolean(mine?.submitted) && !mine.conflict
+    } : null,
+    // Before everyone has scored, a panelist can still change their own submitted marks.
+    canRevise: Boolean(mine?.submitted) && !mine.conflict
   });
 }
 
@@ -279,9 +312,10 @@ async function saveMarks(req, res) {
   if (!panelist) return;
   const row = await loadRow(req, res, panelist);
   if (!row) return;
+  if (!scoresHere(panelist, row)) return res.status(403).json({ error: NOT_A_SCORER, code: 'SECRETARY_DOES_NOT_SCORE' });
   const mine = mineOf(row, panelist);
   if (mine?.conflict) return res.status(422).json({ error: 'You stood down for this candidate' });
-  if (mine?.submitted) return res.status(422).json({ error: 'You have submitted your marks for this candidate - they can only change at the panel\'s review' });
+  if (mine?.submitted) return res.status(422).json({ error: 'You have submitted your marks for this candidate - to change them, give your reason (Change my marks)' });
   const { criteria } = panelist.panel;
   const { marks, error } = readMarks(criteria, req.body?.marks, { partial: true });
   if (error) return res.status(400).json({ error });
@@ -296,6 +330,7 @@ async function submit(req, res) {
   if (!panelist) return;
   const row = await loadRow(req, res, panelist);
   if (!row) return;
+  if (!scoresHere(panelist, row)) return res.status(403).json({ error: NOT_A_SCORER, code: 'SECRETARY_DOES_NOT_SCORE' });
   const mine = mineOf(row, panelist);
   if (mine?.conflict) return res.status(422).json({ error: 'You stood down for this candidate' });
   if (mine?.submitted) return res.status(409).json({ error: 'You have already submitted your marks for this candidate' });
@@ -311,7 +346,6 @@ async function submit(req, res) {
   if (!score || !rules.complete(criteria, score.marks)) return res.status(422).json({ error: 'Give a mark for every criterion before you submit' });
   const result = await model.submitScore(score.id, new Date());
   if (result.count === 0) return res.status(409).json({ error: 'You have already submitted your marks for this candidate' });
-  await startReviewIfFar(panelist.panel, row.roundId);
   broadcastDashboardEvent('InterviewPanelUpdated', { vacancyId: panelist.panel.vacancyId });
   res.json({ message: 'Your marks have been submitted.' });
 }
@@ -323,30 +357,26 @@ async function declareConflict(req, res) {
   if (!panelist) return;
   const row = await loadRow(req, res, panelist);
   if (!row) return;
+  if (!scoresHere(panelist, row)) return res.status(403).json({ error: NOT_A_SCORER, code: 'SECRETARY_DOES_NOT_SCORE' });
   const mine = mineOf(row, panelist);
   if (mine?.submitted) return res.status(422).json({ error: 'You have already submitted your marks for this candidate' });
   if (mine?.conflict) return res.status(409).json({ error: 'You have already stood down for this candidate' });
   const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 1000) : '';
   if (reason.length < 3) return res.status(400).json({ error: 'Please say briefly why' });
   await model.saveScore(panelist.id, row.roundId, { marks: {}, comments: null, comment: null, conflictAt: new Date(), conflictReason: reason });
-  await startReviewIfFar(panelist.panel, row.roundId);
   broadcastDashboardEvent('InterviewPanelUpdated', { vacancyId: panelist.panel.vacancyId });
   res.json({ message: 'Recorded. You won\'t score this candidate.' });
 }
 
-// PUT revise { marks, reason } - at the panel's review of a result whose
-// totals are far apart: the panelist changes their own submitted marks,
-// with the reason; each changed mark is kept.
+// PUT revise { marks, reason } - the panelist changes their own submitted
+// marks, any time until the panel closes, with the reason; each changed
+// mark is kept and printed on the report.
 async function revise(req, res) {
   const panelist = await loadPanelist(req, res);
   if (!panelist) return;
   const row = await loadRow(req, res, panelist);
   if (!row) return;
   const mine = mineOf(row, panelist);
-  // At EXCO's review (a reopened panel) any submitted marks may change.
-  if (!row.panelDone || !(row.needsReview || panelist.panel.reopenedAt)) {
-    return res.status(422).json({ error: 'Marks are changed only at the panel\'s review of a result whose totals are far apart' });
-  }
   if (!mine?.submitted || mine.conflict) return res.status(422).json({ error: 'Only a panelist whose submitted marks count can change them' });
   const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 2000) : '';
   if (reason.length < MIN_REASON) return res.status(400).json({ error: 'Say why you are changing your marks (10 characters or more)' });
@@ -358,28 +388,26 @@ async function revise(req, res) {
     .map((c) => ({ criterionId: c.id, fromValue: mine.marks?.[c.id] ?? null, toValue: marks[c.id], reason, panelistName: panelist.name }));
   if (changes.length === 0) return res.status(422).json({ error: 'Those are already your marks' });
   await model.reviseScore(mine.scoreId, marks, changes);
-  await startReviewIfFar(panelist.panel, row.roundId);
   broadcastDashboardEvent('InterviewPanelUpdated', { vacancyId: panelist.panel.vacancyId });
   res.json({ message: 'Your marks have been changed.' });
 }
 
-// POST confirm { note } - the chair (or the secretary, if the chair stood
-// down for the candidate) confirms a reviewed result, with the panel's note.
-async function confirm(req, res) {
+// POST close { } - the chair or the secretary closes the panel from their
+// link (UAT, 14 Dec 2026), once every candidate is scored - the same close
+// as HR's (interviewPanelController.closePanel), never with marks saved but
+// not submitted: those panelists submit first, or HR closes.
+async function close(req, res) {
   const panelist = await loadPanelist(req, res);
   if (!panelist) return;
-  const row = await loadRow(req, res, panelist);
-  if (!row) return;
-  if (!row.panelDone || !row.needsReview) return res.status(422).json({ error: 'There is nothing waiting for confirmation on this candidate' });
-  const confirmer = confirmerFor(panelist.panel, row);
-  if (confirmer?.id !== panelist.id) {
-    return res.status(403).json({ error: confirmer ? `${confirmer.name} confirms this result` : 'The chair stood down for this candidate and there is no secretary - ask HR' });
+  if (!mayClose(panelist)) return res.status(403).json({ error: 'The chair or the secretary closes the panel' });
+  const result = await closePanel(req, panelist.panel, { force: false, staffId: null, byName: `${panelist.name} (${panelist.isChair ? 'chair' : 'secretary'})` });
+  if (result.status !== 200) {
+    if (result.body?.code === 'SCORES_NOT_SUBMITTED') {
+      return res.status(409).json({ ...result.body, error: `${result.body.error}. Ask them to submit, or ask HR to close the panel.` });
+    }
+    return res.status(result.status).json(result.body);
   }
-  const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 2000) : '';
-  if (note.length < MIN_REASON) return res.status(400).json({ error: 'Record what the panel agreed (10 characters or more)' });
-  await model.updateRound(row.roundId, { panelReviewNote: note, panelReviewedAt: new Date(), panelReviewedBy: panelist.name });
-  broadcastDashboardEvent('InterviewPanelUpdated', { vacancyId: panelist.panel.vacancyId });
-  res.json({ message: 'The result is confirmed.' });
+  res.json({ message: 'The interview panel is closed. Thank you - HR will print the interview report for signature.' });
 }
 
 // --- documents and the advert ---
@@ -416,4 +444,52 @@ async function advert(req, res) {
   res.json(toPublicVacancy(advertised));
 }
 
-module.exports = { sendCode, verify, signInWithMicrosoft, signOut, view, candidate, saveMarks, submit, declareConflict, revise, confirm, file, filePreview, advert };
+const panelistLabel = (panelist) => `${panelist.name} (${panelist.isChair ? 'chair' : 'secretary'})`;
+
+// PATCH sheet - the secretary (the chair when there is none) edits the score
+// sheet before it is locked (UAT, 14 Dec 2026).
+async function updateSheet(req, res) {
+  const panelist = await loadPanelist(req, res);
+  if (!panelist) return;
+  if (!sheetEditor(panelist, panelist.panel)) return res.status(403).json({ error: 'The secretary prepares the score sheet' });
+  let sheet;
+  try {
+    sheet = sheetChanges(panelist.panel, req.body || {});
+  } catch (err) {
+    return sendError(res, err, 400);
+  }
+  if (sheet.error) return res.status(sheet.status).json({ error: sheet.error, ...(sheet.code ? { code: sheet.code } : {}) });
+  await model.update(panelist.panel.id, sheet.data);
+  await prisma.auditLog.create({ data: {
+    entityType: 'Vacancy', entityId: panelist.panel.vacancyId, action: `Interview score sheet edited by ${panelistLabel(panelist)}`, performedById: null,
+    payload: { criteria: sheet.data.criteria, competencyWeight: sheet.data.competencyWeight }
+  } });
+  broadcastDashboardEvent('InterviewPanelUpdated', { vacancyId: panelist.panel.vacancyId });
+  return view(req, res);
+}
+
+// POST / DELETE sheet/lock - the secretary (the chair when there is none) locks or unlocks it.
+async function lockSheet(req, res) {
+  const panelist = await loadPanelist(req, res);
+  if (!panelist) return;
+  if (!sheetEditor(panelist, panelist.panel)) return res.status(403).json({ error: 'The secretary locks the score sheet' });
+  const result = await setSheetLock(panelist.panel, req.method !== 'DELETE', { byName: panelistLabel(panelist) });
+  if (result.status !== 200) return res.status(result.status).json(result.body);
+  return view(req, res);
+}
+
+// POST open - the chair opens scoring (the same as HR's).
+async function openScoring(req, res) {
+  const panelist = await loadPanelist(req, res);
+  if (!panelist) return;
+  if (!panelist.isChair) return res.status(403).json({ error: 'The chair opens scoring' });
+  if (panelist.panel.status !== 'Setup') return res.status(409).json({ error: 'Scoring has already been opened' });
+  const result = await openScoringFor(req, panelist.panel, { byName: panelistLabel(panelist) });
+  if (result.status !== 200) return res.status(result.status).json(result.body);
+  return view(req, res);
+}
+
+module.exports = {
+  sendCode, verify, signInWithMicrosoft, signOut, view, candidate, saveMarks, submit, declareConflict, revise, close, file, filePreview, advert,
+  updateSheet, lockSheet, openScoring
+};

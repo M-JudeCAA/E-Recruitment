@@ -1,6 +1,10 @@
 const model = require('../models/shortlistCommitteeModel');
 const committee = require('../services/shortlistCommitteeService');
-const { computeRanking } = require('./shortlistCommitteeController');
+const {
+  computeRanking, closeExercise, sheetChanges, sheetEditor, setSheetLock, setupAccess, openRatingFor, startModerationFor
+} = require('./shortlistCommitteeController');
+const prisma = require('../config/db');
+const { sendError } = require('../utils/errorResponse');
 const { sendUploadedFile, sendPreview, downloadOptions } = require('./fileController');
 const accessLog = require('../services/accessLogService');
 const { broadcastDashboardEvent } = require('../realtime/dashboardSocket');
@@ -20,6 +24,16 @@ const { internalFrontendUrl } = require('../config/frontendUrl');
 // rater's view, to rule on - except for an applicant the chair stood down
 // from, whose items go to the acting chair HR names for them. Documents open through this link only for the
 // member's own applicants.
+//
+// The secretary rates nobody (UAT, 14 Dec 2026): their link shows how
+// rating stands and, at moderation, the disputed items and scores. The chair
+// or the secretary closes the exercise from their link once every dispute is
+// settled (close).
+//
+// Before rating (UAT, 14 Dec 2026): once the DHRA approves the committee the
+// chair's and secretary's links work. The secretary - the chair when there
+// is none - edits the assessment sheet and locks it; the chair opens rating
+// and, after it, starts the joint review. HR can do each of these too.
 
 function parseJsonList(text) {
   try {
@@ -37,7 +51,7 @@ async function loadMember(req, res, { verified = true } = {}) {
   // Who is acting through the link, for the audit and activity logs.
   req.committeeMember = { id: member.id, name: member.name, email: member.email };
   const { status } = member.exercise;
-  if (status === 'Setup') { res.status(410).json({ error: 'Rating has not opened yet - HR will let you know' }); return null; }
+  if (status === 'Setup' && !setupAccess(member.exercise, member)) { res.status(410).json({ error: 'Rating has not opened yet - HR will let you know' }); return null; }
   if (status === 'Closed') { res.status(410).json({ error: 'This shortlisting exercise has closed. Thank you.' }); return null; }
   if (member.exercise.accessExpiresAt && new Date(member.exercise.accessExpiresAt) <= new Date()) {
     res.status(410).json({ error: 'Access to this shortlisting exercise has ended. Please contact HR if you still need it.' }); return null;
@@ -188,7 +202,44 @@ async function view(req, res) {
   };
   // Every member follows the moderation (UAT, 3 Dec 2026: their link
   // stays useful after they submit); only the chair or an acting chair rules.
-  if (exercise.status === 'Moderation') body.disputes = await disputesFor(exercise, member);
+  // Before rating: the sheet, for the secretary to lock and the chair to open.
+  if (exercise.status === 'Setup') {
+    const vacancy = await vacancyModel.findById(exercise.vacancyId);
+    const deadlineAhead = Boolean(vacancy?.deadline && new Date(vacancy.deadline) > new Date());
+    body.rates = !member.isSecretary;
+    body.setup = {
+      sheetLockedAt: exercise.sheetLockedAt, sheetLockedBy: exercise.sheetLockedBy,
+      ratersPerApplicant: exercise.ratersPerApplicant, calibrationCount: exercise.calibrationCount,
+      applicationDeadline: vacancy?.deadline || null,
+      canEditSheet: sheetEditor(member, exercise),
+      canOpen: member.isChair,
+      openProblems: [
+        !exercise.sheetLockedAt && (sheetEditor(member, exercise) ? 'Lock the assessment sheet first.' : 'The secretary has not locked the assessment sheet yet.'),
+        deadlineAhead && 'Rating opens once the application deadline has passed.'
+      ].filter(Boolean)
+    };
+    return res.json(body);
+  }
+  const ranking = exercise.status === 'Moderation' || member.isSecretary || member.isChair ? await computeRanking(exercise) : null;
+  if (exercise.status === 'Moderation') body.disputes = await disputesFor(exercise, member, ranking);
+  // The secretary rates nobody: how the committee's rating stands instead.
+  body.rates = !member.isSecretary || assignments.length > 0;
+  if (member.isSecretary || member.isChair) {
+    const given = new Set(ranking.assignments.map((a) => a.memberId));
+    body.progress = exercise.members.filter((m) => given.has(m.id)).map((m) => ({
+      name: m.name, isChair: m.isChair, submitted: Boolean(m.submittedAt),
+      assigned: ranking.assignments.filter((a) => a.memberId === m.id).length
+    }));
+  }
+  // The chair closes rating and starts the joint review.
+  if (member.isChair && exercise.status === 'Rating') {
+    body.moderation = { allowed: true, pending: (body.progress || []).filter((p) => p.assigned > 0 && !p.submitted).map((p) => p.name) };
+  }
+  // Who may close it from here, and what still stands in the way.
+  if ((member.isSecretary || member.isChair) && exercise.status === 'Moderation') {
+    const disputed = ranking.rows.filter((r) => r.band === 'Disputed').map((r) => r.candidateName);
+    body.close = { allowed: true, disputed };
+  }
   res.json(body);
 }
 
@@ -348,6 +399,7 @@ async function submit(req, res) {
   const member = await loadMember(req, res);
   if (!member || !assertRatingOpen(member, res)) return;
   const assignments = await model.findMemberAssignments(member.id);
+  if (member.isSecretary && assignments.length === 0) return res.status(403).json({ error: 'The secretary doesn\'t rate applicants', code: 'SECRETARY_DOES_NOT_RATE' });
   const incomplete = assignments.filter((a) => !completeFor(member.exercise.criteria, a, scoringOf(member.exercise)));
   if (incomplete.length) {
     return res.status(422).json({ error: `${incomplete.length} applicant(s) still need every criterion rated`, incomplete: incomplete.map((a) => a.applicationId) });
@@ -487,4 +539,80 @@ async function advert(req, res) {
   res.json(toPublicVacancy(advertised));
 }
 
-module.exports = { sendCode, verify, signInWithMicrosoft, signOut, view, applicant, advert, scores, revise, saveRatings, declareConflict, submit, decide, file, filePreview };
+// POST close - the chair or the secretary closes the exercise once every
+// disputed item is settled (UAT, 14 Dec 2026): the same close as HR's
+// (shortlistCommitteeController.closeExercise). HR then proposes the
+// interview shortlist from the committee's ranking, as before.
+async function close(req, res) {
+  const member = await loadMember(req, res);
+  if (!member) return;
+  if (!member.isChair && !member.isSecretary) return res.status(403).json({ error: 'The chair or the secretary closes the exercise' });
+  if (member.exercise.status !== 'Moderation') return res.status(422).json({ error: 'The exercise can be closed once rating has closed and the joint review is under way' });
+  const result = await closeExercise(req, member.exercise, { staffId: null, byName: `${member.name} (${member.isChair ? 'chair' : 'secretary'})` });
+  if (result.status !== 200) return res.status(result.status).json(result.body);
+  res.json({ message: 'The shortlisting exercise is closed. Thank you - HR will print the shortlisting report for signature.' });
+}
+
+const memberLabel = (member) => `${member.name} (${member.isChair ? 'chair' : 'secretary'})`;
+
+// PATCH sheet - the secretary (the chair when there is none) edits the
+// assessment sheet before it is locked (UAT, 14 Dec 2026).
+async function updateSheet(req, res) {
+  const member = await loadMember(req, res);
+  if (!member) return;
+  if (!sheetEditor(member, member.exercise)) return res.status(403).json({ error: 'The secretary prepares the assessment sheet' });
+  let sheet;
+  try {
+    sheet = sheetChanges(member.exercise, req.body || {});
+  } catch (err) {
+    return sendError(res, err, 400);
+  }
+  if (sheet.error) return res.status(sheet.status).json({ error: sheet.error, ...(sheet.code ? { code: sheet.code } : {}) });
+  await prisma.shortlistExercise.update({ where: { id: member.exercise.id }, data: sheet.data });
+  await prisma.auditLog.create({ data: { entityType: 'Vacancy', entityId: member.exercise.vacancyId, action: `Assessment sheet edited by ${memberLabel(member)}`, performedById: null, payload: { fields: Object.keys(sheet.data) } } });
+  broadcastDashboardEvent('ShortlistCommitteeUpdated', { vacancyId: member.exercise.vacancyId });
+  return view(req, res);
+}
+
+// POST / DELETE sheet/lock - the secretary (the chair when there is none) locks or unlocks it.
+async function lockSheet(req, res) {
+  const member = await loadMember(req, res);
+  if (!member) return;
+  if (!sheetEditor(member, member.exercise)) return res.status(403).json({ error: 'The secretary locks the assessment sheet' });
+  const result = await setSheetLock(member.exercise, req.method !== 'DELETE', { byName: memberLabel(member) });
+  if (result.status !== 200) return res.status(result.status).json(result.body);
+  return view(req, res);
+}
+
+// POST open - the chair opens rating (the same as HR's).
+async function openRating(req, res) {
+  const member = await loadMember(req, res);
+  if (!member) return;
+  if (!member.isChair) return res.status(403).json({ error: 'The chair opens rating' });
+  if (member.exercise.status !== 'Setup') return res.status(409).json({ error: 'Rating has already been opened' });
+  const result = await openRatingFor(req, member.exercise, { byName: memberLabel(member) });
+  if (result.status !== 200) return res.status(result.status).json(result.body);
+  res.json({ message: `Rating is open: ${result.body.applicants} applicant(s) were given out, and every member has been emailed their link.` });
+}
+
+// POST moderation - the chair closes rating and starts the joint review on
+// the disputed items. Never over members who haven't submitted - HR can.
+async function startModeration(req, res) {
+  const member = await loadMember(req, res);
+  if (!member) return;
+  if (!member.isChair) return res.status(403).json({ error: 'The chair starts the joint review' });
+  if (member.exercise.status !== 'Rating') return res.status(409).json({ error: 'Rating has already closed' });
+  const result = await startModerationFor(req, member.exercise, { byName: memberLabel(member) });
+  if (result.status !== 200) {
+    if (result.body?.code === 'MEMBERS_NOT_SUBMITTED') {
+      return res.status(409).json({ ...result.body, error: `${result.body.error}. Ask them to submit, or ask HR to close rating.` });
+    }
+    return res.status(result.status).json(result.body);
+  }
+  return view(req, res);
+}
+
+module.exports = {
+  sendCode, verify, signInWithMicrosoft, signOut, view, applicant, advert, scores, revise, saveRatings, declareConflict, submit, decide, close, file, filePreview,
+  updateSheet, lockSheet, openRating, startModeration
+};

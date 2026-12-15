@@ -18,6 +18,7 @@ import VacancyInterviewsPanel from '../components/VacancyInterviewsPanel';
 import MeritListBoard from '../components/MeritListBoard';
 import VacancyActions from '../components/workspace/VacancyActions';
 import { AdvertEvidencePanel } from '../components/workspace/AdvertEvidence';
+import HeldRegrets from '../components/workspace/HeldRegrets';
 import ApplicantsTable from '../components/workspace/ApplicantsTable';
 import ShareJobButton from '../components/workspace/ShareJobButton';
 import { PageTop, Meta, Panel, KeyValues, Pill, SidePanel, formatDay, rankOf, ROLE_RANK, currentStaffId } from '../components/workspace/ui';
@@ -264,6 +265,7 @@ export default function VacancyWorkspace() {
         <div className="ws-stack">
           <RequisitionPanel vacancy={v} staffRole={staff?.role} onChanged={changed} />
           <AdvertEvidencePanel vacancy={v} staffRole={staff?.role} onChanged={changed} />
+          <HeldRegrets vacancy={v} staffRole={staff?.role} onChanged={changed} />
           <Panel title="Hiring manager" note="Emailed at each step: advertised, shortlist, interviews, merit list, offers.">
             <HiringManagerPicker
               value={v.hiringManagerEmail ? { name: v.hiringManagerName, email: v.hiringManagerEmail, jobTitle: v.hiringManagerJobTitle } : null}

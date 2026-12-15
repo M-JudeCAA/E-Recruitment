@@ -18,7 +18,13 @@ router.put('/:token/candidates/:roundId/marks', controller.saveMarks);
 router.post('/:token/candidates/:roundId/submit', controller.submit);
 router.post('/:token/candidates/:roundId/conflict', controller.declareConflict);
 router.put('/:token/candidates/:roundId/revise', controller.revise);
-router.post('/:token/candidates/:roundId/confirm', controller.confirm);
+// The chair or the secretary closes the panel once every candidate is scored (UAT, 14 Dec 2026).
+router.post('/:token/close', controller.close);
+// Before scoring (UAT, 14 Dec 2026): the secretary edits and locks the score sheet, the chair opens scoring.
+router.patch('/:token/sheet', controller.updateSheet);
+router.post('/:token/sheet/lock', controller.lockSheet);
+router.delete('/:token/sheet/lock', controller.lockSheet);
+router.post('/:token/open', controller.openScoring);
 router.get('/:token/files/:filename/preview', controller.filePreview);
 router.get('/:token/files/:filename', controller.file);
 

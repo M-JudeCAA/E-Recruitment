@@ -97,22 +97,21 @@ describe('the shortlisting report', () => {
     expect(closure.endRecruitment).toHaveBeenCalledWith(VACANCY, 'Open', expect.stringContaining('EXCO rejected the shortlisting report'), 50);
   });
 
-  test('approved with changes: the struck-off candidate is thanked and told only that it was not successful', async () => {
+  test('approved with changes: the struck-off candidate is rejected, the thank-you held until the vacancy is filled or closed', async () => {
     prisma.excoShortlistApproval.create.mockResolvedValue({ id: 8, documentName: 'EXCO minute.pdf' });
     prisma.application.updateMany.mockResolvedValue({ count: 1 });
     const res = await call({ struckOff: '[2]', excoReference: 'EXCO 10/2026' });
     expect(res.status).toHaveBeenCalledWith(201);
     expect(prisma.application.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ status: 'Rejected', rejectionReason: 'Your application was not successful on this occasion.' })
+      data: expect.objectContaining({ status: 'Rejected', rejectionReason: 'Your application was not successful on this occasion.', regretHeldAt: expect.any(Date) })
     }));
-    expect(notifyCandidate).toHaveBeenCalledWith(20, 'ApplicationRejected', expect.stringMatching(/^Thank you for your interest in the position of Accountant/));
-    expect(notifyCandidate.mock.calls.find((c) => c[0] === 20)[2]).not.toMatch(/EXCO|struck/i);
+    expect(notifyCandidate).not.toHaveBeenCalledWith(20, expect.anything(), expect.anything());
     expect(prisma.excoDecision.create).toHaveBeenCalledWith({ data: expect.objectContaining({
       decision: 'ApprovedWithChanges', excoShortlistApprovalId: 8, changes: { struckOff: [{ applicationId: 2, candidateName: 'Bob Weak' }] }
     }) });
   });
 
-  test('approved: applicants the committee did not pass are thanked too - they will not be interviewed', async () => {
+  test('approved: applicants the committee did not pass are rejected too, their thank-you held', async () => {
     notPassed = [{ id: 7, status: 'UnderReview', candidateId: 70 }];
     prisma.excoShortlistApproval.create.mockResolvedValue({ id: 9, documentName: 'EXCO minute.pdf' });
     // Both shortlisted linked to the approval; then the one applicant thanked.
@@ -124,10 +123,10 @@ describe('the shortlisting report', () => {
     }));
     expect(prisma.application.updateMany).toHaveBeenCalledWith({
       where: { id: 7, status: 'UnderReview' },
-      data: expect.objectContaining({ status: 'Rejected', rejectedById: 50, statusBeforeRejection: 'UnderReview' })
+      data: expect.objectContaining({ status: 'Rejected', rejectedById: 50, statusBeforeRejection: 'UnderReview', regretHeldAt: expect.any(Date) })
     });
-    expect(notifyCandidate).toHaveBeenCalledWith(70, 'ApplicationRejected', expect.stringMatching(/^Thank you for your interest in the position of Accountant/));
-    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ notPassedThanked: 1 }));
+    expect(notifyCandidate).not.toHaveBeenCalledWith(70, expect.anything(), expect.anything());
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ notPassedRejected: 1 }));
   });
 
   test('rejected: nobody in the pool is told anything', async () => {
@@ -178,7 +177,8 @@ describe('the interview report', () => {
         order: [20, 10], reorderReason: 'Candidate 2 holds the licence the post needs'
       }
     }) });
-    expect(notifyCandidate).toHaveBeenCalledWith(300, 'ApplicationRejected', expect.stringMatching(/^Thank you/));
+    expect(prisma.application.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'Rejected', regretHeldAt: expect.any(Date) }) }));
+    expect(notifyCandidate).not.toHaveBeenCalledWith(300, expect.anything(), expect.anything());
   });
 
   test('rejected and sent back to the panel: scoring opens again and the panelists are told why', async () => {
@@ -215,7 +215,7 @@ describe('the interview report', () => {
     expect(notifyCandidate).toHaveBeenCalledWith(200, 'ApplicationReinstated', expect.any(String));
   });
 
-  test('approving the report rejects and thanks those below the pass mark', async () => {
+  test('approving the report rejects those below the pass mark, the thank-you held', async () => {
     prisma.interviewRound.findMany.mockResolvedValue([round(1, 85), round(2, 55), round(3, 60, 'Rejected')]);
     prisma.application.updateMany.mockResolvedValue({ count: 1 });
     const res = await call({ decision: 'Approved', excoReference: 'EXCO 12/2026' });
@@ -223,10 +223,9 @@ describe('the interview report', () => {
     expect(prisma.application.updateMany).toHaveBeenCalledTimes(1);
     expect(prisma.application.updateMany).toHaveBeenCalledWith({
       where: { id: { in: [20] }, status: 'Interviewed' },
-      data: expect.objectContaining({ status: 'Rejected', rejectionReason: 'Your application was not successful on this occasion.', statusBeforeRejection: 'Interviewed' })
+      data: expect.objectContaining({ status: 'Rejected', rejectionReason: 'Your application was not successful on this occasion.', statusBeforeRejection: 'Interviewed', regretHeldAt: expect.any(Date) })
     });
-    expect(notifyCandidate).toHaveBeenCalledTimes(1);
-    expect(notifyCandidate).toHaveBeenCalledWith(200, 'ApplicationRejected', expect.stringMatching(/^Thank you/));
+    expect(notifyCandidate).not.toHaveBeenCalled();
   });
 
   test('sent back to the panel: those below the pass mark are not told', async () => {

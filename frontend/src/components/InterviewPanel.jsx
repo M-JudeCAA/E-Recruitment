@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ClipboardList, Crown, PenLine, Trash2, Plus, Send, Link2, ShieldCheck, Undo2, Lock, Printer, FileText, AlertTriangle } from 'lucide-react';
+import { ClipboardList, Crown, PenLine, Trash2, Plus, Send, Link2, ShieldCheck, Undo2, Lock, Printer, FileText } from 'lucide-react';
 import staffClient from '../models/staffApiClient';
 import { useDashboardEvents } from '../models/dashboardSocket';
 import Card from './Card';
@@ -14,6 +14,7 @@ import { useReportError } from './ErrorDialog';
 import { AddMemberForm } from './ShortlistCommittee';
 import { inputStyle, sectionLabel, hintText, chipStyle } from './interviews/formStyles';
 import { printFromApi } from '../utils/printDocument';
+import SheetLock from './SheetLock';
 import { sheetTotal, overTotalAt, formatScore, finalScore, TOTAL_MARKS, MAX_COMPETENCY_WEIGHT } from '../utils/interviewPanel';
 import { showDate } from '../utils/dates';
 
@@ -22,9 +23,10 @@ import { showDate } from '../utils/dates';
 // Setup: the score sheet (criteria with marks adding up to 100, and the
 // competency assessment's weight) and the panel - anyone at UCAA, one chair,
 // optionally a secretary - nominated by HR and approved by the DHRA.
-// Scoring: panelists score each candidate through their private links; HR
-// sees who has scored, the panel's marks once everyone has, enters each
-// candidate's competency score with the signed sheet, and closes the panel -
+// Scoring: panelists score each candidate through their private links (the
+// secretary doesn't score; 14 Dec 2026); HR sees who has scored, the panel's
+// marks once everyone has, enters each candidate's competency score with the
+// signed sheet, and closes the panel - as the chair or secretary may from their link -
 // which writes the results onto the interviews. Closed: the oral interview
 // report is printed for the panel to sign, and EXCO's signed approval of it
 // attached - the merit list waits for that.
@@ -49,7 +51,7 @@ export function SheetEditor({ criteria, competencyWeight, editable, onSave, busy
       <span style={sectionLabel}>Score sheet</span>
       <p style={{ ...hintText, marginTop: 0 }}>
         Each panelist marks each candidate on these criteria; the marks add up to {TOTAL_MARKS}. A candidate&apos;s oral interview score is the average of
-        the panelists&apos; totals. {editable ? 'The sheet locks when scoring opens.' : ''}
+        the panelists&apos; totals. The secretary prepares the sheet and locks it before scoring opens (HR can too).
       </p>
       {rows.map((r, i) => {
         const tooMany = over?.index === i;
@@ -103,8 +105,8 @@ function Panelists({ panel, editable, canManage, busy, onAdd, onRemove, onChair,
     <div style={{ marginBottom: 16 }}>
       <span style={sectionLabel}>Panel</span>
       <p style={{ ...hintText, marginTop: 0 }}>
-        Anyone at UCAA - but not an applicant for this vacancy; someone from outside UCAA only as a special case, with the reason. The chair confirms a
-        result the panel reviewed; the secretary scores like everyone else. UCAA staff sign in with Microsoft, others with a code emailed to them.
+        Anyone at UCAA - but not an applicant for this vacancy; someone from outside UCAA only as a special case, with the reason. At least three panelists
+        score; the secretary doesn't score: they prepare and lock the score sheet, and with the chair can close the panel from their link. The chair opens scoring. Once the DHRA approves the panel, the chair and secretary get their links. The secretary can only be changed before scoring opens. UCAA staff sign in with Microsoft, others with a code emailed to them.
       </p>
       {panel.panelists.map((p) => (
         <div key={p.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '6px 0', borderTop: '1px solid var(--color-border)', flexWrap: 'wrap' }}>
@@ -114,9 +116,9 @@ function Panelists({ panel, editable, canManage, busy, onAdd, onRemove, onChair,
             <span style={{ display: 'block', ...hintText }}>{[p.title, p.email].filter(Boolean).join(' · ')}</span>
             {p.externalReason && <span style={{ display: 'block', ...hintText }}><strong>From outside UCAA:</strong> {p.externalReason}</span>}
           </span>
-          {panel.status !== 'Setup' && <span style={hintText}>{p.scored} scored</span>}
-          {canManage && panel.status !== 'Closed' && !p.isChair && <button type="button" style={chipStyle(false)} onClick={() => onChair(p)} disabled={busy}><Crown size={12} /> Make chair</button>}
-          {canManage && panel.status !== 'Closed' && !p.isChair && (
+          {panel.status !== 'Setup' && (!p.isSecretary || p.scored > 0) && <span style={hintText}>{p.scored} scored</span>}
+          {canManage && panel.status !== 'Closed' && !p.isChair && (panel.status === 'Setup' || !p.isSecretary) && <button type="button" style={chipStyle(false)} onClick={() => onChair(p)} disabled={busy}><Crown size={12} /> Make chair</button>}
+          {canManage && panel.status === 'Setup' && !p.isChair && (
             <button type="button" style={chipStyle(false)} onClick={() => onSecretary(p, !p.isSecretary)} disabled={busy}><PenLine size={12} /> {p.isSecretary ? 'Not secretary' : 'Make secretary'}</button>
           )}
           {canManage && panel.status === 'Scoring' && <button type="button" style={chipStyle(false)} onClick={() => onReissue(p)} disabled={busy}><Link2 size={12} /> New link</button>}
@@ -232,16 +234,11 @@ function ResultsTable({ panel, base, canRecord, onSaved, reportError }) {
                       {r.stoodDown.map((s) => <span key={s.name} style={{ display: 'block', ...hintText }}>{s.name}: stood down ({s.reason})</span>)}
                     </>
                   ) : (
-                    <span style={hintText}>{r.counted} of {panel.panelists.length} submitted{r.submitted.length ? ` (${r.submitted.join(', ')})` : ''}</span>
+                    <span style={hintText}>{r.counted} of {panel.panelists.filter((p) => !p.isSecretary).length} submitted{r.submitted.length ? ` (${r.submitted.join(', ')})` : ''}</span>
                   )}
                 </td>
                 <td style={cell}>
                   {formatScore(r.oral)}
-                  {r.flagged && (
-                    <span style={{ display: 'block', ...hintText, color: r.needsReview ? 'var(--color-danger)' : 'var(--color-text-muted)' }}>
-                      <AlertTriangle size={12} /> {formatScore(r.spread)} apart{r.needsReview ? ' - waiting for the chair' : `, confirmed by ${r.panelReviewedBy}`}
-                    </span>
-                  )}
                 </td>
                 {withCompetency && (
                   <td style={cell}>
@@ -391,7 +388,7 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged, onPanel 
     if (result && !result.emailed) setLinks([{ name: p.name, url: result.url }]);
   };
   const openScoring = async () => {
-    if (!(await confirm('Open scoring? The score sheet locks, the booked interviews are given to the panel, and every panelist is emailed their private link.', { title: 'Open scoring', confirmLabel: 'Open scoring' }))) return;
+    if (!(await confirm('Open scoring? The booked interviews are given to the panel, and every panelist is emailed their private link.', { title: 'Open scoring', confirmLabel: 'Open scoring' }))) return;
     const result = await run(() => staffClient.post(`${base}/open`), (d) => `Scoring is open for ${d.interviews} booked interview${d.interviews === 1 ? '' : 's'}.`);
     if (result?.links) setLinks(result.links.filter((l) => !l.emailed));
   };
@@ -418,7 +415,6 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged, onPanel 
   const blockers = b ? [
     b.notScored.length && `Not scored yet: ${b.notScored.join(', ')} - or mark the interview as a no-show, or cancel it.`,
     b.tooFew.length && `Scored by fewer than two panelists: ${b.tooFew.join(', ')}.`,
-    b.review.length && `Under the panel's review (the totals were more than ${data.reviewGap} apart), waiting for the chair to confirm: ${b.review.join(', ')}.`,
     b.competency.length && `No competency score: ${b.competency.join(', ')}.`
   ].filter(Boolean) : [];
 
@@ -438,8 +434,13 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged, onPanel 
         <Alert type="warning" message={<>Couldn&apos;t email {links.map((l) => l.name).join(', ')}. Share {links.length === 1 ? 'this link' : 'these links'} another way:{links.map((l) => <span key={l.name} style={{ display: 'block', wordBreak: 'break-all' }}>{l.name}: {l.url}</span>)}</>} />
       )}
 
-      <SheetEditor criteria={panel.criteria} competencyWeight={panel.competencyWeight} editable={canEdit && setup} busy={busy}
+      <SheetEditor criteria={panel.criteria} competencyWeight={panel.competencyWeight} editable={canEdit && setup && !panel.sheetLockedAt} busy={busy}
         onSave={(criteria, competencyWeight) => run(() => staffClient.patch(base, { criteria, competencyWeight }), 'Score sheet saved.')} />
+      {setup && (
+        <SheetLock lockedAt={panel.sheetLockedAt} lockedBy={panel.sheetLockedBy} noun="score sheet" busy={busy}
+          onLock={canEdit ? () => run(() => staffClient.post(`${base}/sheet/lock`), 'Score sheet locked.') : null}
+          onUnlock={canEdit ? () => run(() => staffClient.delete(`${base}/sheet/lock`), 'Score sheet unlocked - it can be changed again.') : null} />
+      )}
       <Panelists panel={panel} editable={editable} canManage={setup ? editable : canEdit} busy={busy} internalDomains={data.internalDomains}
         onAdd={addPanelist} onRemove={removePanelist} onReissue={reissue}
         onChair={(p) => run(() => staffClient.patch(`${base}/panelists/${p.id}`, { isChair: true }), `${p.name} now chairs the panel.`)}
@@ -454,13 +455,17 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged, onPanel 
               }
             }}
             onApprove={async () => {
-              if (await confirm('Approve this interview panel? HR can then open scoring and the panelists get their links.', { title: 'Approve panel', confirmLabel: 'Approve' })) {
+              if (await confirm('Approve this interview panel? The chair and the secretary get their links: the secretary locks the score sheet, and the chair then opens scoring.', { title: 'Approve panel', confirmLabel: 'Approve' })) {
                 run(() => staffClient.post(`${base}/nomination/approve`), 'Panel approved.');
               }
             }}
             onReturn={() => setReturning(true)} />
           {canEdit && panel.nominationStatus === 'Approved' && (
-            <Button onClick={openScoring} loading={busy}>Open scoring</Button>
+            <>
+              <p style={{ ...hintText, marginTop: 0 }}>The chair opens scoring from their link once the score sheet is locked; you can open it here too.</p>
+              <Button onClick={openScoring} loading={busy} disabled={!panel.sheetLockedAt}>Open scoring</Button>
+              {!panel.sheetLockedAt && <span style={{ ...hintText, marginLeft: 8 }}>Lock the score sheet first.</span>}
+            </>
           )}
           {returning && (
             <ReasonDialog title="Return the panel to HR" intro="HR will see your reason and can change the panel and submit it again." confirmLabel="Return"

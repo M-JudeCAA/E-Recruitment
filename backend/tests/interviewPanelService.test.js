@@ -47,7 +47,6 @@ describe('a candidate\'s result', () => {
     expect(r.scores.map((s) => s.total)).toEqual([80, 75, 82]);
     expect(r.oral).toBe(79);
     expect(r.panelDone).toBe(true);
-    expect(r.needsReview).toBe(false);
     // 79 x 70% + 60 x 30% = 73.3
     expect(r.final).toBe(73.3);
     expect(r.outcome).toBe('Pass');
@@ -78,32 +77,24 @@ describe('a candidate\'s result', () => {
     expect(r.panelDone).toBe(true);
   });
 
-  test('totals more than 15 apart go to review until the chair confirms', () => {
-    const scores = [scored(1, 55, 35), scored(2, 40, 30)]; // 90 and 70: 20 apart
-    const open = rules.resultFor(SHEET, 0, {}, scores, 2);
-    expect(open.spread).toBe(20);
-    expect(open.needsReview).toBe(true);
-    expect(open.final).toBeNull();
-    const confirmed = rules.resultFor(SHEET, 0, { panelReviewedAt: new Date() }, scores, 2);
-    expect(confirmed.needsReview).toBe(false);
-    expect(confirmed.flagged).toBe(true);
-    expect(confirmed.final).toBe(80);
+  // UAT, 14 Dec 2026: no limit on how far apart the totals may be, no review.
+  test('totals far apart still give a result - no review, no limit', () => {
+    const r = rules.resultFor(SHEET, 0, {}, [scored(1, 60, 40), scored(2, 10, 10)], 2); // 100 and 20
+    expect(r.spread).toBe(80);
+    expect(r.final).toBe(60);
+    expect(r).not.toHaveProperty('needsReview');
   });
 
-  test('a review once started lasts until the chair confirms, even once the totals are closer', () => {
-    const scores = [scored(1, 50, 35), scored(2, 45, 35)]; // 85 and 80: 5 apart after changes
-    const started = rules.resultFor(SHEET, 0, { panelReviewRequiredAt: new Date() }, scores, 2);
-    expect(started.needsReview).toBe(true);
-    expect(started.final).toBeNull();
-    const confirmed = rules.resultFor(SHEET, 0, { panelReviewRequiredAt: new Date(), panelReviewedAt: new Date() }, scores, 2);
-    expect(confirmed.needsReview).toBe(false);
-    expect(confirmed.final).toBe(82.5);
+  test('a review confirmed before the change is kept for the report', () => {
+    const r = rules.resultFor(SHEET, 0, { panelReviewedAt: new Date() }, [scored(1, 55, 35), scored(2, 40, 30)], 2);
+    expect(r.reviewed).toBe(true);
+    expect(r.final).toBe(80);
   });
 
-  test('exactly 15 apart needs no review', () => {
-    const r = rules.resultFor(SHEET, 0, {}, [scored(1, 50, 35), scored(2, 40, 30)], 2);
-    expect(r.spread).toBe(15);
-    expect(r.needsReview).toBe(false);
+  test('the panel is done when every scoring panelist has scored - the secretary does not score', () => {
+    // Three panelists, one of them the secretary: two scorers.
+    expect(rules.resultFor(SHEET, 0, {}, [scored(1, 50, 30), scored(2, 50, 30)], 2).panelDone).toBe(true);
+    expect(rules.resultFor(SHEET, 0, {}, [scored(1, 50, 30)], 2).panelDone).toBe(false);
   });
 
   test('70 passes, below is not successful', () => {

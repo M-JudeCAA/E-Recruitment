@@ -51,6 +51,11 @@ function newToken() {
   return crypto.randomBytes(32).toString('hex');
 }
 
+// The members who rate: everyone but the secretary, whose role is
+// administrative (UAT, 14 Dec 2026).
+const ratersOf = (members) => (members || []).filter((m) => !m.isSecretary);
+const TOO_FEW_RATERS = `at least ${committee.MIN_MEMBERS} members who rate applicants - the secretary doesn't rate`;
+
 async function audit(vacancyId, action, performedById, payload) {
   await prisma.auditLog.create({ data: { entityType: 'Vacancy', entityId: vacancyId, action, performedById, payload } });
 }
@@ -71,6 +76,21 @@ your reason - every change is kept. The chair rules on whatever is still split.$
       ? `<p>The chair of the shortlisting committee for <strong>${escapeHtml(vacancy.jobRef)} ${escapeHtml(vacancy.title)}</strong> has a conflict
 of interest for <strong>${escapeHtml(candidateName || 'one applicant')}</strong>. HR has asked you to rule, in the chair's place, on the items the
 committee disagreed on for that applicant. You'll find them under "Disputed items" on your link.</p>`
+      : kind === 'setup'
+        ? (sheetEditor(member, exercise)
+          ? `<p>The DHRA has approved the shortlisting committee for <strong>${escapeHtml(vacancy.jobRef)} ${escapeHtml(vacancy.title)}</strong>, with you ${member.isSecretary ? 'as secretary' : 'as chair'}.
+Please use your link to check the assessment sheet - the criteria, their weights and how many members rate each applicant - make any changes, and
+lock it. ${member.isChair ? 'You can then open rating' : 'The chair can then open rating'} once the application deadline has passed.</p>`
+          : `<p>The DHRA has approved the shortlisting committee for <strong>${escapeHtml(vacancy.jobRef)} ${escapeHtml(vacancy.title)}</strong>, with you as chair.
+The secretary prepares and locks the assessment sheet; once it is locked and the application deadline has passed, you can open rating from your link.
+After rating you start the joint review on disputed items, and close the exercise.</p>`)
+      : kind === 'secretary'
+        ? `<p>Rating has closed for <strong>${escapeHtml(vacancy.jobRef)} ${escapeHtml(vacancy.title)}</strong>. Once the chair has settled any items the
+committee disagreed on, you - or the chair - can close the exercise from your link.${reviewEnds}</p>`
+    : member.isSecretary
+      ? `<p>You have been invited ${role} for <strong>${escapeHtml(vacancy.jobRef)} ${escapeHtml(vacancy.title)}</strong>.
+As secretary you don't rate the applicants: your link shows how the committee's rating stands, and at the end you - or the chair - close the
+exercise.${exercise.ratingDeadline ? ` Ratings are due by ${escapeHtml(formatWhen(exercise.ratingDeadline))}.` : ''}</p>`
       : `<p>You have been invited ${role} for <strong>${escapeHtml(vacancy.jobRef)} ${escapeHtml(vacancy.title)}</strong>.
 Please rate each applicant assigned to you against the job's requirements.${exercise.ratingDeadline ? ` Ratings are due by ${escapeHtml(formatWhen(exercise.ratingDeadline))}.` : ''}
 Your ratings stay private from the other members, and you can change them until you submit.</p>`;
@@ -149,7 +169,7 @@ function coverageOf(exercise, rows) {
       applicationId: r.applicationId,
       candidateName: r.candidateName,
       raters: r.raters.map((x) => ({ name: x.name, conflict: x.conflict })),
-      available: exercise.members
+      available: ratersOf(exercise.members)
         .filter((m) => !m.submittedAt && !r.raters.some((x) => x.memberId === m.id))
         .map((m) => ({ id: m.id, name: m.name }))
     }));
@@ -295,6 +315,61 @@ async function loadExercise(req, res, allowed) {
   return exercise;
 }
 
+// The assessment sheet (UAT, 14 Dec 2026): the secretary edits it from their
+// link - the chair when there is no secretary - and HR can too; it is locked
+// before rating opens (sheetLockedAt), and has to be unlocked to change it.
+const SHEET_FIELDS = ['criteria', 'ratersPerApplicant', 'calibrationCount'];
+const sheetEditor = (member, exercise) => member.isSecretary || (member.isChair && !exercise.members.some((m) => m.isSecretary));
+
+/** The sheet fields of `body` as data to save, or { status, error, code }. Throws on a bad criteria list. */
+function sheetChanges(exercise, body) {
+  if (exercise.status !== 'Setup') return { status: 422, error: 'The assessment sheet is locked once rating opens' };
+  if (exercise.sheetLockedAt) {
+    return { status: 409, code: 'SHEET_LOCKED', error: `The assessment sheet is locked${exercise.sheetLockedBy ? ` (by ${exercise.sheetLockedBy})` : ''} - unlock it to make changes` };
+  }
+  const data = {};
+  if ('criteria' in body) data.criteria = committee.normalizeCriteria(body.criteria);
+  if ('ratersPerApplicant' in body) {
+    const n = Number(body.ratersPerApplicant);
+    if (!Number.isInteger(n) || n < committee.MIN_MEMBERS || n > 15) return { status: 400, error: `Raters per applicant must be ${committee.MIN_MEMBERS} to 15` };
+    data.ratersPerApplicant = n;
+  }
+  if ('calibrationCount' in body) {
+    const n = Number(body.calibrationCount);
+    if (!Number.isInteger(n) || n < 0 || n > 50) return { status: 400, error: 'The calibration set must be 0 to 50 applicants' };
+    data.calibrationCount = n;
+  }
+  return { data };
+}
+
+/** Locks (lock true) or unlocks the sheet in Setup. byName: who, for the audit. Returns { status, body? }. */
+async function setSheetLock(exercise, lock, { byName, staffId = null }) {
+  if (exercise.status !== 'Setup') return { status: 422, body: { error: 'The assessment sheet was locked when rating opened' } };
+  if (lock && !exercise.criteria.some((c) => c.kind === 'Essential')) {
+    return { status: 422, body: { error: 'Add at least one Essential criterion before locking the sheet' } };
+  }
+  const moved = await prisma.shortlistExercise.updateMany({
+    where: { id: exercise.id, status: 'Setup', sheetLockedAt: lock ? null : { not: null } },
+    data: lock ? { sheetLockedAt: new Date(), sheetLockedBy: byName } : { sheetLockedAt: null, sheetLockedBy: null }
+  });
+  if (moved.count === 0) return { status: 409, body: { error: lock ? 'The assessment sheet is already locked' : 'The assessment sheet is not locked' } };
+  await audit(exercise.vacancyId, `Assessment sheet ${lock ? 'locked' : 'unlocked'} by ${byName}`, staffId, lock
+    ? { criteria: exercise.criteria, ratersPerApplicant: exercise.ratersPerApplicant, calibrationCount: exercise.calibrationCount } : {});
+  broadcastDashboardEvent('ShortlistCommitteeUpdated', { vacancyId: exercise.vacancyId });
+  return { status: 200 };
+}
+
+const hrName = (req) => `${req.user.name || 'HR'} (HR)`;
+
+// POST / DELETE sheet/lock - HR locks or unlocks the sheet (the secretary does it from their link).
+async function lockSheet(req, res) {
+  const exercise = await loadExercise(req, res, ['Setup']);
+  if (!exercise) return;
+  const result = await setSheetLock(exercise, req.method !== 'DELETE', { byName: hrName(req), staffId: req.user.id });
+  if (result.status !== 200) return res.status(result.status).json(result.body);
+  return get(req, res);
+}
+
 // PATCH - the sheet and panel sizes (Setup), the rating deadline
 // (Setup/Rating), the joint review deadline and access end (until closed).
 async function update(req, res) {
@@ -303,19 +378,10 @@ async function update(req, res) {
   if (!exercise) return;
   const data = {};
   try {
-    if ('criteria' in req.body || 'ratersPerApplicant' in req.body || 'calibrationCount' in req.body) {
-      if (exercise.status !== 'Setup') return res.status(422).json({ error: 'The assessment sheet is locked once rating opens' });
-      if ('criteria' in req.body) data.criteria = committee.normalizeCriteria(req.body.criteria);
-      if ('ratersPerApplicant' in req.body) {
-        const n = Number(req.body.ratersPerApplicant);
-        if (!Number.isInteger(n) || n < committee.MIN_MEMBERS || n > 15) return res.status(400).json({ error: `Raters per applicant must be ${committee.MIN_MEMBERS} to 15` });
-        data.ratersPerApplicant = n;
-      }
-      if ('calibrationCount' in req.body) {
-        const n = Number(req.body.calibrationCount);
-        if (!Number.isInteger(n) || n < 0 || n > 50) return res.status(400).json({ error: 'The calibration set must be 0 to 50 applicants' });
-        data.calibrationCount = n;
-      }
+    if (SHEET_FIELDS.some((f) => f in req.body)) {
+      const sheet = sheetChanges(exercise, req.body);
+      if (sheet.error) return res.status(sheet.status).json({ error: sheet.error, ...(sheet.code ? { code: sheet.code } : {}) });
+      Object.assign(data, sheet.data);
     }
     if ('ratingDeadline' in req.body) {
       const d = req.body.ratingDeadline ? new Date(req.body.ratingDeadline) : null;
@@ -426,6 +492,13 @@ async function updateMember(req, res) {
       data.externalReason = rules.externalReason;
     }
   }
+  // The secretary rates nobody, so who it is is settled before rating opens
+  // (applicants are given out then).
+  const secretaryChange = (typeof req.body.isSecretary === 'boolean' && req.body.isSecretary !== member.isSecretary)
+    || (req.body.isChair === true && member.isSecretary);
+  if (secretaryChange && exercise.status !== 'Setup') {
+    return res.status(422).json({ error: 'The secretary doesn\'t rate applicants, so the secretary can only be changed before rating opens' });
+  }
   if (req.body.isChair === true) {
     await model.clearChair(exercise.id);
     data.isChair = true;
@@ -463,48 +536,51 @@ async function removeMember(req, res) {
 // POST member link - a fresh link (the old one stops working), emailed and
 // returned so HR can pass it on another way.
 async function reissueLink(req, res) {
-  const { exercise, member } = await loadMember(req, res, ['Rating', 'Moderation']);
+  const { exercise, member } = await loadMember(req, res, ['Setup', 'Rating', 'Moderation']);
   if (!member) return;
+  if (exercise.status === 'Setup' && !(setupAccess(exercise, member))) {
+    return res.status(422).json({ error: 'Before rating opens only the chair and the secretary have a link, once the DHRA has approved the committee' });
+  }
   const updated = await model.updateMember(member.id, { token: newToken() });
   const vacancy = await vacancyModel.findById(exercise.vacancyId);
-  const emailed = await emailMember(updated, vacancy, exercise, exercise.status === 'Moderation' && updated.isChair ? 'moderation' : 'invite');
+  const emailed = await emailMember(updated, vacancy, exercise, exercise.status === 'Setup' ? 'setup' : exercise.status === 'Moderation' && updated.isChair ? 'moderation' : 'invite');
   res.status(201).json({ url: linkFor(updated), emailed });
 }
 
-// POST open - locks the sheet, assigns applicants and invites the committee.
-async function openRating(req, res) {
-  const exercise = await loadExercise(req, res, ['Setup']);
-  if (!exercise) return;
+// Before rating opens, the chair's and the secretary's links work once the
+// DHRA has approved the committee (UAT, 14 Dec 2026) - for the sheet and opening.
+const setupAccess = (exercise, member) => exercise.nominationStatus === 'Approved' && (member.isChair || member.isSecretary);
+
+// Opening rating - HR's, or the chair's on their link (UAT, 14 Dec 2026):
+// needs the sheet locked; assigns applicants and invites the committee.
+// Returns { status, body }.
+async function openRatingFor(req, exercise, { staffId = null, byName = null } = {}) {
+  const refuse = (status, error, code) => ({ status, body: { error, ...(code ? { code } : {}) } });
   const vacancy = await vacancyModel.findById(exercise.vacancyId);
   if (vacancy.deadline && new Date(vacancy.deadline) > new Date()) {
-    return res.status(422).json({ error: 'Rating can open once the application deadline has passed, so every applicant is assessed' });
+    return refuse(422, 'Rating can open once the application deadline has passed, so every applicant is assessed');
   }
-  if (exercise.members.length < committee.MIN_MEMBERS) {
-    return res.status(422).json({ error: `Invite at least ${committee.MIN_MEMBERS} committee members` });
-  }
-  if (exercise.members.filter((m) => m.isChair).length !== 1) return res.status(422).json({ error: 'Choose a chair' });
-  if (!exercise.criteria.some((c) => c.kind === 'Essential')) return res.status(422).json({ error: 'Add at least one Essential criterion' });
-  if (exercise.nominationStatus !== 'Approved') {
-    return res.status(422).json({ error: 'The DHRA must approve the committee before rating opens', code: 'NOMINATION_NOT_APPROVED' });
-  }
+  if (ratersOf(exercise.members).length < committee.MIN_MEMBERS) return refuse(422, `The committee needs ${TOO_FEW_RATERS}`);
+  if (exercise.members.filter((m) => m.isChair).length !== 1) return refuse(422, 'Choose a chair');
+  if (!exercise.criteria.some((c) => c.kind === 'Essential')) return refuse(422, 'Add at least one Essential criterion');
+  if (exercise.nominationStatus !== 'Approved') return refuse(422, 'The DHRA must approve the committee before rating opens', 'NOMINATION_NOT_APPROVED');
+  if (!exercise.sheetLockedAt) return refuse(422, 'The secretary (or HR) must lock the assessment sheet before rating opens', 'SHEET_NOT_LOCKED');
   if (await model.countByStatus(vacancy.id, ['ShortlistProposed', ...PAST_SHORTLIST])) {
-    return res.status(409).json({ error: 'A shortlist has already been proposed for this vacancy by hand' });
+    return refuse(409, 'A shortlist has already been proposed for this vacancy by hand');
   }
   const pool = await model.findPool(vacancy.id);
-  if (pool.length === 0) return res.status(422).json({ error: 'There are no screened applications to assess' });
+  if (pool.length === 0) return refuse(422, 'There are no screened applications to assess');
   // Checked when each member was added, but someone nominated early can
   // have applied since - they must not assess their rivals.
   const applicant = await conflictOfInterest.applicantAmong(vacancy.id, exercise.members);
   if (applicant) {
-    return res.status(422).json({
-      error: `${applicant.name} has applied for this vacancy since being nominated - take them off the committee before rating opens`,
-      code: 'MEMBER_IS_APPLICANT'
-    });
+    return refuse(422, `${applicant.name} has applied for this vacancy since being nominated - take them off the committee before rating opens`, 'MEMBER_IS_APPLICANT');
   }
 
-  const moved = await model.moveExercise(exercise.id, 'Setup', { status: 'Rating', ratingOpenedAt: new Date(), ratingOpenedById: req.user.id });
-  if (moved.count === 0) return res.status(409).json({ error: 'Rating has already been opened' });
-  const plan = committee.planAssignments(pool.map((a) => a.id), exercise.members.map((m) => m.id), exercise);
+  const moved = await model.moveExercise(exercise.id, 'Setup', { status: 'Rating', ratingOpenedAt: new Date(), ratingOpenedById: staffId });
+  if (moved.count === 0) return refuse(409, 'Rating has already been opened');
+  // The secretary rates nobody, so is given nobody.
+  const plan = committee.planAssignments(pool.map((a) => a.id), ratersOf(exercise.members).map((m) => m.id), exercise);
   await model.createAssignments(plan);
 
   const links = [];
@@ -514,10 +590,18 @@ async function openRating(req, res) {
   }
   // The calibration set is drawn at random, so record which it was.
   const calibrationSet = [...new Set(plan.filter((p) => p.calibration).map((p) => p.applicationId))];
-  await audit(vacancy.id, 'Shortlisting committee rating opened', req.user.id, { applicants: pool.length, members: exercise.members.length, calibrationSet });
+  await audit(vacancy.id, byName ? `Shortlisting committee rating opened by ${byName}` : 'Shortlisting committee rating opened', staffId, { applicants: pool.length, members: exercise.members.length, calibrationSet });
   await hiringManagers.notify(vacancy, 'shortlistingStarted', { count: pool.length });
   broadcastDashboardEvent('ShortlistCommitteeUpdated', { vacancyId: vacancy.id });
-  res.json({ applicants: pool.length, assignments: plan.length, links });
+  return { status: 200, body: { applicants: pool.length, assignments: plan.length, links } };
+}
+
+// POST open - HR opens rating (the chair can, from their link).
+async function openRating(req, res) {
+  const exercise = await loadExercise(req, res, ['Setup']);
+  if (!exercise) return;
+  const result = await openRatingFor(req, exercise, { staffId: req.user.id });
+  res.status(result.status).json(result.body);
 }
 
 // POST assignments - an extra rater for one applicant (e.g. after
@@ -529,6 +613,7 @@ async function addAssignment(req, res) {
   const member = exercise.members.find((m) => m.id === Number(req.body.memberId));
   if (!member) return res.status(404).json({ error: 'Committee member not found' });
   if (member.submittedAt) return res.status(422).json({ error: `${member.name} has already submitted their ratings` });
+  if (member.isSecretary) return res.status(422).json({ error: 'The secretary doesn\'t rate applicants - choose another member' });
   const applicationId = Number(req.body.applicationId);
   const assignments = await model.findAssignmentsForExercise(exercise.id);
   if (!assignments.some((a) => a.applicationId === applicationId)) return res.status(404).json({ error: 'That applicant is not in this exercise' });
@@ -591,24 +676,33 @@ async function setActingChair(req, res) {
 
 // POST moderation - closes rating. Members who haven't submitted don't count;
 // HR has to confirm that (force).
-async function startModeration(req, res) {
-  const exercise = await loadExercise(req, res, ['Rating']);
-  if (!exercise) return;
-  const pending = exercise.members.filter((m) => !m.submittedAt);
-  if (pending.length && req.body.force !== true) {
-    return res.status(409).json({
-      error: `${pending.map((m) => m.name).join(', ')} ha${pending.length === 1 ? 's' : 've'} not submitted - their ratings won't count if you close rating now`,
-      code: 'MEMBERS_NOT_SUBMITTED', pending: pending.map((m) => m.name)
-    });
+// Closing rating and starting the joint review - HR's, or the chair's on
+// their link (UAT, 14 Dec 2026; the chair can't close it over members who
+// haven't submitted - only HR, with force). Returns { status, body? }.
+async function startModerationFor(req, exercise, { staffId = null, byName = null, force = false } = {}) {
+  // Members with applicants to rate - not the secretary, who has none.
+  const given = new Set((await model.findAssignmentsForExercise(exercise.id)).map((a) => a.memberId));
+  const pending = exercise.members.filter((m) => !m.submittedAt && given.has(m.id));
+  if (pending.length && !force) {
+    return {
+      status: 409,
+      body: {
+        error: `${pending.map((m) => m.name).join(', ')} ha${pending.length === 1 ? 's' : 've'} not submitted - their ratings won't count if you close rating now`,
+        code: 'MEMBERS_NOT_SUBMITTED', pending: pending.map((m) => m.name)
+      }
+    };
   }
-  const moved = await model.moveExercise(exercise.id, 'Rating', { status: 'Moderation', moderationStartedAt: new Date(), moderationStartedById: req.user.id });
-  if (moved.count === 0) return res.status(409).json({ error: 'Rating has already closed' });
+  const moved = await model.moveExercise(exercise.id, 'Rating', { status: 'Moderation', moderationStartedAt: new Date(), moderationStartedById: staffId });
+  if (moved.count === 0) return { status: 409, body: { error: 'Rating has already closed' } };
 
   const { rows } = await computeRanking(exercise);
   const disputed = rows.filter((r) => r.band === 'Disputed').length;
   const chair = exercise.members.find((m) => m.isChair);
   const vacancy = await vacancyModel.findById(exercise.vacancyId);
   if (chair && disputed > 0) await emailMember(chair, vacancy, exercise, 'moderation');
+  // The secretary closes it with the chair.
+  const secretary = exercise.members.find((m) => m.isSecretary && !given.has(m.id));
+  if (secretary) await emailMember(secretary, vacancy, exercise, 'secretary');
   // Scoring 2: every member may change their own vote on a disputed item at
   // the joint review, so every member is told it is open.
   if (disputed > 0 && (exercise.scoring || committee.SCORING) >= 2) {
@@ -619,27 +713,34 @@ async function startModeration(req, res) {
     const acting = exercise.members.find((m) => m.id === r.actingChair.memberId);
     if (acting) await emailMember(acting, vacancy, exercise, 'acting', { candidateName: r.candidateName });
   }
-  await audit(exercise.vacancyId, 'Shortlisting committee moderation started', req.user.id, { notSubmitted: pending.map((m) => m.name), disputed });
+  await audit(exercise.vacancyId, byName ? `Shortlisting committee moderation started by ${byName}` : 'Shortlisting committee moderation started', staffId, { notSubmitted: pending.map((m) => m.name), disputed });
   broadcastDashboardEvent('ShortlistCommitteeUpdated', { vacancyId: exercise.vacancyId });
+  return { status: 200 };
+}
+
+async function startModeration(req, res) {
+  const exercise = await loadExercise(req, res, ['Rating']);
+  if (!exercise) return;
+  const result = await startModerationFor(req, exercise, { staffId: req.user.id, force: req.body.force === true });
+  if (result.status !== 200) return res.status(result.status).json(result.body);
   return get(req, res);
 }
 
-// POST close - snapshots the ranking onto the applications. Every dispute
-// must be settled by the chair first.
-async function close(req, res) {
-  const exercise = await loadExercise(req, res, ['Moderation']);
-  if (!exercise) return;
+// Closing - HR's, or the chair's or secretary's on their link (UAT, 14 Dec
+// 2026): snapshots the ranking onto the applications. Every dispute must be
+// settled by the chair first. Returns { status: 200 } or { status, body }.
+async function closeExercise(req, exercise, { staffId = null, byName = null } = {}) {
   const { rows } = await computeRanking(exercise);
   const disputed = rows.filter((r) => r.band === 'Disputed');
   if (disputed.length) {
-    return res.status(422).json({ error: `The chair still has ${disputed.length} disputed applicant(s) to settle`, disputed: disputed.map((r) => r.candidateName) });
+    return { status: 422, body: { error: `The chair still has ${disputed.length} disputed applicant(s) to settle`, disputed: disputed.map((r) => r.candidateName) } };
   }
   // One transaction: the exercise closes only together with the ranking on
   // every application, so a failed write leaves it in Moderation to retry.
   const closed = await prisma.$transaction(async (tx) => {
     const moved = await tx.shortlistExercise.updateMany({
       where: { id: exercise.id, status: 'Moderation' },
-      data: { status: 'Closed', closedAt: new Date(), closedById: req.user.id }
+      data: { status: 'Closed', closedAt: new Date(), closedById: staffId }
     });
     if (moved.count === 0) return false;
     for (const r of rows) {
@@ -650,8 +751,8 @@ async function close(req, res) {
     }
     return true;
   });
-  if (!closed) return res.status(409).json({ error: 'The exercise has already been closed' });
-  await audit(exercise.vacancyId, 'Shortlisting committee closed', req.user.id, {
+  if (!closed) return { status: 409, body: { error: 'The exercise has already been closed' } };
+  await audit(exercise.vacancyId, byName ? `Shortlisting committee closed by ${byName}` : 'Shortlisting committee closed', staffId, {
     ranking: rows.map((r) => ({
       applicationId: r.applicationId, rank: r.rank, band: r.band, score: r.score,
       ...(r.essentialPoints != null ? { essentialPoints: r.essentialPoints, desirablePoints: r.desirablePoints } : {})
@@ -659,6 +760,16 @@ async function close(req, res) {
   });
   await hiringManagers.notify(exercise.vacancyId, 'shortlistingComplete');
   broadcastDashboardEvent('ShortlistCommitteeUpdated', { vacancyId: exercise.vacancyId });
+  return { status: 200 };
+}
+
+// POST close - HR closes the exercise (Senior HR Officer+); the chair or
+// secretary can close it from their link too (shortlistPanelController.close).
+async function close(req, res) {
+  const exercise = await loadExercise(req, res, ['Moderation']);
+  if (!exercise) return;
+  const result = await closeExercise(req, exercise, { staffId: req.user.id });
+  if (result.status !== 200) return res.status(result.status).json(result.body);
   return get(req, res);
 }
 
@@ -724,7 +835,7 @@ async function submitNomination(req, res) {
   if (!['Draft', 'Returned'].includes(exercise.nominationStatus)) {
     return res.status(409).json({ error: exercise.nominationStatus === 'Approved' ? 'The DHRA has already approved this committee' : 'The nominations are already with the DHRA' });
   }
-  if (exercise.members.length < committee.MIN_MEMBERS) return res.status(422).json({ error: `Nominate at least ${committee.MIN_MEMBERS} members` });
+  if (ratersOf(exercise.members).length < committee.MIN_MEMBERS) return res.status(422).json({ error: `Nominate ${TOO_FEW_RATERS}` });
   if (exercise.members.filter((m) => m.isChair).length !== 1) return res.status(422).json({ error: 'Choose a chair' });
   const moved = await prisma.shortlistExercise.updateMany({
     where: { id: exercise.id, nominationStatus: exercise.nominationStatus },
@@ -759,7 +870,7 @@ async function decideNomination(req, res, outcome) {
   const reason = typeof req.body.reason === 'string' ? req.body.reason.trim().slice(0, 2000) : '';
   if (outcome === 'Returned' && reason.length < 10) return res.status(400).json({ error: 'Say why the nomination is returned (10 characters or more)' });
   if (outcome === 'Approved') {
-    if (exercise.members.length < committee.MIN_MEMBERS) return res.status(422).json({ error: `The committee needs at least ${committee.MIN_MEMBERS} members` });
+    if (ratersOf(exercise.members).length < committee.MIN_MEMBERS) return res.status(422).json({ error: `The committee needs ${TOO_FEW_RATERS}` });
     if (exercise.members.filter((m) => m.isChair).length !== 1) return res.status(422).json({ error: 'Choose a chair' });
   }
   const moved = await prisma.shortlistExercise.updateMany({
@@ -772,9 +883,16 @@ async function decideNomination(req, res, outcome) {
     reason: reason || undefined, actingAsId: req.actingAsDelegateFor || null,
     members: exercise.members.map((m) => ({ name: m.name, email: m.email, isChair: m.isChair, isSecretary: m.isSecretary }))
   });
+  // The chair and the secretary get their links now: the secretary locks the
+  // sheet, the chair opens rating (UAT, 14 Dec 2026).
+  if (outcome === 'Approved') {
+    for (const m of exercise.members.filter((x) => setupAccess({ ...exercise, nominationStatus: 'Approved' }, x))) {
+      await emailMember(m, vacancy, exercise, 'setup');
+    }
+  }
   if (exercise.nominationSubmittedById) {
     await notify(exercise.nominationSubmittedById, 'CommitteeNominationDecided', exercise.id, outcome === 'Approved'
-      ? `The DHRA approved the shortlisting committee for ${vacancy.jobRef} ${vacancy.title}. You can open rating once the application deadline has passed.`
+      ? `The DHRA approved the shortlisting committee for ${vacancy.jobRef} ${vacancy.title}. The secretary now locks the assessment sheet, and the chair (or you) opens rating once the application deadline has passed.`
       : `The DHRA returned the shortlisting committee for ${vacancy.jobRef} ${vacancy.title}: ${reason}`).catch(() => {});
   }
   broadcastDashboardEvent('ShortlistCommitteeUpdated', { vacancyId: exercise.vacancyId });
@@ -806,5 +924,6 @@ async function pendingNominations(req, res) {
 module.exports = {
   submitNomination, approveNomination, returnNomination, pendingNominations,
   get, create, update, addMember, updateMember, removeMember, reissueLink, openRating, addAssignment,
-  startModeration, close, propose, setActingChair, computeRanking, PAST_SHORTLIST, linkFor
+  lockSheet, setSheetLock, sheetChanges, sheetEditor, setupAccess, openRatingFor, startModerationFor,
+  startModeration, close, closeExercise, propose, setActingChair, computeRanking, PAST_SHORTLIST, linkFor
 };

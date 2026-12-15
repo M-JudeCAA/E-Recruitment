@@ -977,6 +977,12 @@ model Application {
   // clears all four of these again. Null on rows rejected before this
   // column existed; reinstating one of those reads the audit trail instead.
   statusBeforeRejection ApplicationStatus?
+  // Set when the application is rejected but the candidate is not told yet
+  // (UAT, 14 Dec 2026: unsuccessful candidates hear once the vacancy is
+  // filled or its recruitment ends, heldRegretService). Until then the
+  // candidate still sees where it stood. Cleared when the thank-you goes out
+  // or the application is reinstated.
+  regretHeldAt          DateTime?
 
   // Propose/approve shortlist split - see the ShortlistProposed comment on
   // ApplicationStatus above. shortlistProposedById is who ran shortlist()/
@@ -1210,6 +1216,11 @@ model ShortlistExercise {
   // Members' links stop working at this time (FR-ATS-048) - as well as when
   // the exercise closes.
   accessExpiresAt         DateTime?
+  // The assessment sheet is locked before rating opens (UAT, 14 Dec 2026) -
+  // by the secretary on their link, or by HR - and rating opens only then.
+  // sheetLockedBy is who locked it, by name (a member has no account).
+  sheetLockedAt           DateTime?
+  sheetLockedBy           String?                   @db.VarChar(191)
   createdById             Int
   createdAt               DateTime                  @default(now())
   ratingOpenedAt          DateTime?
@@ -1456,6 +1467,10 @@ model InterviewPanel {
   nominationDecidedById   Int?
   nominationReturnReason  String?                   @db.Text
   accessExpiresAt         DateTime?
+  // As the shortlisting committee's: the score sheet is locked before
+  // scoring opens, by the secretary or HR (UAT, 14 Dec 2026).
+  sheetLockedAt           DateTime?
+  sheetLockedBy           String?                   @db.VarChar(191)
   createdById             Int
   createdAt               DateTime                  @default(now())
   scoringOpenedAt         DateTime?
