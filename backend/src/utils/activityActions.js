@@ -114,7 +114,7 @@ const ACTIONS = {
   'PUT /api/shortlist-committee/vacancies/:vacancyId/acting-chairs': 'Committee acting chair named',
   'POST /api/shortlist-committee/vacancies/:vacancyId/moderation': 'Committee moved to moderation',
   'POST /api/shortlist-committee/vacancies/:vacancyId/close': 'Committee exercise closed',
-  'POST /api/shortlist-committee/vacancies/:vacancyId/propose': 'Interview shortlist proposed from the committee ranking',
+  'POST /api/shortlist-committee/vacancies/:vacancyId/send-to-dhra': 'Interview shortlist sent to the DHRA for EXCO',
   'POST /api/shortlist-panel/:token/code': 'Committee member asked for a sign-in code',
   'POST /api/shortlist-panel/:token/verify': 'Committee member entered a sign-in code',
   'POST /api/shortlist-panel/:token/entra': 'Committee member signed in with Microsoft',

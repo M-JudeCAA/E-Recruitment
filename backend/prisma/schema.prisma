@@ -1876,6 +1876,13 @@ enum SlaTaskType {
   // Principal HR Officers and Managers who didn't propose it
   // (approvalNotificationService). taskId is the vacancy id.
   ShortlistProposed
+  // The committee closed: its result is ready for a Principal HR Officer or
+  // Manager to review and send to the DHRA (shortlistCommitteeController
+  // closeExercise). taskId is the vacancy id.
+  ShortlistReadyToSend
+  // The shortlist was sent to the DHRA to present to EXCO - to the Directors
+  // (shortlistCommitteeController.sendToDhra). taskId is the vacancy id.
+  ShortlistSentToDhra
   // The daily reminder of approvals still waiting for someone, one per
   // person per working day (scripts/sendApprovalReminders.js). taskId is 0.
   PendingApprovalsDigest

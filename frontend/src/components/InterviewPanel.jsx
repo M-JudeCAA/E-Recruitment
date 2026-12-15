@@ -366,10 +366,15 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged, onPanel 
             <strong>Interview panel</strong>
             <p style={{ ...hintText, fontSize: 13 }}>
               The panel scores each candidate in the system on a score sheet out of {TOTAL_MARKS}, instead of on paper. The scores are averaged, combined with
-              the competency assessment, and {data.passMark} passes; the oral interview report is generated from them.
+              the competency assessment, and {data.passMark} passes; the oral interview report, with its proposed merit list, is generated from them.
             </p>
+            {!data.excoShortlistDecided && (
+              <p style={{ ...hintText, fontSize: 13 }}>
+                The panel is set up once EXCO’s decision on the interview shortlist has been recorded above. Interviews are booked once the DHRA has approved the panel.
+              </p>
+            )}
           </div>
-          {canEdit && <Button onClick={() => run(() => staffClient.post(base), 'Interview panel set up - check the score sheet and add the panelists.')} loading={busy}><ClipboardList size={16} /> Set up interview panel</Button>}
+          {canEdit && data.excoShortlistDecided && <Button onClick={() => run(() => staffClient.post(base), 'Interview panel set up - check the score sheet and add the panelists.')} loading={busy}><ClipboardList size={16} /> Set up interview panel</Button>}
         </div>
         <Alert type="error" message={error} />
       </Card>

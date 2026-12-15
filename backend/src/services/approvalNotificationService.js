@@ -30,6 +30,11 @@ const KINDS = {
   offer: { taskType: 'OfferApproval', role: 'Director', what: 'offer' },
   shortlist: { taskType: 'ShortlistProposed', role: 'Principal_HR_Officer', what: 'interview shortlist' },
   merit: { taskType: 'MeritListProposed', role: 'Principal_HR_Officer', what: 'merit list' },
+  // The committee closed: a Principal HR Officer or Manager reviews its
+  // result and sends the shortlist to the DHRA, who presents it to EXCO
+  // (15 Dec 2026). Neither is an approval - EXCO's decision is.
+  sendShortlist: { taskType: 'ShortlistReadyToSend', role: 'Principal_HR_Officer', what: 'interview shortlist' },
+  presentShortlist: { taskType: 'ShortlistSentToDhra', role: 'Director', what: 'shortlisting report' },
   committee: { taskType: 'CommitteeNominationSubmitted', role: 'Director', what: 'shortlisting committee' },
   interviewPanel: { taskType: 'InterviewPanelSubmitted', role: 'Director', what: 'interview panel' },
   directorate: { taskType: 'DirectorateApproval', role: 'Principal_HR_Officer', what: 'directorate' },

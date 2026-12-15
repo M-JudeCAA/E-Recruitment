@@ -32,13 +32,18 @@ const KIND_LABELS = {
   committeeSetup: 'Committee setup',
   openRating: 'Open rating',
   proposeShortlist: 'Propose shortlist',
+  sendShortlist: 'Send shortlist to the DHRA',
+  noneToShortlist: 'Nobody passed',
+  panelSetup: 'Interview panel setup',
+  revisePanel: 'Returned interview panel',
+  noAppointable: 'Nobody to appoint',
   approveShortlist: 'Shortlist approval',
   beginReview: 'Begin review',
   attachExco: 'EXCO approval',
   scheduleInterviews: 'Schedule interviews',
   recordResults: 'Record results',
   closePanel: 'Interview panel',
-  attachExcoReport: 'EXCO report approval',
+  attachExcoReport: 'EXCO decision on the interview report',
   proposeMerit: 'Propose merit list',
   approveMerit: 'Merit list approval',
   draftOffer: 'Draft offer',
@@ -56,6 +61,7 @@ const REVIEW_KINDS = { approveVacancy: 'vacancy', approveCommittee: 'committee' 
 const APPROVAL_NOTICES = {
   approveVacancy: 'VacancyApproval',
   approveShortlist: 'ShortlistProposed',
+  sendShortlist: 'ShortlistReadyToSend',
   approveMerit: 'MeritListProposed',
   approveCommittee: 'CommitteeNominationSubmitted'
 };

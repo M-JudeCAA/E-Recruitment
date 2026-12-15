@@ -59,6 +59,8 @@ function canTakeStep(role, staffRole, upTo) {
 const ACTION_LABELS = {
   resubmitVacancy: 'Edit and resubmit', approveCommittee: 'Review committee', reviseCommittee: 'Change the committee',
   committeeSetup: 'Set up the committee', openRating: 'Open rating', proposeShortlist: 'Propose shortlist',
+  sendShortlist: 'Send to the DHRA', noneToShortlist: 'Close or readvertise', panelSetup: 'Set up the interview panel',
+  revisePanel: 'Change the interview panel', approvePanel: 'Open the interview panel', noAppointable: 'Close or readvertise',
   approveShortlist: 'Review the shortlist', beginReview: 'Begin review', attachExco: 'Record EXCO\'s decision',
   scheduleInterviews: 'Schedule interviews', recordResults: 'Record results', proposeMerit: 'Propose merit list',
   closePanel: 'Open the interview panel', attachExcoReport: 'Record EXCO\'s decision',

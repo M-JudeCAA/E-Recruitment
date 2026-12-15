@@ -2,7 +2,7 @@ const {
   prisma, resetDatabase, createStaff, createOrg, createCandidate,
   staffToken, candidateToken, api, REFEREES, expectStatus, attachAcademicDocument, createVacancyFromRequisition,
   recordInterviewResults, attachExcoApproval,
-  addAdvertEvidence
+  addAdvertEvidence, bookedBeforePanelRule
 } = require('./helpers');
 
 // The Interview Hub against a real database: a bulk-scheduled session with
@@ -57,6 +57,8 @@ async function shortlistedVacancy(names, { exco = true } = {}) {
   expectStatus(await api(tokens.shro).post(`/api/vacancies/${vacancy.id}/rank`, { applicationIds: ids, applicationRankVersions: versions }), 200);
   expectStatus(await api(tokens.phro).post(`/api/applications/vacancies/${vacancy.id}/approve-shortlist`), 200);
   if (exco) expectStatus(await attachExcoApproval(tokens.shro, vacancy.id), 201);
+  // Paper results: a vacancy that booked interviews before the panel rule (helpers).
+  await bookedBeforePanelRule(vacancy.id);
   return { vacancy, applicants };
 }
 
@@ -87,7 +89,7 @@ test('a bulk session is planned, booked, rescheduled, cancelled, and its results
   const plan = expectStatus(await api(tokens.shro).post(`/api/interviews/vacancies/${vacancy.id}/plan`, sessionBody(ids)), 200).body;
   expect(plan.slots.map((s) => s.start)).toEqual(['2031-03-04T06:00:00.000Z', '2031-03-04T06:40:00.000Z', '2031-03-04T07:20:00.000Z']);
   expect(plan.conflicts).toEqual([]);
-  expect(await prisma.interviewRound.count()).toBe(0);
+  expect(await prisma.interviewRound.count({ where: { status: { not: 'Cancelled' } } })).toBe(0);
 
   // Book it - HR Officers can read the Hub but not schedule.
   expect((await api(tokens.hro).post(`/api/interviews/vacancies/${vacancy.id}/sessions`, sessionBody(ids))).status).toBe(403);
@@ -241,7 +243,7 @@ test('closing a vacancy with people in it: HR says whether selection continues o
 
   const ended = expectStatus(await close({ reason: 'The post was abolished', inFlight: 'end' }), 200).body;
   expect(ended).toEqual(expect.objectContaining({ status: 'Closed', recruitmentEnded: { applicationsClosed: 2, offersWithdrawn: 0 } }));
-  const after = await prisma.application.findMany({ where: { vacancyId: vacancy.id }, orderBy: { id: 'asc' } });
+  const after = await prisma.application.findMany({ where: { vacancyId: vacancy.id, status: { not: 'Withdrawn' } }, orderBy: { id: 'asc' } });
   expect(after.map((a) => [a.status, a.statusBeforeRejection])).toEqual([['Rejected', 'InterviewScheduled'], ['Rejected', 'Shortlisted']]);
   expect((await prisma.interviewRound.findUnique({ where: { id: round.id } })).status).toBe('Cancelled');
   // Told the recruitment stopped - not that they were unsuccessful.

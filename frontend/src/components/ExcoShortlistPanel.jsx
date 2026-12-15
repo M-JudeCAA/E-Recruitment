@@ -11,11 +11,12 @@ import DocumentLink from './DocumentLink';
 import { showDate } from '../utils/dates';
 
 // EXCO decides on the interview shortlist outside the system. Once a
-// Principal HR Officer has approved it here, HR prints the shortlisting
-// report for EXCO (the one-page sheet where no committee ran) and records
-// EXCO's decision from the signed minute (ExcoDecisionForm): approved, with
-// candidates struck off, or rejected - back to HR to propose again, or the
-// recruitment ended. Candidates are told (shortlisted, or not successful -
+// Principal HR Officer or Manager has sent the committee's shortlist to the
+// DHRA (the Committee tab), the DHRA presents the shortlisting report to EXCO
+// (the one-page sheet where no committee ran) and HR records EXCO's decision
+// from the signed minute (ExcoDecisionForm): approved, with candidates struck
+// off, or rejected - back to HR to send again, or the recruitment ended. The
+// interview panel, then the bookings, follow it (15 Dec 2026). Candidates are told (shortlisted, or not successful -
 // never that EXCO struck them off) only then, and no first interview can be
 // booked before (backend excoShortlistController).
 
@@ -73,8 +74,8 @@ export default function ExcoShortlistPanel({ vacancyId, staffRole, onChanged }) 
           <strong>EXCO&apos;s decision on the interview shortlist</strong>
           {data.awaiting.length > 0 ? (
             <p style={{ ...hintText, fontSize: 13, margin: '4px 0 0' }}>
-              {data.awaiting.length} candidate{data.awaiting.length === 1 ? ' is' : 's are'} waiting for EXCO. Print the {data.hasCommitteeReport ? 'shortlisting report' : 'shortlist'} for EXCO, then
-              record EXCO&apos;s decision with the signed minute. Until then they aren&apos;t told they&apos;re shortlisted and can&apos;t be scheduled.
+              {data.awaiting.length} candidate{data.awaiting.length === 1 ? ' is' : 's are'} waiting for EXCO. The DHRA presents the {data.hasCommitteeReport ? 'shortlisting report' : 'shortlist'} to EXCO;
+              record EXCO&apos;s decision here with the signed minute. Until then they aren&apos;t told they&apos;re shortlisted, the interview panel isn&apos;t set up and nobody can be scheduled.
               {data.notPassedToThank > 0 && <> When EXCO&apos;s approval is recorded, the {data.notPassedToThank} applicant{data.notPassedToThank === 1 ? '' : 's'} the
                 committee did not pass {data.notPassedToThank === 1 ? 'is' : 'are'} taken out of the running too. Unsuccessful applicants are thanked - told only that the
                 application was not successful - once the vacancy is filled or closed.</>}

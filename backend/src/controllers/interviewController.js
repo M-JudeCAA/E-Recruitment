@@ -230,6 +230,22 @@ function excoApprovalError(names) {
   return err;
 }
 
+// Interviews are booked once the DHRA has approved the vacancy's interview
+// panel (15 Dec 2026: EXCO's decision on the shortlist, then the panel, then
+// the bookings), so every invitation goes out with the panel that will sit.
+// A vacancy with interviews booked before this rule and no panel keeps
+// booking as before.
+async function panelBookingError(vacancyId) {
+  const panel = await prisma.interviewPanel.findUnique({ where: { vacancyId }, select: { nominationStatus: true } });
+  if (panel?.nominationStatus === 'Approved') return null;
+  if (!panel && await prisma.interviewRound.count({ where: { application: { vacancyId } } })) return null;
+  const err = new AppError(panel
+    ? 'Interviews are booked once the DHRA has approved the interview panel - submit it to the DHRA and wait for the approval'
+    : 'Set up the interview panel and have the DHRA approve it before booking interviews', 409);
+  err.code = 'PANEL_NOT_APPROVED';
+  return err;
+}
+
 // The vacancy's hiring manager hears that interviews are booked, and when.
 async function notifyHiringManager(vacancyId, rounds) {
   const dates = rounds.map((r) => r.scheduledDate).filter(Boolean).map((d) => new Date(d)).sort((a, b) => a - b);
@@ -258,6 +274,8 @@ async function schedule(req, res) {
     const err = excoApprovalError([application.candidate?.fullName || 'this candidate']);
     return res.status(409).json({ error: err.message, code: err.code });
   }
+  const panelError = await panelBookingError(application.vacancyId);
+  if (panelError) return res.status(409).json({ error: panelError.message, code: panelError.code });
 
   const logistics = parseLogistics(req.body);
   const panel = parsePanel(req.body.panelMembers);
@@ -321,6 +339,8 @@ async function buildSession(req) {
   }
   const unapproved = apps.filter((a) => needsExcoApproval(a, a._count?.interviewRounds ?? 0));
   if (unapproved.length) throw excoApprovalError(unapproved.map((a) => a.candidate.fullName));
+  const panelError = await panelBookingError(vacancyId);
+  if (panelError) throw panelError;
 
   const logistics = parseLogistics({ ...req.body, scheduledDate: undefined });
   delete logistics.scheduledDate;

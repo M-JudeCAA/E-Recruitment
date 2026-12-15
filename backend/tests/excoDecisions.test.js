@@ -215,12 +215,17 @@ describe('the interview report', () => {
     expect(notifyCandidate).toHaveBeenCalledWith(200, 'ApplicationReinstated', expect.any(String));
   });
 
-  test('approving the report rejects those below the pass mark, the thank-you held', async () => {
+  test('approving the report rejects those below the pass mark, the thank-you held, and sets the merit list', async () => {
     prisma.interviewRound.findMany.mockResolvedValue([round(1, 85), round(2, 55), round(3, 60, 'Rejected')]);
     prisma.application.updateMany.mockResolvedValue({ count: 1 });
     const res = await call({ decision: 'Approved', excoReference: 'EXCO 12/2026' });
     expect(res.status).toHaveBeenCalledWith(201);
-    expect(prisma.application.updateMany).toHaveBeenCalledTimes(1);
+    expect(prisma.application.updateMany).toHaveBeenCalledTimes(2);
+    // EXCO's decision is the approved merit list (15 Dec 2026).
+    expect(prisma.application.updateMany).toHaveBeenCalledWith({
+      where: { id: 10, status: 'Interviewed' },
+      data: expect.objectContaining({ meritRank: 1, meritListStatus: 'Primary', meritStatus: 'Approved', meritApprovedAt: expect.any(Date) })
+    });
     expect(prisma.application.updateMany).toHaveBeenCalledWith({
       where: { id: { in: [20] }, status: 'Interviewed' },
       data: expect.objectContaining({ status: 'Rejected', rejectionReason: 'Your application was not successful on this occasion.', statusBeforeRejection: 'Interviewed', regretHeldAt: expect.any(Date) })
@@ -236,9 +241,10 @@ describe('the interview report', () => {
   });
 });
 
-test('the merit list keeps EXCO’s order of appointment', async () => {
+test('a panel-scored vacancy’s merit list is EXCO’s decision - never proposed or approved here', async () => {
   prisma.interviewPanel.findUnique.mockResolvedValue({ status: 'Closed', excoDocumentUrl: '/api/files/x.pdf' });
-  prisma.excoDecision.findFirst.mockResolvedValue({ excoReference: 'EXCO 12/2026', changes: { order: [20, 10], reordered: [{ applicationId: 20 }], reorderReason: 'Licence' } });
+  prisma.vacancy.findUnique.mockResolvedValue({ id: 3, positionsRequired: 1 });
   prisma.application.findMany.mockResolvedValue([]);
-  await expect(meritList.propose(3, [10, 20], {}, 50)).rejects.toMatchObject({ code: 'EXCO_ORDER' });
+  await expect(meritList.propose(3, [10, 20], {}, 50)).rejects.toMatchObject({ code: 'MERIT_FROM_EXCO' });
+  await expect(meritList.approve(3, 51, undefined)).rejects.toMatchObject({ code: 'MERIT_FROM_EXCO' });
 });

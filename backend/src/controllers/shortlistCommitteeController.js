@@ -21,13 +21,16 @@ const conflictOfInterest = require('../services/conflictOfInterestService');
 const approvalNotices = require('../services/approvalNotificationService');
 const internalVerification = require('../services/internalVerificationService');
 const hiringManagers = require('../services/hiringManagerService');
+const auditService = require('../services/auditService');
 
 // HR's side of the shortlisting committee (shortlistCommitteeService.js has
 // the ranking rules). HR builds the assessment sheet, invites the committee,
 // opens rating, moves to moderation and closes the exercise - but never
-// rates, and can't reorder the committee's result: the interview shortlist
-// is proposed strictly from the top of it, then approved by a Principal HR
-// Officer as before.
+// rates, and can't reorder the committee's result. Since 15 Dec 2026 the
+// result is the proposed interview shortlist: everyone the committee passed,
+// in its order. A Principal HR Officer or Manager reviews it and sends it to
+// the DHRA (sendToDhra), who presents the shortlisting report to EXCO; EXCO's
+// decision (excoShortlistController) is the only approval.
 
 // Statuses that mean a shortlist has already been approved and acted on.
 const PAST_SHORTLIST = ['Shortlisted', 'InterviewScheduled', 'Interviewed', 'Offered'];
@@ -267,6 +270,10 @@ async function get(req, res) {
       decisions,
       proposedCount: await model.countByStatus(vacancyId, ['ShortlistProposed']),
       approvedCount: await model.countByStatus(vacancyId, PAST_SHORTLIST),
+      // The proposed interview shortlist (everyone passed, still in the pool)
+      // and when it went to the DHRA (sendToDhra).
+      passedToSend: exercise.status === 'Closed' ? (await passedInPool(vacancyId)).length : 0,
+      sentToDhra: exercise.status === 'Closed' ? await sentToDhraOf(vacancyId) : null,
       results: showResults ? rows : null,
       // Members' changes of their own votes at the joint review (scoring 2).
       ratingChanges: showResults && (exercise.scoring || committee.SCORING) >= 2
@@ -279,6 +286,21 @@ async function get(req, res) {
       disputedCount: showResults ? rows.filter((r) => r.band === 'Disputed').length : null
     }
   });
+}
+
+// When the shortlist went to the DHRA, and by whom - read from the
+// applications sendToDhra moved (null before it was sent).
+async function sentToDhraOf(vacancyId) {
+  const first = await prisma.application.findFirst({
+    where: { vacancyId, status: { in: PAST_SHORTLIST }, shortlistApprovedAt: { not: null } },
+    orderBy: { shortlistApprovedAt: 'desc' },
+    select: { shortlistApprovedAt: true, shortlistApprovedById: true }
+  });
+  if (!first) return null;
+  const by = first.shortlistApprovedById
+    ? await prisma.staffUser.findUnique({ where: { id: first.shortlistApprovedById }, select: { id: true, name: true } })
+    : null;
+  return { at: first.shortlistApprovedAt, by };
 }
 
 // POST - sets up the exercise with the default sheet. Needs Begin Review
@@ -759,6 +781,16 @@ async function closeExercise(req, exercise, { staffId = null, byName = null } = 
     }))
   });
   await hiringManagers.notify(exercise.vacancyId, 'shortlistingComplete');
+  // HR is told: a Principal HR Officer or Manager reviews the result and
+  // sends it to the DHRA (sendToDhra). Never fails the close.
+  const passed = rows.filter((r) => r.band === 'Passed').length;
+  const vacancy = await vacancyModel.findById(exercise.vacancyId).catch(() => null);
+  await approvalNotices.notifyApprovers('sendShortlist', {
+    taskId: exercise.vacancyId,
+    vacancyId: exercise.vacancyId,
+    message: `The shortlisting committee for ${approvalNotices.vacancyName(vacancy)} has closed: ${passed} of ${rows.length} applicant(s) passed. `
+      + 'Review the result and send the shortlist to the DHRA to present to EXCO.'
+  });
   broadcastDashboardEvent('ShortlistCommitteeUpdated', { vacancyId: exercise.vacancyId });
   return { status: 200 };
 }
@@ -773,31 +805,39 @@ async function close(req, res) {
   return get(req, res);
 }
 
-// POST propose { count } - the interview shortlist, strictly from the top of
-// the committee's ranking (ties at the cut line all go through). Lands at
-// ShortlistProposed for a Principal HR Officer to approve, exactly like a
-// hand-made shortlist used to. Proposing again with a different count
-// replaces the proposal, until one has been approved.
-async function propose(req, res) {
+// Who the committee passed and are still in the pool, in its order - the
+// proposed interview shortlist (15 Dec 2026: no number chosen; EXCO strikes
+// off anyone it doesn't want interviewed).
+function passedInPool(vacancyId) {
+  return prisma.application.findMany({
+    where: { vacancyId, committeeBand: 'Passed', status: { in: ['UnderReview', 'ShortlistProposed'] } },
+    select: { id: true, status: true, committeeRank: true, candidate: { select: { fullName: true } } },
+    orderBy: [{ committeeRank: 'asc' }, { id: 'asc' }]
+  });
+}
+
+// POST send-to-dhra - a Principal HR Officer or Manager has reviewed the
+// committee's result and sends the shortlist (everyone it passed) to the
+// DHRA to present to EXCO. Not an approval: the applications go to
+// Shortlisted, waiting for EXCO (excoShortlistController.awaitingWhere), and
+// candidates hear nothing until EXCO's decision is recorded. Sent again after
+// EXCO sends it back (ReviseShortlist) - with anyone HR has rejected since
+// left out.
+async function sendToDhra(req, res) {
   const exercise = await loadExercise(req, res, ['Closed']);
   if (!exercise) return;
   const vacancy = await vacancyModel.findById(exercise.vacancyId);
   if (await model.countByStatus(vacancy.id, PAST_SHORTLIST)) {
-    return res.status(409).json({ error: 'A shortlist has already been approved for this vacancy' });
+    return res.status(409).json({ error: 'The shortlist has already been sent to the DHRA', code: 'ALREADY_SENT' });
   }
-  const ranked = await prisma.application.findMany({
-    where: { vacancyId: vacancy.id, committeeRank: { not: null }, status: { in: ['UnderReview', 'ShortlistProposed'] } },
-    select: { id: true, status: true, committeeRank: true, committeeBand: true }
-  });
-  let ids;
-  try {
-    ids = committee.shortlistFromResults(
-      ranked.map((a) => ({ applicationId: a.id, band: a.committeeBand, rank: a.committeeRank })),
-      Number(req.body.count), vacancy.positionsRequired
-    );
-  } catch (err) {
-    return sendError(res, err, 400);
+  const passed = await passedInPool(vacancy.id);
+  if (!passed.length) {
+    return res.status(422).json({
+      error: 'Nobody the committee passed is still in the pool, so there is no shortlist to send. Close the vacancy and readvertise it.',
+      code: 'NOBODY_PASSED'
+    });
   }
+  const ids = passed.map((a) => a.id);
   for (const id of ids) {
     try {
       await workflow.assertCanShortlist(id);
@@ -808,24 +848,43 @@ async function propose(req, res) {
     }
   }
   const now = new Date();
-  const dropped = ranked.filter((a) => a.status === 'ShortlistProposed' && !ids.includes(a.id));
-  await prisma.$transaction([
-    ...ids.map((id, i) => prisma.application.update({
-      where: { id },
-      data: {
-        rank: i + 1, listStatus: null, status: 'ShortlistProposed', rankVersion: { increment: 1 },
-        shortlistProposedAt: now, shortlistProposedById: req.user.id
-      }
-    })),
-    ...dropped.map((a) => prisma.application.update({
-      where: { id: a.id },
-      data: { rank: null, status: 'UnderReview', rankVersion: { increment: 1 }, shortlistProposedAt: null, shortlistProposedById: null }
-    }))
-  ]);
-  await audit(vacancy.id, 'Interview shortlist proposed from the committee ranking', req.user.id, { count: Number(req.body.count), applicationIds: ids });
-  await approvalNotices.shortlistProposed(vacancy.id, req.user);
+  // Only those still where they were read - a rejection meanwhile refuses it.
+  const sent = await prisma.$transaction(async (tx) => {
+    for (const [i, a] of passed.entries()) {
+      const moved = await tx.application.updateMany({
+        where: { id: a.id, status: a.status },
+        data: {
+          rank: i + 1, listStatus: null, status: 'Shortlisted', rankVersion: { increment: 1 },
+          shortlistProposedAt: now, shortlistProposedById: req.user.id, shortlistApprovedAt: now, shortlistApprovedById: req.user.id
+        }
+      });
+      if (moved.count === 0) throw Object.assign(new Error('changed'), { code: 'CHANGED' });
+    }
+    return true;
+  }).catch((err) => {
+    if (err.code === 'CHANGED') return false;
+    throw err;
+  });
+  if (!sent) return res.status(409).json({ error: 'The applicants changed while you were sending this - refresh and try again' });
+
+  const actor = auditService.actorFrom(req);
+  await auditService.record({
+    entityType: 'Vacancy', entityId: vacancy.id, action: 'Interview shortlist sent to the DHRA for EXCO', actor,
+    after: { candidates: ids.length }, fields: ['candidates'], details: { applicationIds: ids }
+  });
+  await auditService.recordMany(passed.map((a) => ({
+    entityType: 'Application', entityId: a.id, action: 'On the interview shortlist sent to the DHRA for EXCO', actor,
+    before: { status: a.status }, after: { status: 'Shortlisted' }, fields: ['status']
+  })));
+  await approvalNotices.notifyApprovers('presentShortlist', {
+    taskId: vacancy.id,
+    vacancyId: vacancy.id,
+    excludeIds: [req.user.id],
+    message: `${req.user.name || 'HR'} sent the shortlisting report for ${approvalNotices.vacancyName(vacancy)} to you to present to EXCO: `
+      + `${ids.length} candidate(s) proposed for interview. HR records EXCO's decision with the signed minute.`
+  });
   broadcastDashboardEvent('ApplicationUpdated', { vacancyId: vacancy.id });
-  res.json({ proposed: ids.length, applicationIds: ids });
+  res.json({ sent: ids.length, applicationIds: ids });
 }
 
 // POST nomination/submit - HR sends the members to the DHRA.
@@ -925,5 +984,5 @@ module.exports = {
   submitNomination, approveNomination, returnNomination, pendingNominations,
   get, create, update, addMember, updateMember, removeMember, reissueLink, openRating, addAssignment,
   lockSheet, setSheetLock, sheetChanges, sheetEditor, setupAccess, openRatingFor, startModerationFor,
-  startModeration, close, closeExercise, propose, setActingChair, computeRanking, PAST_SHORTLIST, linkFor
+  startModeration, close, closeExercise, sendToDhra, setActingChair, computeRanking, PAST_SHORTLIST, linkFor
 };

@@ -47,6 +47,8 @@ beforeEach(() => {
   jest.clearAllMocks();
   prisma.candidate.findUnique.mockResolvedValue({ id: 5, email: 'jane@example.test' });
   prisma.$transaction.mockImplementation((arg) => (typeof arg === 'function' ? arg(prisma) : Promise.all(arg)));
+  // Interviews are booked once the DHRA has approved the panel (15 Dec 2026).
+  prisma.interviewPanel.findUnique.mockResolvedValue({ nominationStatus: 'Approved', status: 'Closed' });
 });
 
 describe('schedule', () => {
@@ -101,6 +103,20 @@ describe('schedule', () => {
     await interviewController.schedule({ params: { applicationId: '1' }, body: { scheduledDate: '2030-10-01T07:00:00Z' }, user: { id: 9 } }, res);
     expect(res.status).toHaveBeenCalledWith(409);
     expect(res.json.mock.calls[0][0]).toEqual(expect.objectContaining({ code: 'EXCO_APPROVAL_REQUIRED', error: expect.stringMatching(/Jane Doe/) }));
+    expect(prisma.interviewRound.create).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['no panel yet', null],
+    ['a panel still waiting for the DHRA', { nominationStatus: 'Submitted', status: 'Setup' }]
+  ])('booking waits for the DHRA-approved interview panel (%s)', async (_label, panelRow) => {
+    prisma.application.findUnique.mockResolvedValue({ ...schedulable, vacancyId: 3, candidate: { fullName: 'Jane Doe' } });
+    prisma.interviewRound.count.mockResolvedValue(0);
+    prisma.interviewPanel.findUnique.mockResolvedValue(panelRow);
+    const res = mockRes();
+    await interviewController.schedule({ params: { applicationId: '1' }, body: { scheduledDate: '2030-10-01T07:00:00Z' }, user: { id: 9 } }, res);
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json.mock.calls[0][0].code).toBe('PANEL_NOT_APPROVED');
     expect(prisma.interviewRound.create).not.toHaveBeenCalled();
   });
 

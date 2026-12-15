@@ -162,6 +162,20 @@ async function attachExcoApproval(token, vacancyId, { struckOff = [], excoRefere
     .attach('document', buildScannedPdf(1), { filename: 'Signed shortlist.pdf', contentType: 'application/pdf' });
 }
 
+// Since 15 Dec 2026 interviews are booked once the DHRA has approved the
+// vacancy's interview panel, which scores them in the system. A vacancy that
+// booked interviews before that rule, with no panel, keeps booking and
+// recording paper results - what the tests of that path stand on: a withdrawn
+// applicant whose cancelled round was booked back then.
+let legacySeq = 0;
+async function bookedBeforePanelRule(vacancyId) {
+  legacySeq += 1;
+  const candidate = await createCandidate({ fullName: `Earlier Applicant ${legacySeq}`, email: `earlier${legacySeq}@example.com` });
+  const application = await prisma.application.create({ data: { vacancyId, candidateId: candidate.id, status: 'Withdrawn', submittedDate: new Date() } });
+  await prisma.interviewRound.create({ data: { applicationId: application.id, roundNumber: 1, status: 'Cancelled', scheduledDate: new Date(Date.now() - 86400000) } });
+  return application;
+}
+
 function expectStatus(res, status) {
   if (res.status !== status) {
     throw new Error(`Expected ${status} from ${res.req?.method} ${res.req?.path}, got ${res.status}: ${JSON.stringify(res.body)}`);
@@ -171,5 +185,6 @@ function expectStatus(res, status) {
 
 module.exports = {
   prisma, app, PASSWORD, resetDatabase, createStaff, createOrg, createCandidate, staffToken, candidateToken, api, REFEREES,
-  expectStatus, attachAcademicDocument, uploadRequisition, uploadSignedCopy, addAdvertEvidence, createVacancyFromRequisition, recordInterviewResults, attachExcoApproval
+  expectStatus, attachAcademicDocument, uploadRequisition, uploadSignedCopy, addAdvertEvidence, createVacancyFromRequisition, recordInterviewResults, attachExcoApproval,
+  bookedBeforePanelRule
 };

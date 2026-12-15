@@ -347,10 +347,10 @@ async function createVacancy(body, approver = 'manager') {
 
 const beginReview = (vacancyId) => api('PATCH', `/api/vacancies/${vacancyId}/begin-review`, { token: T.shro });
 const reject = (applicationId, reason) => api('PATCH', `/api/applications/${applicationId}/reject`, { token: T.shro, json: { reason } });
-// Approved here, then printed and signed by EXCO outside the system - the
-// signed copy is attached before anyone can be interviewed.
+// Sent to the DHRA from the committee (runCommittee), presented to EXCO
+// outside the system - its signed decision is recorded before anyone can be
+// interviewed (15 Dec 2026).
 async function approveShortlist(vacancyId, { struckOff = [] } = {}) {
-  await api('POST', `/api/applications/vacancies/${vacancyId}/approve-shortlist`, { token: T.phro });
   const form = new FormData();
   form.append('excoReference', `EXCO MIN ${40 + vacancyId}/2026`);
   form.append('struckOff', JSON.stringify(struckOff));
@@ -473,8 +473,11 @@ async function runCommittee(vacancy, members, {
   }
   await api('POST', `${base}/close`, { token: T.shro });
   if (stopAt === 'Closed') return { exercise, members: rows };
-  const proposed = await api('POST', `${base}/propose`, { token: T.shro, json: { count: proposeCount } });
-  return { exercise, members: rows, proposed: proposed.applicationIds };
+  // Everyone the committee passed goes to the DHRA (15 Dec 2026); proposeCount
+  // is kept by the callers but no longer chooses a number.
+  void proposeCount;
+  const sent = await api('POST', `${base}/send-to-dhra`, { token: T.phro });
+  return { exercise, members: rows, proposed: sent.applicationIds };
 }
 
 // The committee's milestones, back-dated (days ago).

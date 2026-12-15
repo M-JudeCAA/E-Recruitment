@@ -26,9 +26,11 @@ import { showDateTime } from '../utils/dates';
 // UCAA, one chair - nominated by HR and approved by the DHRA (a Director),
 // who may change the members first. Rating: members rate through their private links, blind
 // to each other; HR sees progress only. Moderation: the ranking appears and
-// the chair settles disputed items. Closed: HR proposes the interview
-// shortlist strictly from the top of the committee's order - no reordering -
-// and a Principal HR Officer approves it as before.
+// the chair settles disputed items. Closed: the committee's result is the
+// proposed interview shortlist - everyone it passed, in its order, no number
+// chosen and no reordering. A Principal HR Officer or Manager reviews it and
+// sends it to the DHRA, who presents the report to EXCO; EXCO's decision is
+// the only approval (15 Dec 2026).
 
 const ROLE_RANK = { HR_Officer: 1, Senior_HR_Officer: 2, Principal_HR_Officer: 3, Manager: 4, Director: 5 };
 
@@ -469,7 +471,6 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [links, setLinks] = useState([]);
-  const [count, setCount] = useState('');
 
   const base = `/api/shortlist-committee/vacancies/${vacancy.id}`;
   const load = useCallback(() => staffClient.get(base)
@@ -523,8 +524,6 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
   }
 
   const stage = exercise.status;
-  // Passed (scoring 2), or Unanimous/Majority on exercises scored before 3 Dec 2026.
-  const qualified = (exercise.results || []).filter((r) => QUALIFIED_BANDS.includes(r.band)).length;
 
   const saveCriteria = (criteria) => run(() => staffClient.patch(base, { criteria }), 'Assessment sheet saved.');
   const addMember = async (form) => Boolean(await run(() => staffClient.post(`${base}/members`, form), `${form.name} added.`));
@@ -592,18 +591,16 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
     }
   };
   const closeExercise = async () => {
-    if (await confirm('Close the exercise? The committee\'s ranking becomes final and the interview shortlist can then be proposed from it.', { title: 'Close exercise', confirmLabel: 'Close exercise' })) {
+    if (await confirm('Close the exercise? The committee\'s ranking becomes final, and everyone it passed is the proposed interview shortlist.', { title: 'Close exercise', confirmLabel: 'Close exercise' })) {
       run(() => staffClient.post(`${base}/close`), 'Exercise closed - the ranking is final.');
     }
   };
-  // The server takes strictly the top N qualified, at least the number of posts.
-  const minCount = Math.min(vacancy.positionsRequired, qualified);
-  const countValid = Number.isInteger(Number(count)) && Number(count) >= Math.max(1, minCount) && Number(count) <= qualified;
-
-  const propose = async () => {
-    const n = Number(count);
-    if (!(await confirm(`Propose the top ${n} for interview (plus anyone tied with the last)? A Principal HR Officer then approves it.`, { title: 'Propose interview shortlist', confirmLabel: 'Propose' }))) return;
-    run(() => staffClient.post(`${base}/propose`, { count: n }), (d) => `${d.proposed} candidate(s) proposed for interview - awaiting approval.`);
+  // A Principal HR Officer or Manager sends the result on (send-to-dhra).
+  const canSend = (ROLE_RANK[staffRole] || 0) >= ROLE_RANK.Principal_HR_Officer;
+  const sendToDhra = async () => {
+    const n = exercise.passedToSend;
+    if (!(await confirm(`Send the shortlist - the ${n} applicant(s) the committee passed, in its order - to the DHRA to present to EXCO? Candidates hear nothing until EXCO's decision is recorded.`, { title: 'Send to the DHRA', confirmLabel: 'Send to the DHRA' }))) return;
+    run(() => staffClient.post(`${base}/send-to-dhra`), (d) => `The shortlist (${d.sent} candidate(s)) has been sent to the DHRA. Record EXCO's decision on the Interviews tab once it is made.`);
   };
 
   return (
@@ -736,29 +733,25 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
           {stage === 'Closed' && (
             <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
               {exercise.approvedCount > 0 ? (
-                <Alert type="success" message="The interview shortlist from this ranking has been approved." />
-              ) : (
+                <Alert type="success" message={exercise.sentToDhra
+                  ? `The shortlist was sent to the DHRA${exercise.sentToDhra.by ? ` by ${exercise.sentToDhra.by.name}` : ''} on ${showDateTime(exercise.sentToDhra.at)}. EXCO's decision is recorded on the Interviews tab.`
+                  : 'The interview shortlist from this ranking has gone forward.'} />
+              ) : exercise.passedToSend > 0 ? (
                 <>
                   <span style={{ ...hintText, flex: '1 1 260px' }}>
-                    {qualified} qualified. {exercise.proposedCount > 0 && `${exercise.proposedCount} currently proposed for interview, awaiting approval. `}
-                    Choose how many to interview - at least the {vacancy.positionsRequired} post(s). They are taken strictly from the top.
+                    The proposed interview shortlist is everyone the committee passed: {exercise.passedToSend} applicant(s), in its order.
+                    {canSend
+                      ? ' Review the result, then send it to the DHRA to present to EXCO. EXCO\'s decision is the only approval.'
+                      : ' A Principal HR Officer or Manager reviews it and sends it to the DHRA to present to EXCO.'}
                   </span>
-                  {canEdit && (
-                    <>
-                      <input type="number" min={Math.min(vacancy.positionsRequired, qualified)} max={qualified} value={count}
-                        onChange={(e) => setCount(e.target.value)} placeholder={String(Math.min(qualified, vacancy.positionsRequired * 3))}
-                        aria-label="How many to interview" style={{ ...inputStyle, width: 100 }} />
-                      <Button onClick={propose} loading={busy} disabled={!countValid}>
-                        <ListChecks size={16} /> Propose for interview
-                      </Button>
-                      {count && !countValid && (
-                        <span role="alert" style={{ fontSize: 12, color: 'var(--color-danger)', flexBasis: '100%' }}>
-                          Enter a whole number from {minCount} to {qualified}.
-                        </span>
-                      )}
-                    </>
+                  {canSend && (
+                    <Button onClick={sendToDhra} loading={busy}>
+                      <ListChecks size={16} /> Send to the DHRA
+                    </Button>
                   )}
                 </>
+              ) : (
+                <Alert type="warning" message="Nobody the committee passed is still in the pool, so there is no shortlist to send. Close the vacancy, and readvertise it if the post is still needed." />
               )}
             </div>
           )}

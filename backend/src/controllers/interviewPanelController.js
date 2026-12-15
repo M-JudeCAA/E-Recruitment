@@ -11,7 +11,8 @@ const conflictOfInterest = require('../services/conflictOfInterestService');
 const delegationModel = require('../models/delegationModel');
 const { notify } = require('../services/notificationService');
 const { notifyCandidate } = require('../services/candidateNotificationService');
-const { CLEARED_MERIT } = require('../services/meritListService');
+const { CLEARED_MERIT, setFromExco } = require('../services/meritListService');
+const hiringManagers = require('../services/hiringManagerService');
 const { sendMail } = require('../utils/mailer');
 const { frontendUrl, internalFrontendUrl } = require('../config/frontendUrl');
 const { externalSiteOpen } = require('../config/externalSite');
@@ -228,6 +229,12 @@ async function loadPanel(req, res, allowed) {
 }
 
 // GET - the panel as HR sees it.
+// EXCO has approved an interview shortlist for the vacancy (with or without
+// changes) - what setting up the panel waits for.
+async function excoShortlistDecided(vacancyId) {
+  return (await prisma.excoShortlistApproval.count({ where: { vacancyId } })) > 0;
+}
+
 async function get(req, res) {
   const vacancyId = parseVacancyId(req, res);
   if (!vacancyId) return;
@@ -235,6 +242,8 @@ async function get(req, res) {
   if (!vacancy) return res.status(404).json({ error: 'Vacancy not found' });
   const base = {
     vacancy: { id: vacancy.id, jobRef: vacancy.jobRef, title: vacancy.title, positionsRequired: vacancy.positionsRequired },
+    // The panel is set up once EXCO's decision on the shortlist is recorded.
+    excoShortlistDecided: await excoShortlistDecided(vacancyId),
     internalDomains: internalDomains(),
     passMark: rules.PASS_MARK,
     minPanelists: rules.MIN_PANELISTS
@@ -277,6 +286,13 @@ async function create(req, res) {
   if (!vacancy) return res.status(404).json({ error: 'Vacancy not found' });
   if (['PendingApproval', 'Returned', 'Rejected', 'Closed'].includes(vacancy.status)) {
     return res.status(422).json({ error: 'An interview panel is set up for an approved vacancy that is still recruiting' });
+  }
+  // The panel follows EXCO's decision on the shortlisting report (15 Dec 2026).
+  if (!(await excoShortlistDecided(vacancyId))) {
+    return res.status(409).json({
+      error: 'The interview panel is set up once EXCO’s decision on the interview shortlist has been recorded',
+      code: 'EXCO_SHORTLIST_DECISION_REQUIRED'
+    });
   }
   try {
     await model.create({ vacancyId, criteria: rules.defaultCriteria(), competencyWeight: rules.DEFAULT_COMPETENCY_WEIGHT, createdById: req.user.id });
@@ -882,6 +898,7 @@ async function decideExco(req, res) {
     const changes = (struck.length || reordered.length)
       ? { struckOff: struck.map(({ candidateId, ...s }) => s), reordered, order, reorderReason: reordered.length ? input.reorderReason : null }
       : { order };
+    let merit = { primaryCount: 0, reserveCount: 0 };
     const ok = await prisma.$transaction(async (tx) => {
       const moved = await tx.interviewPanel.updateMany({
         where: { id: panel.id, status: 'Closed', excoDocumentUrl: null },
@@ -911,6 +928,8 @@ async function decideExco(req, res) {
         });
         if (rejected.count !== failed.length) throw Object.assign(new Error('changed'), { code: 'CHANGED' });
       }
+      // EXCO's decision is the approved merit list (15 Dec 2026).
+      merit = await setFromExco(tx, order, vacancy.positionsRequired || 1, req.user.id, now);
       await excoDecisions.record(tx, { ...base, changes });
       return true;
     }).catch((err) => {
@@ -927,6 +946,20 @@ async function decideExco(req, res) {
       comment: [input.comments, input.reorderReason && `Order changed: ${input.reorderReason}`].filter(Boolean).join(' ') || null,
       details: reordered.length ? { reordered } : undefined
     });
+    if (order.length) {
+      await auditService.record({
+        entityType: 'Vacancy', entityId: panel.vacancyId, actor, action: 'Merit list set by EXCO’s decision on the interview report',
+        details: { applicationIds: order, primaryCount: merit.primaryCount, reserveCount: merit.reserveCount }
+      });
+      await auditService.recordMany(order.map((id, i) => ({
+        entityType: 'Application', entityId: id, actor, action: 'On the merit list approved by EXCO',
+        after: { meritRank: i + 1, meritListStatus: i < (vacancy.positionsRequired || 1) ? 'Primary' : 'Reserve' }, fields: ['meritRank', 'meritListStatus']
+      })));
+      await hiringManagers.notify(vacancy, 'meritListApproved', {
+        primary: order.slice(0, merit.primaryCount).map(name),
+        reserve: order.slice(merit.primaryCount).map(name)
+      });
+    }
     await auditService.recordMany(struck.map((s) => ({
       entityType: 'Application', entityId: s.applicationId, action: 'Application rejected (not approved for appointment by EXCO)', actor,
       before: { status: 'Interviewed' }, after: { status: 'Rejected' }, fields: ['status'], comment: input.comments || null
@@ -939,7 +972,8 @@ async function decideExco(req, res) {
     await excoDecisions.announce(vacancy, 'Interview', input.decision, [
       struck.length && `${struck.length} candidate(s) struck off.`,
       failed.length && `${failed.length} candidate(s) below the pass mark are not going forward - they will be told once the vacancy is filled or closed.`,
-      reordered.length && 'The order of appointment was changed - the merit list follows EXCO’s order.'
+      reordered.length && 'The order of appointment was changed - the merit list follows EXCO’s order.',
+      order.length && `The merit list is approved: ${merit.primaryCount} recommended for appointment, ${merit.reserveCount} on reserve. Offers can now be drafted.`
     ].filter(Boolean).join(' ') || null);
     broadcastDashboardEvent('InterviewPanelUpdated', { vacancyId: panel.vacancyId });
     res.status(201);

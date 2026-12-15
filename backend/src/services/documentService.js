@@ -263,7 +263,16 @@ async function interviewReport(vacancyId) {
   else items.push(`That the position of ${e(vacancy.title)} be re-advertised, as no candidate reached the pass mark of ${panelRules.PASS_MARK}%.`);
   const months = await reservePool.months();
   if (pool.length) items.push(`That ${pool.map((r) => `${e(name(r))} (${fmt(r.score)}%)`).join(', ')}, who also passed, be placed on the Directorate talent pool (the reserve list) for ${months} month${months === 1 ? '' : 's'} from the approval of the merit list, in the order of merit above.`);
-  const recommendations = `<ol>${items.map((t) => `<li>${t}</li>`).join('')}</ol>`;
+  // The proposed merit list (15 Dec 2026): EXCO's decision on this report is
+  // the approved merit list, in this order unless EXCO changes it.
+  const merit = [...appoint, ...pool];
+  const meritTable = merit.length
+    ? '<p><strong>Proposed merit list</strong> - for EXCO’s approval. EXCO’s decision on this report is the approved merit list.</p>'
+      + '<table><thead><tr><th>Rank</th><th>Candidate</th><th>Final score</th><th>List</th></tr></thead><tbody>'
+      + merit.map((r, i) => `<tr><td>${i + 1}</td><td>${e(name(r))}</td><td>${fmt(r.score)}%</td><td>${i < appoint.length ? 'Primary - for appointment' : 'Reserve'}</td></tr>`).join('')
+      + '</tbody></table>'
+    : '';
+  const recommendations = `${meritTable}<ol>${items.map((t) => `<li>${t}</li>`).join('')}</ol>`;
   const signatureTable = '<table><thead><tr><th>Name</th><th>Role</th><th>Signature</th><th>Date</th></tr></thead><tbody>'
     + panel.panelists.map((p) => `<tr><td>${e(p.name)}</td><td>${roleOf(p)}</td><td>&nbsp;<br><br></td><td>&nbsp;</td></tr>`).join('')
     + '</tbody></table>';
@@ -365,12 +374,15 @@ async function shortlistingReport(vacancyId) {
   ];
   const reviewNotes = notes.length ? `<ul>${notes.map((t) => `<li>${t}</li>`).join('')}</ul>` : '<p>The members agreed on every essential criterion; nothing needed the joint review.</p>';
 
-  const recs = shortlisted.length
-    ? [`That the following ${shortlisted.length} applicant(s), taken in order from the top of the committee's ranking, be invited for interview: `
-      + `${shortlisted.map((a) => `${e(a.candidate.fullName)} (rank ${a.committeeRank})`).join(', ')}.`]
-    : passedRows.length
-      ? [`That the interview shortlist be taken in order from the ${passedRows.length} applicant(s) who passed, as ranked above.`]
-      : [`That the position of ${e(vacancy.title)} be re-advertised, as no applicant passed.`];
+  // The proposed interview shortlist (15 Dec 2026): everyone the committee
+  // passed, in its order - as sent to the DHRA once it has been.
+  const proposedList = shortlisted.length
+    ? shortlisted.map((a) => ({ name: a.candidate.fullName, rank: a.committeeRank }))
+    : passedRows.map((r) => ({ name: r.candidateName, rank: r.rank }));
+  const recs = proposedList.length
+    ? [`That the following ${proposedList.length} applicant(s) who passed, in the committee's order, be invited for interview (the proposed interview shortlist, for EXCO's decision): `
+      + `${proposedList.map((a) => `${e(a.name)} (rank ${a.rank})`).join(', ')}.`]
+    : [`That the position of ${e(vacancy.title)} be re-advertised, as no applicant passed.`];
   const recommendations = `<ol>${recs.map((t) => `<li>${t}</li>`).join('')}</ol>`;
   const signatureTable = '<table><thead><tr><th>Name</th><th>Role</th><th>Signature</th><th>Date</th></tr></thead><tbody>'
     + members.map((m) => `<tr><td>${e(m.name)}</td><td>${roleOf(m)}</td><td>&nbsp;<br><br></td><td>&nbsp;</td></tr>`).join('')
