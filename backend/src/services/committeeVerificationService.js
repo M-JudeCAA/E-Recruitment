@@ -35,7 +35,8 @@ const COOKIE = 'committee_session';
 // session made for one is no use on the other, even for equal row ids.
 const SCOPES = {
   committee: { path: '/api/shortlist-panel/' },
-  interview: { path: '/api/interview-panel/' }
+  interview: { path: '/api/interview-panel/' },
+  stage: { path: '/api/stage-panel/' } // cut-off stage assessors (15 Dec 2026)
 };
 const pathOf = (scope) => (SCOPES[scope] || SCOPES.committee).path;
 

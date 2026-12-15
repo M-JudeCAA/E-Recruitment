@@ -277,6 +277,43 @@ ${SIGNATURE}`
 <p>{{date}}</p>`
   },
 
+  // A cut-off stage's results report for EXCO (15 Dec 2026, selectionStageController).
+  stageReport: {
+    name: 'Cut-off stage report',
+    description: 'The results of a cut-off stage (a written test, a practical, a medical) for EXCO to decide who goes on.',
+    placeholders: [
+      { key: 'date', label: 'Today’s date' },
+      { key: 'jobTitle', label: 'Job title' },
+      { key: 'jobRef', label: 'Job reference' },
+      { key: 'department', label: 'Department' },
+      { key: 'stageName', label: 'The stage (e.g. Written test)' },
+      { key: 'stageDate', label: 'When it was held' },
+      { key: 'venue', label: 'Venue' },
+      { key: 'recordedBy', label: 'Who recorded the results' },
+      { key: 'rule', label: 'The cut-off' },
+      { key: 'invited', label: 'Candidates invited' },
+      { key: 'attended', label: 'Candidates who attended' },
+      { key: 'passed', label: 'Candidates who passed' },
+      { key: 'nextStep', label: 'What those who pass go on to' },
+      { key: 'resultsTable', label: 'The results (a table)', block: true },
+      { key: 'recommendations', label: 'Recommendations (a list)', block: true }
+    ],
+    body: `<p style="text-align: center"><strong>{{stageName}} RESULTS FOR THE POSITION OF {{jobTitle}} ({{jobRef}})</strong></p>
+<p><strong>1. Background</strong></p>
+<p>Following EXCO's approval of the interview shortlist for the position of {{jobTitle}} in {{department}}, {{invited}} candidate(s) were invited to the {{stageName}}, held on {{stageDate}} at {{venue}}. {{attended}} attended. The results were recorded by {{recordedBy}}.</p>
+<p><strong>2. The cut-off</strong></p>
+<p>{{rule}}.</p>
+<p><strong>3. Results</strong></p>
+{{resultsTable}}
+<p><strong>4. Recommendations</strong></p>
+{{recommendations}}
+<p>Prepared by: ______________________________ &nbsp; Date: ______________</p>
+<p><strong>5. Management consideration and approval (EXCO)</strong></p>
+<p>Approved / Not approved &nbsp; EXCO minute: ______________________ &nbsp; Date: ______________</p>
+<p>Signature: ______________________________ &nbsp; Chairperson, EXCO</p>
+<p>{{date}}</p>`
+  },
+
   // Emails HR sends to many candidates at once (bulkEmailController,
   // FR-ATS-050). `kind: 'email'` - HR can still change the subject and
   // wording for one send; each copy is filled with that candidate's details.

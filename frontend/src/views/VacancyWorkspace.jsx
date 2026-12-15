@@ -64,6 +64,7 @@ const ACTION_LABELS = {
   approveShortlist: 'Review the shortlist', beginReview: 'Begin review', attachExco: 'Record EXCO\'s decision',
   scheduleInterviews: 'Schedule interviews', recordResults: 'Record results', proposeMerit: 'Propose merit list',
   closePanel: 'Open the interview panel', attachExcoReport: 'Record EXCO\'s decision',
+  stageInvite: 'Open the cut-off stage', stageResults: 'Record the stage results', stageExco: 'Record EXCO\'s decision',
   approveMerit: 'Review the merit list', draftOffer: 'Draft offer', reviseOffer: 'Revise offer',
   checkOffer: 'Check offers', approveOffer: 'Review offers', markHired: 'Mark as hired', noApplicants: 'Readvertise or close'
 };

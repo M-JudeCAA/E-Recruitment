@@ -496,8 +496,8 @@ What `erecruitment.conf` does:
 - **The site stamp.** Every request forwarded to the API carries
   `X-ERecruitment-Site`, set by nginx, never by the visitor.
 - **The public allow-list.** The public site forwards only the API areas the
-  candidate pages, committee and interview panel links use: `candidates`,
-  `applications`, `vacancies`, `shortlist-panel`, `interview-panel`, `files` and
+  candidate pages, committee, interview panel and cut-off stage links use: `candidates`,
+  `applications`, `vacancies`, `shortlist-panel`, `interview-panel`, `stage-panel`, `files` and
   `site-status`, plus the
   candidates' live updates on `/ws/candidate` (Internal Careers has it too).
   Everything else under `/api`, `/ws` and `/health` answers 404 there. If a

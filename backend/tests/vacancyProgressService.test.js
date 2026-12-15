@@ -65,6 +65,27 @@ describe('computeProgress', () => {
     expect(computeProgress(vacancy(), { applications: shortlisted, panel: { status: 'Setup', nominationStatus: 'Approved' } }, NOW).next.kind).toBe('scheduleInterviews');
   });
 
+  test('cut-off stages come between EXCO’s approval and the interviews, one at a time (15 Dec 2026)', () => {
+    const shortlisted = [app({ status: 'Shortlisted', excoApprovalId: 9 })];
+    const stages = (s1, s2) => [
+      { id: 1, name: 'Written test', position: 1, status: s1, recordedBy: 'HR', assessorCount: 0 },
+      { id: 2, name: 'Medical', position: 2, status: s2, recordedBy: 'Panel', assessorCount: 0 }
+    ];
+    let p = computeProgress(vacancy(), { applications: shortlisted, stages: stages('Setup', 'Setup') }, NOW);
+    expect(p.next).toMatchObject({ kind: 'stageInvite', role: 'Senior_HR_Officer', stageId: 1 });
+    expect(p.stage.label).toBe('Cut-off stages · Written test');
+    expect(p.steps.map((s) => s.key)).toEqual(['approval', 'advertised', 'committee', 'exco', 'stages', 'interviews', 'merit', 'offers', 'hired']);
+    expect(p.steps.find((s) => s.key === 'stages')).toMatchObject({ state: 'now', detail: '0/2' });
+    expect(p.steps.find((s) => s.key === 'interviews').state).toBe('todo');
+    expect(computeProgress(vacancy(), { applications: shortlisted, stages: stages('Recording', 'Setup') }, NOW).next).toMatchObject({ kind: 'stageResults', role: 'HR_Officer' });
+    expect(computeProgress(vacancy(), { applications: shortlisted, stages: stages('Closed', 'Setup') }, NOW).next.kind).toBe('stageExco');
+    p = computeProgress(vacancy(), { applications: shortlisted, stages: stages('Decided', 'Setup') }, NOW);
+    expect(p.next.text).toMatch(/Add the assessors for the Medical/);
+    p = computeProgress(vacancy(), { applications: shortlisted, stages: stages('Decided', 'Decided') }, NOW);
+    expect(p.next.kind).toBe('panelSetup');
+    expect(p.steps.find((s) => s.key === 'stages')).toMatchObject({ state: 'done', detail: '2/2' });
+  });
+
   test('a vacancy that booked interviews before the panel rule keeps booking without one', () => {
     const apps = [app({ status: 'Shortlisted', excoApprovalId: 9 }), app({ status: 'Interviewed', hasRounds: true })];
     expect(computeProgress(vacancy(), { applications: apps }, NOW).next.kind).toBe('scheduleInterviews');

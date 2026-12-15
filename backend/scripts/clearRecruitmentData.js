@@ -33,6 +33,8 @@ const TABLES = [
   ['ShortlistAssignment', 'shortlistAssignment'], ['ShortlistMember', 'shortlistMember'], ['ShortlistExercise', 'shortlistExercise'],
   ['InterviewScoreChange', 'interviewScoreChange'], ['InterviewScore', 'interviewScore'], ['InterviewPanelist', 'interviewPanelist'],
   ['PanelMember', 'panelMember'], ['InterviewRound', 'interviewRound'], ['InterviewPanel', 'interviewPanel'],
+  ['SelectionStageMark', 'selectionStageMark'], ['SelectionStageResult', 'selectionStageResult'],
+  ['SelectionStageAssessor', 'selectionStageAssessor'], ['SelectionStage', 'selectionStage'],
   ['Hire', 'hire'], ['Offer', 'offer'], ['ApplicationDocument', 'applicationDocument'], ['Application', 'application'],
   ['ExcoShortlistApproval', 'excoShortlistApproval'], ['VacancyAdvertEvidence', 'vacancyAdvertEvidence'],
   ['BulkEmailRecipient', 'bulkEmailRecipient'], ['BulkEmail', 'bulkEmail'],

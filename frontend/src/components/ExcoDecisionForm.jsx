@@ -23,7 +23,8 @@ const DECISIONS = [
 const STEP_LABELS = {
   ReviseShortlist: 'Back to HR - propose a new interview shortlist (from the committee’s ranking, or a fresh committee)',
   EndRecruitment: 'End the recruitment - close the vacancy, tell the applicants, then readvertise',
-  ReopenPanel: 'Reopen the interview panel - the panelists review their scores, then HR closes it again'
+  ReopenPanel: 'Reopen the interview panel - the panelists review their scores, then HR closes it again',
+  ReopenStage: 'Reopen the stage - the results are recorded again (and the assessors told why), then HR closes it again'
 };
 const DECISION_WORDS = { Approved: 'Approved', ApprovedWithChanges: 'Approved with changes', Rejected: 'Rejected' };
 const choice = (active) => ({
@@ -37,7 +38,7 @@ const choice = (active) => ({
  * them (the panel's ranking for the interview report). onSubmit(FormData)
  * returns a promise; true clears the form.
  */
-export default function ExcoDecisionForm({ report, candidates, allowReorder = false, nextSteps, onSubmit, busy, documentLabel }) {
+export default function ExcoDecisionForm({ report, reportLabel, candidates, allowReorder = false, nextSteps, onSubmit, busy, documentLabel }) {
   const [decision, setDecision] = useState('Approved');
   const [struck, setStruck] = useState([]);
   const [order, setOrder] = useState(candidates.map((c) => c.applicationId));
@@ -99,7 +100,7 @@ export default function ExcoDecisionForm({ report, candidates, allowReorder = fa
 
   return (
     <div style={{ marginTop: 12 }}>
-      <span style={sectionLabel}>EXCO&apos;s decision on the {report === 'Interview' ? 'interview report' : 'shortlisting report'}</span>
+      <span style={sectionLabel}>EXCO&apos;s decision on the {reportLabel || (report === 'Interview' ? 'interview report' : 'shortlisting report')}</span>
       <div role="radiogroup" aria-label="EXCO's decision" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
         {DECISIONS.map(([value, label]) => (
           <button key={value} type="button" role="radio" aria-checked={decision === value} style={choice(decision === value)} onClick={() => setDecision(value)}>{label}</button>
@@ -109,7 +110,7 @@ export default function ExcoDecisionForm({ report, candidates, allowReorder = fa
       {changes && candidates.length > 0 && (
         <div style={{ marginBottom: 12 }}>
           <span style={{ ...hintText, display: 'block', marginBottom: 6 }}>
-            {allowReorder ? 'Tick anyone EXCO did not approve for appointment, and set the order EXCO approved.' : 'Tick anyone EXCO did not approve for interview.'}
+            {allowReorder ? 'Tick anyone EXCO did not approve for appointment, and set the order EXCO approved.' : report === 'Stage' ? 'Tick anyone who passed whom EXCO did not let go on.' : 'Tick anyone EXCO did not approve for interview.'}
             {' '}Each is thanked and told only that their application was not successful - once the vacancy is filled or closed, not now.
           </span>
           {(allowReorder ? order : candidates.map((c) => c.applicationId)).map((id, i) => {

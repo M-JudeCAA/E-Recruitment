@@ -35,6 +35,7 @@ const rejectable = (a) => !['Draft', 'Offered', 'Rejected', 'Withdrawn'].include
 export default function ApplicantsTable({ vacancy, applications, staffRole, onOpen, onUpdated }) {
   const canAct = rankOf(staffRole) >= ROLE_RANK.Senior_HR_Officer;
   const [committeeActive, setCommitteeActive] = useState(false);
+  const [stagesOpen, setStagesOpen] = useState(false);
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState([]);
@@ -47,9 +48,12 @@ export default function ApplicantsTable({ vacancy, applications, staffRole, onOp
     staffClient.get(`/api/shortlist-committee/vacancies/${vacancy.id}`)
       .then((res) => setCommitteeActive(['Rating', 'Moderation', 'Closed'].includes(res.data.exercise?.status)))
       .catch(() => {});
+    staffClient.get(`/api/selection-stages/vacancies/${vacancy.id}`)
+      .then((res) => setStagesOpen((res.data.stages || []).some((s) => s.status !== 'Decided')))
+      .catch(() => {});
   }, [vacancy.id, applications]);
 
-  const column = (a) => pipelineColumn(a, committeeActive);
+  const column = (a) => pipelineColumn(a, committeeActive, stagesOpen);
   const searched = useMemo(() => {
     const words = search.trim().toLowerCase();
     if (!words) return applications;

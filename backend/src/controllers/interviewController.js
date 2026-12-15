@@ -236,6 +236,13 @@ function excoApprovalError(names) {
 // A vacancy with interviews booked before this rule and no panel keeps
 // booking as before.
 async function panelBookingError(vacancyId) {
+  // Cut-off stages come first (15 Dec 2026): every one decided by EXCO.
+  const pendingStage = await prisma.selectionStage.findFirst({ where: { vacancyId, status: { not: 'Decided' } }, orderBy: { position: 'asc' }, select: { name: true } });
+  if (pendingStage) {
+    const err = new AppError(`Interviews are booked once every cut-off stage has EXCO’s decision - the ${pendingStage.name} is still open`, 409);
+    err.code = 'STAGES_NOT_DECIDED';
+    return err;
+  }
   const panel = await prisma.interviewPanel.findUnique({ where: { vacancyId }, select: { nominationStatus: true } });
   if (panel?.nominationStatus === 'Approved') return null;
   if (!panel && await prisma.interviewRound.count({ where: { application: { vacancyId } } })) return null;

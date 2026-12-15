@@ -492,6 +492,7 @@ model Vacancy {
   interviewPanel         InterviewPanel?
   excoShortlistApprovals ExcoShortlistApproval[]
   excoDecisions          ExcoDecision[]
+  selectionStages        SelectionStage[]
   advertEvidence         VacancyAdvertEvidence[]
   signedCopyChanges      RequisitionSignedCopyChange[]
 
@@ -1081,6 +1082,7 @@ model Application {
   submitWhenVerifiedAt DateTime?
 
   interviewRounds InterviewRound[]
+  stageResults    SelectionStageResult[]
   offer           Offer?
   hire            Hire?
   // Academic certificates/transcripts and any other supporting documents
@@ -1997,6 +1999,9 @@ enum CandidateNotificationType {
   // HR verified the employment, but an application the candidate had queued
   // to submit then could not be (applicationSubmissionService.submitQueued).
   QueuedApplicationNotSubmitted
+  // Invited to a cut-off stage (a written test, a practical, a medical) with
+  // its date and venue (selectionStageController.invite, 15 Dec 2026).
+  StageInvitation
 }
 
 // A separate model rather than reusing Notification above: recipientId
@@ -2306,6 +2311,7 @@ model ApplicantSurvey {
 enum ExcoReport {
   Shortlisting // the shortlisting report - EXCO approves the interview shortlist
   Interview // the oral interview report - EXCO approves the appointments
+  Stage // a cut-off stage's results report (ExcoDecision.stageId) - EXCO approves who goes on
 }
 
 enum ExcoDecisionOutcome {
@@ -2336,8 +2342,135 @@ model ExcoDecision {
   documentName            String
   documentHash            String              @db.VarChar(64)
   excoShortlistApprovalId Int?
+  stageId                 Int? // report Stage: which cut-off stage
   recordedById            Int
   recordedAt              DateTime            @default(now())
 
   @@index([vacancyId, report])
+}
+
+// Cut-off stages (15 Dec 2026): steps between EXCO's approval of the
+// interview shortlist and the interviews - a written test, a practical, a
+// medical - each of which only those who pass go on from. In order
+// (position); one at a time. HR sets each up (Setup), invites the candidates
+// still in the pool with the date and venue (Recording - the results are
+// recorded), closes it (Closed - outcomes worked out by its rule) and
+// prints its report for EXCO; EXCO's decision (ExcoDecision report Stage)
+// settles it (Decided): those who failed or were struck off are rejected,
+// their thank-you held until the job is closed. Interviews are booked once
+// every stage is Decided. Rules in services/selectionStageService.js.
+enum SelectionStageStatus {
+  Setup
+  Recording
+  Closed
+  Decided
+}
+
+enum SelectionStageKind {
+  Scored // a mark out of 100
+  FitUnfit // fit or unfit - a medical
+}
+
+enum SelectionStageRecorder {
+  Panel // assessors, each on their own link; the mark is their average
+  HR // HR, from the signed result sheet
+}
+
+enum SelectionStageRule {
+  PassMark // the mark or more passes
+  TopN // the N highest marks pass (ties at N all pass)
+}
+
+model SelectionStage {
+  id           Int                     @id @default(autoincrement())
+  vacancyId    Int
+  vacancy      Vacancy                 @relation(fields: [vacancyId], references: [id])
+  position     Int
+  name         String                  @db.VarChar(120)
+  kind         SelectionStageKind      @default(Scored)
+  recordedBy   SelectionStageRecorder  @default(HR)
+  rule         SelectionStageRule?
+  passMark     Int?
+  topN         Int?
+  status       SelectionStageStatus    @default(Setup)
+  // The invitation candidates get.
+  scheduledAt  DateTime?
+  venue        String?                 @db.VarChar(191)
+  instructions String?                 @db.Text
+  invitedAt    DateTime?
+  invitedById  Int?
+  closedAt     DateTime?
+  closedById   Int?
+  decidedAt    DateTime?
+  // EXCO sent the report back for the results to be looked at again.
+  reopenedAt   DateTime?
+  reopenReason String?                 @db.Text
+  createdById  Int
+  createdAt    DateTime                @default(now())
+  updatedAt    DateTime                @default(now()) @updatedAt
+  assessors    SelectionStageAssessor[]
+  results      SelectionStageResult[]
+  marks        SelectionStageMark[]
+
+  @@unique([vacancyId, position])
+}
+
+// An assessor of a stage recorded by a panel: signs in on their own link as
+// interview panelists do (committeeVerificationService, scope 'stage').
+model SelectionStageAssessor {
+  id            Int                  @id @default(autoincrement())
+  stageId       Int
+  stage         SelectionStage       @relation(fields: [stageId], references: [id], onDelete: Cascade)
+  name          String
+  email         String
+  token         String               @unique
+  codeHash      String?
+  codeExpiresAt DateTime?
+  codeAttempts  Int                  @default(0)
+  codeSentAt    DateTime?
+  verifiedAt    DateTime?
+  createdAt     DateTime             @default(now())
+  marks         SelectionStageMark[]
+
+  @@unique([stageId, email])
+}
+
+// One candidate's result at a stage: the mark (Scored) or fit (FitUnfit) -
+// entered by HR with the signed sheet, or the assessors' average written at
+// close - or absent. outcome (Pass/Fail) is worked out at close.
+model SelectionStageResult {
+  id            Int            @id @default(autoincrement())
+  stageId       Int
+  stage         SelectionStage @relation(fields: [stageId], references: [id], onDelete: Cascade)
+  applicationId Int
+  application   Application    @relation(fields: [applicationId], references: [id])
+  mark          Float?
+  fit           Boolean?
+  absent        Boolean        @default(false)
+  sheetUrl      String?
+  sheetName     String?
+  recordedBy    String?        @db.VarChar(191)
+  recordedById  Int?
+  recordedAt    DateTime?
+  outcome       String?        @db.VarChar(10)
+  createdAt     DateTime       @default(now())
+
+  @@unique([stageId, applicationId])
+}
+
+// An assessor's mark (or fit) for a candidate at a panel stage, editable until submitted.
+model SelectionStageMark {
+  id            Int                    @id @default(autoincrement())
+  stageId       Int
+  stage         SelectionStage         @relation(fields: [stageId], references: [id], onDelete: Cascade)
+  assessorId    Int
+  assessor      SelectionStageAssessor @relation(fields: [assessorId], references: [id], onDelete: Cascade)
+  applicationId Int
+  mark          Float?
+  fit           Boolean?
+  comment       String?                @db.Text
+  submittedAt   DateTime?
+  updatedAt     DateTime               @default(now()) @updatedAt
+
+  @@unique([assessorId, applicationId])
 }

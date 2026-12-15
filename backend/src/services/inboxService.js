@@ -26,6 +26,9 @@ const LEVEL_NAMES = Object.fromEntries(POSITION_LEVELS.map((l) => [l.value, l.la
 
 const KIND_LABELS = {
   approveVacancy: 'Vacancy approval',
+  stageInvite: 'Cut-off stage to invite',
+  stageResults: 'Cut-off stage results',
+  stageExco: 'EXCO decision on a cut-off stage',
   resubmitVacancy: 'Returned vacancy',
   approveCommittee: 'Committee approval',
   reviseCommittee: 'Returned committee',

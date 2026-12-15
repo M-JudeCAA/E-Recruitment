@@ -30,6 +30,7 @@ const EMAILS = {
   ApplicationReinstated: { title: 'Your application is back under consideration' },
   RecruitmentDiscontinued: { title: 'An update on a vacancy you applied for' },
   InterviewScheduled: { title: 'You are invited to an interview' },
+  StageInvitation: { title: 'You are invited to the next step of the selection' },
   InterviewRescheduled: { title: 'Your interview has been moved' },
   InterviewCancelled: { title: 'Your interview has been cancelled' },
   InterviewReminder: { title: 'Reminder: your interview is coming up' },

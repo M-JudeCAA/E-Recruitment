@@ -5,6 +5,7 @@ const { escapeHtml } = require('../utils/interviewFormat');
 const { computeExperienceYears, highestEducationLevel } = require('./screeningService');
 const { AppError } = require('../utils/errorResponse');
 const panelRules = require('./interviewPanelService');
+const stageRules = require('./selectionStageService');
 const reservePool = require('./reservePoolService');
 
 // The printed documents: each loads its record, builds the placeholder
@@ -412,6 +413,44 @@ async function shortlistingReport(vacancyId) {
   };
 }
 
+// A cut-off stage's results report (15 Dec 2026): each candidate's mark (or
+// fit / unfit) and outcome by the stage's rule, for EXCO to decide who goes on.
+async function stageReport(stageId) {
+  const stage = await prisma.selectionStage.findUnique({
+    where: { id: Number(stageId) },
+    include: { results: { include: { application: { select: { candidateId: true, candidate: { select: { fullName: true } } } } } } }
+  });
+  if (!stage) throw new AppError('Stage not found', 404);
+  if (!['Closed', 'Decided'].includes(stage.status)) throw new AppError('The report is ready once the stage has closed', 422);
+  const vacancy = await prisma.vacancy.findUnique({ where: { id: stage.vacancyId }, include: { department: true } });
+  const next = await prisma.selectionStage.findFirst({ where: { vacancyId: stage.vacancyId, position: { gt: stage.position } }, orderBy: { position: 'asc' } });
+  const { ranks } = stageRules.outcomes(stage, stage.results);
+  const fitUnfit = stage.kind === 'FitUnfit';
+  const rows = [...stage.results].sort((a, b) => (ranks.get(a.applicationId) ?? 999) - (ranks.get(b.applicationId) ?? 999) || a.application.candidate.fullName.localeCompare(b.application.candidate.fullName));
+  const name = (r) => r.application.candidate.fullName;
+  const shown = (r) => (r.absent ? 'Absent' : fitUnfit ? (r.fit ? 'Fit' : 'Unfit') : fmt(r.mark));
+  const resultsTable = `<table><thead><tr>${fitUnfit ? '' : '<th>Rank</th>'}<th>Candidate</th><th>${fitUnfit ? 'Finding' : 'Mark (of 100)'}</th><th>Result</th></tr></thead><tbody>`
+    + rows.map((r) => `<tr>${fitUnfit ? '' : `<td>${ranks.get(r.applicationId) ?? '-'}</td>`}<td>${e(name(r))}</td><td>${shown(r)}</td><td>${r.outcome === 'Pass' ? 'Passed' : 'Not successful'}</td></tr>`).join('')
+    + '</tbody></table>';
+  const passed = rows.filter((r) => r.outcome === 'Pass');
+  const onward = next ? `the ${e(next.name)}` : 'the oral interview';
+  const items = passed.length
+    ? [`That ${passed.map((r) => `<strong>${e(name(r))}</strong>`).join(', ')} go on to ${onward}.`,
+      ...(rows.length > passed.length ? [`That the other ${rows.length - passed.length} candidate(s) do not go further in this recruitment.`] : [])]
+    : [`That no candidate goes on to ${onward}, as none passed the ${e(stage.name)}; the position of ${e(vacancy.title)} be re-advertised.`];
+  const attended = rows.filter((r) => !r.absent).length;
+  return {
+    ...(await templates.render('stageReport', {
+      date: longDate(new Date()), jobTitle: vacancy.title, jobRef: vacancy.jobRef, department: vacancy.department?.name,
+      stageName: stage.name, stageDate: stage.scheduledAt ? longDate(stage.scheduledAt) : 'the date set', venue: stage.venue || 'UCAA',
+      recordedBy: stage.recordedBy === 'Panel' ? 'a panel of assessors (the average of their marks)' : 'HR, from the signed result sheet',
+      rule: stageRules.ruleText(stage), invited: rows.length, attended, passed: passed.length, nextStep: onward,
+      resultsTable, recommendations: `<ol>${items.map((t) => `<li>${t}</li>`).join('')}</ol>`
+    }, `${stage.name} report - ${vacancy.jobRef}`)),
+    vacancyId: stage.vacancyId, applicationId: null, candidateIds: rows.map((r) => r.application.candidateId)
+  };
+}
+
 // Made-up values for previewing a template while it's being edited.
 const SAMPLE = {
   date: longDate(new Date()), candidateName: 'Jane Achieng', candidateAddress: 'Entebbe, Uganda', jobTitle: 'Air Traffic Control Officer',
@@ -435,11 +474,12 @@ const SAMPLE = {
   received: 64, assessed: 58, passed: 12, committeeApproved: 'on 1 December 2026', ratingDates: 'from 2 to 5 December 2026', essentialShare: 70, desirableShare: 30,
   committeeTable: '<table><thead><tr><th>#</th><th>Name</th><th>Role</th></tr></thead><tbody><tr><td>1</td><td>John Okello</td><td>Chairperson</td></tr></tbody></table>',
   resultsTable: '<table><thead><tr><th>Rank</th><th>Applicant</th><th>Essential (of 70)</th><th>Desirable (of 30)</th><th>Total</th><th>Result</th></tr></thead><tbody><tr><td>1</td><td>Jane Achieng</td><td>70</td><td>24</td><td>94</td><td>Passed</td></tr></tbody></table>',
-  criteriaMatrix: '<table><thead><tr><th>Applicant</th><th>C1</th></tr></thead><tbody><tr><td>Jane Achieng</td><td>Met</td></tr></tbody></table>'
+  criteriaMatrix: '<table><thead><tr><th>Applicant</th><th>C1</th></tr></thead><tbody><tr><td>Jane Achieng</td><td>Met</td></tr></tbody></table>',
+  stageName: 'Written test', stageDate: '12 December 2026', recordedBy: 'HR, from the signed result sheet', rule: 'Pass mark 60 out of 100', nextStep: 'the oral interview'
 };
 
 function preview(key, body) {
   return { title: templates.DEFAULTS[key]?.name, html: templates.onLetterhead(key, templates.fill(key, body, SAMPLE), SAMPLE), unknown: templates.unknownPlaceholders(key, body) };
 }
 
-module.exports = { offerLetter, appointmentInstrument, interviewInvitation, regretLetter, excoShortlist, interviewReport, shortlistingReport, preview };
+module.exports = { offerLetter, appointmentInstrument, interviewInvitation, regretLetter, excoShortlist, interviewReport, shortlistingReport, stageReport, preview };

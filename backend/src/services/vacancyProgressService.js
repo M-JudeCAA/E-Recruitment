@@ -76,8 +76,30 @@ function panelOrSchedule(panel, shortlisted, legacyBooking, lead) {
 }
 
 /** Pure: the progress of one vacancy from its facts. Exported for tests. */
+// Cut-off stages (15 Dec 2026): between EXCO's approval of the interview
+// shortlist and the interviews, the first stage not yet decided by EXCO is
+// the next step.
+function stageStep(stages) {
+  const s = (stages || []).find((x) => x.status !== 'Decided');
+  if (!s) return null;
+  const extra = { stageId: s.id };
+  if (s.status === 'Setup') {
+    const lead = s.recordedBy === 'Panel' && !s.assessorCount ? `Add the assessors for the ${s.name}, then invite` : 'Invite';
+    return step('stageInvite', 'Senior_HR_Officer', `${lead} the candidates to the ${s.name} - its date and venue.`, s.name, 'interviews', extra);
+  }
+  if (s.status === 'Recording') {
+    return s.recordedBy === 'Panel'
+      ? step('stageResults', 'Senior_HR_Officer', `The assessors are recording the ${s.name} results. Close the stage once they are all in.`, `${s.name} results`, 'interviews', extra)
+      : step('stageResults', 'HR_Officer', `Record the ${s.name} results from the signed result sheet, then close the stage.`, `${s.name} results`, 'interviews', extra);
+  }
+  return step('stageExco', 'HR_Officer', `The ${s.name} has closed. Print its report for EXCO and record EXCO’s decision with the signed minute - only those EXCO approves go on.`,
+    `EXCO decision on the ${s.name}`, 'interviews', { ...extra, ...EXCO_STEP });
+}
+
 function computeProgress(vacancy, facts = {}, now = new Date()) {
   const apps = facts.applications || [];
+  const stages = facts.stages || [];
+  const pendingStage = stages.find((x) => x.status !== 'Decided') || null;
   const exercise = facts.exercise || null;
   // The vacancy's interview panel, when interviews are scored in the system.
   const panel = facts.panel || null;
@@ -200,7 +222,7 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
           `${plural(awaitingExco.length, 'candidate')} on the interview shortlist still need EXCO’s approval. Print the shortlist for EXCO and record EXCO’s decision with the signed minute.`,
           'EXCO approval', 'interviews', EXCO_STEP);
       } else if (shortlisted.length) {
-        next = panelOrSchedule(panel, shortlisted, legacyBooking, '');
+        next = stageStep(stages) || panelOrSchedule(panel, shortlisted, legacyBooking, '');
       } else if (scheduled) {
         next = step('interviewsBooked', null, `${plural(scheduled, 'interview')} booked.`, 'interviews', 'interviews', { who: 'Interview panel' });
       } else if (panel && panel.status === 'Closed' && !panel.excoDocumentUrl) {
@@ -220,8 +242,8 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
         `The shortlisting report is with the DHRA to present to EXCO (${plural(awaitingExco.length, 'candidate')} proposed for interview). Record EXCO’s decision with the signed minute.`, 'EXCO decision', 'interviews', EXCO_STEP);
     } else if (shortlisted.length) {
       stepIndex = 4;
-      stage = { label: 'Interviews', tone: 'info' };
-      next = panelOrSchedule(panel, shortlisted, legacyBooking, 'EXCO approved the interview shortlist. ');
+      stage = pendingStage ? { label: `Cut-off stages · ${pendingStage.name}`, tone: 'info' } : { label: 'Interviews', tone: 'info' };
+      next = stageStep(stages) || panelOrSchedule(panel, shortlisted, legacyBooking, stages.length ? 'Every cut-off stage has EXCO’s decision. ' : 'EXCO approved the interview shortlist. ');
     } else if (proposed.length) {
       stepIndex = 2;
       stage = { label: 'Shortlist for approval', tone: 'warn' };
@@ -274,7 +296,7 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
     }
   }
 
-  const steps = STEPS.map((s, i) => {
+  let steps = STEPS.map((s, i) => {
     let state = 'todo';
     if (stepIndex != null) state = i < stepIndex ? 'done' : i === stepIndex ? 'now' : 'todo';
     if (vacancy.status === 'Filled' && i < 7) state = 'done';
@@ -284,6 +306,19 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
         : s.key === 'hired' ? `${hired}/${posts}` : null;
     return { ...s, state, detail };
   });
+  // The cut-off stages, between EXCO and the interviews, when the vacancy has any.
+  if (stages.length) {
+    const decided = stages.filter((x) => x.status === 'Decided').length;
+    const interviews = steps.find((s) => s.key === 'interviews');
+    let state = interviews.state === 'todo' ? 'todo' : 'done';
+    if (pendingStage && interviews.state === 'now') {
+      state = 'now';
+      interviews.state = 'todo';
+    }
+    if (vacancy.status === 'Filled') state = 'done';
+    const at = steps.indexOf(interviews);
+    steps = [...steps.slice(0, at), { key: 'stages', label: 'Cut-off stages', tab: 'interviews', state, detail: `${decided}/${stages.length}` }, ...steps.slice(at)];
+  }
 
   return {
     stage,
@@ -297,9 +332,9 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
 
 /** The facts computeProgress needs, for many vacancies at once (three queries). */
 async function loadFacts(vacancyIds, now = new Date()) {
-  const byVacancy = new Map(vacancyIds.map((id) => [id, { applications: [], exercise: null, panel: null, resultsDue: 0 }]));
+  const byVacancy = new Map(vacancyIds.map((id) => [id, { applications: [], exercise: null, panel: null, resultsDue: 0, stages: [] }]));
   if (!vacancyIds.length) return byVacancy;
-  const [applications, exercises, dueRounds, panels] = await Promise.all([
+  const [applications, exercises, dueRounds, panels, stages] = await Promise.all([
     prisma.application.findMany({
       where: { vacancyId: { in: vacancyIds }, status: { not: 'Draft' } },
       select: {
@@ -323,8 +358,16 @@ async function loadFacts(vacancyIds, now = new Date()) {
     prisma.interviewPanel.findMany({
       where: { vacancyId: { in: vacancyIds } },
       select: { vacancyId: true, status: true, excoDocumentUrl: true, nominationStatus: true }
+    }),
+    prisma.selectionStage.findMany({
+      where: { vacancyId: { in: vacancyIds } },
+      orderBy: { position: 'asc' },
+      select: { id: true, vacancyId: true, name: true, position: true, status: true, recordedBy: true, _count: { select: { assessors: true } } }
     })
   ]);
+  for (const s of stages || []) {
+    byVacancy.get(s.vacancyId)?.stages.push({ ...s, assessorCount: s._count?.assessors || 0 });
+  }
   for (const p of panels || []) {
     const f = byVacancy.get(p.vacancyId);
     if (f) f.panel = p;
