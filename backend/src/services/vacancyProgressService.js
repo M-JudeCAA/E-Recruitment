@@ -260,10 +260,20 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
             { excludeStaffIds: [exercise.nominationSubmittedById].filter(Boolean), since: exercise.nominationSubmittedAt });
         } else if (n === 'Returned') {
           next = step('reviseCommittee', 'Senior_HR_Officer', 'The DHRA returned the committee. Change the members and submit it again.', 'revise committee', 'committee');
+        } else if (n === 'Approved' && !exercise.sheetLockedAt) {
+          // Since 14 Dec 2026 the secretary (the chair when there is none)
+          // prepares the sheet on their link; HR can still do it.
+          next = step('committeeSheet', 'Senior_HR_Officer',
+            'The DHRA approved the committee. The secretary (the chair, if there is no secretary) prepares and locks the assessment sheet on their link - HR can do it here instead. Then the chair opens rating.',
+            'assessment sheet', 'committee', { who: 'Committee secretary' });
         } else if (n === 'Approved') {
-          next = step('openRating', 'Senior_HR_Officer', 'The DHRA approved the committee. Open rating so the members can start.', 'open rating', 'committee');
+          next = step('openRating', 'Senior_HR_Officer',
+            'The assessment sheet is locked. The chair opens rating on their link so the members can start - HR can open it here instead.',
+            'open rating', 'committee', { who: 'Committee chair' });
         } else {
-          next = step('committeeSetup', 'Senior_HR_Officer', 'Finish the assessment sheet and the members, then submit the committee to the DHRA.', 'committee setup', 'committee');
+          next = step('committeeSetup', 'Senior_HR_Officer',
+            'Name the committee - at least three members who rate, a chair and, if wanted, a secretary - and submit it to the DHRA for approval. Once it is approved, the secretary prepares and locks the assessment sheet and the chair opens rating.',
+            'committee setup', 'committee');
         }
       } else if (exercise.status === 'Rating') {
         stage = { label: 'Committee · rating', tone: 'info' };
@@ -348,7 +358,7 @@ async function loadFacts(vacancyIds, now = new Date()) {
     }),
     prisma.shortlistExercise.findMany({
       where: { vacancyId: { in: vacancyIds } },
-      select: { vacancyId: true, status: true, closedAt: true, nominationStatus: true, nominationSubmittedById: true, nominationSubmittedAt: true }
+      select: { vacancyId: true, status: true, closedAt: true, nominationStatus: true, nominationSubmittedById: true, nominationSubmittedAt: true, sheetLockedAt: true }
     }),
     prisma.interviewRound.findMany({
       // Rounds the interview panel scores aren't recorded by HR.

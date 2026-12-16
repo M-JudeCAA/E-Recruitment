@@ -58,7 +58,7 @@ function canTakeStep(role, staffRole, upTo) {
 
 const ACTION_LABELS = {
   resubmitVacancy: 'Edit and resubmit', approveCommittee: 'Review committee', reviseCommittee: 'Change the committee',
-  committeeSetup: 'Set up the committee', openRating: 'Open rating', proposeShortlist: 'Propose shortlist',
+  committeeSetup: 'Set up the committee', committeeSheet: 'Open the assessment sheet', openRating: 'Open rating', proposeShortlist: 'Propose shortlist',
   sendShortlist: 'Send to the DHRA', noneToShortlist: 'Close or readvertise', panelSetup: 'Set up the interview panel',
   revisePanel: 'Change the interview panel', approvePanel: 'Open the interview panel', noAppointable: 'Close or readvertise',
   approveShortlist: 'Review the shortlist', beginReview: 'Begin review', attachExco: 'Record EXCO\'s decision',
@@ -228,6 +228,8 @@ export default function VacancyWorkspace() {
   const isApprover = rankOf(staff?.role) >= ROLE_RANK.Principal_HR_Officer;
   const unpublished = v && ['PendingApproval', 'Returned', 'Rejected'].includes(v.status);
   const deadlinePassed = v?.deadline && new Date(v.deadline) < new Date();
+  // Closed or rejected: the hiring manager is shown, not changed (re-opening a closed vacancy unlocks it).
+  const hiringManagerLocked = v && ['Closed', 'Rejected'].includes(v.status);
   const openApp = apps.find((a) => a.id === openAppId);
   const canBeginReview = rankOf(staff?.role) >= ROLE_RANK.Senior_HR_Officer && apps.some((a) => a.status === 'Submitted') && !unpublished;
 
@@ -269,10 +271,16 @@ export default function VacancyWorkspace() {
           <RequisitionPanel vacancy={v} staffRole={staff?.role} onChanged={changed} />
           <AdvertEvidencePanel vacancy={v} staffRole={staff?.role} onChanged={changed} />
           <HeldRegrets vacancy={v} staffRole={staff?.role} onChanged={changed} />
-          <Panel title="Hiring manager" note="Emailed at each step: advertised, shortlist, interviews, merit list, offers.">
-            <HiringManagerPicker
-              value={v.hiringManagerEmail ? { name: v.hiringManagerName, email: v.hiringManagerEmail, jobTitle: v.hiringManagerJobTitle } : null}
-              onChange={saveHiringManager} />
+          <Panel title="Hiring manager" note={hiringManagerLocked
+            ? (v.status === 'Closed' ? 'The vacancy is closed. Re-open it to change the hiring manager.' : 'The vacancy was rejected and can no longer be changed.')
+            : 'Emailed at each step: advertised, shortlist, interviews, merit list, offers.'}>
+            {hiringManagerLocked && !v.hiringManagerEmail ? (
+              <p className="ws-note" style={{ margin: 0 }}>No hiring manager was named.</p>
+            ) : (
+              <HiringManagerPicker
+                value={v.hiringManagerEmail ? { name: v.hiringManagerName, email: v.hiringManagerEmail, jobTitle: v.hiringManagerJobTitle } : null}
+                onChange={saveHiringManager} disabled={hiringManagerLocked} />
+            )}
             <Alert type="error" message={hmError} />
           </Panel>
           <HeadcountPanel vacancy={v} />
