@@ -250,7 +250,9 @@ function ReviewPhase({ token, review, onChanged }) {
       ) : (
         <p style={{ margin: 0, fontSize: 14 }}>
           <strong>The discussion has ended</strong>{review.rulingStartedBy ? ` (${review.rulingStartedBy}` : ''}{review.rulingStartedAt ? `, ${showDateTime(review.rulingStartedAt)})` : review.rulingStartedBy ? ')' : ''}.
-          Votes can no longer be changed. {review.canReopenDiscussion ? 'Rule on each item still split below, with the committee\'s reason.' : 'The chair is ruling on the items still split.'}
+          Votes can no longer be changed. {!review.stillSplit
+            ? 'Every disputed item is now settled.'
+            : review.canReopenDiscussion ? 'Rule on each item still split below, with the committee\'s reason.' : 'The chair is ruling on the items still split.'}
         </p>
       )}
       {review.lastWithdrawal && (
@@ -440,7 +442,7 @@ function NeedsYou({ pending, onOpen }) {
           <li key={p.key} style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', padding: '6px 0', borderTop: '1px solid var(--color-border)' }}>
             <span style={{ flex: 1, minWidth: 220, fontSize: 14 }}>{p.text}</span>
             <Button variant="secondary" style={{ padding: '4px 12px', fontSize: 13 }} onClick={() => onOpen(p.tab)}>
-              {p.tab === 'applicants' ? 'Go to my ratings' : p.tab === 'disputes' ? 'Go to disputed items' : 'Show me'} <ChevronRight size={14} />
+              {p.tab === 'applicants' ? 'Go to my ratings' : p.tab === 'disputes' ? 'Go to disputed items' : p.key === 'close' ? 'Go to Close the exercise' : p.key === 'startReview' ? 'Go to Start the joint review' : 'Show me'} <ChevronRight size={14} />
             </Button>
           </li>
         ))}
@@ -643,7 +645,13 @@ function CommitteeSteps({ token, ctx, onChanged, onClosed }) {
       {ctx.close?.allowed && (
         <div>
           <Button onClick={close} loading={busy} disabled={ctx.close.disputed.length > 0}>Close the exercise</Button>
-          {ctx.close.disputed.length > 0 && <span style={{ ...muted, marginLeft: 8 }}>The chair still has to settle: {ctx.close.disputed.join(', ')}.</span>}
+          {ctx.close.disputed.length > 0 && (
+            <span style={{ ...muted, marginLeft: 8 }}>
+              {ctx.review?.phase === 'discussion'
+                ? `Still split: ${ctx.close.disputed.join(', ')}. Members may settle them by changing their votes; the chair rules on what is left once the discussion ends.`
+                : `The chair still has to rule on: ${ctx.close.disputed.join(', ')}.`}
+            </span>
+          )}
         </div>
       )}
     </Card>

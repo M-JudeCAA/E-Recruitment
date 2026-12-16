@@ -129,3 +129,34 @@ describe('a member at the joint review', () => {
     expect(screen.queryByRole('button', { name: /End the discussion/ })).toBeNull();
   });
 });
+
+describe('the wording follows the phase (clickthrough, 16 Dec 2026)', () => {
+  test('during the discussion the close hint says members may still settle the split items', async () => {
+    client.get.mockResolvedValue({ data: ctx() });
+    renderPage();
+    expect(await screen.findByText(/Still split: Candidate 100\. Members may settle them by changing their votes/)).toBeInTheDocument();
+    expect(screen.queryByText(/The chair still has to/)).toBeNull();
+  });
+
+  test('in the rulings the close hint names what the chair still has to rule on', async () => {
+    client.get.mockResolvedValue({ data: ctx({ review: { phase: 'rulings', stillSplit: 1, canEndDiscussion: false, canReopenDiscussion: true, lastWithdrawal: null } }) });
+    renderPage();
+    expect(await screen.findByText('The chair still has to rule on: Candidate 100.')).toBeInTheDocument();
+  });
+
+  test('once everything is settled the secretary is pointed at Close the exercise, and the review says so', async () => {
+    const user = userEvent.setup();
+    client.get.mockResolvedValue({ data: ctx({
+      name: 'Sam Secretary', isChair: false, isSecretary: true, rates: false,
+      close: { allowed: true, disputed: [] },
+      disputes: [dispute([item({ canRevise: false, decision: { outcome: 'Met', reason: 'Related degree', by: 'Chair Person' } })], { role: 'member', canRule: false })],
+      review: { phase: 'rulings', stillSplit: 0, canEndDiscussion: false, canReopenDiscussion: false, lastWithdrawal: null },
+      pending: [{ key: 'close', tab: null, text: 'Every disputed item is settled - close the exercise.' }]
+    }) });
+    renderPage();
+    expect(await screen.findByRole('button', { name: /Go to Close the exercise/ })).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: /Disputed items/ }));
+    expect(screen.getByText(/Every disputed item is now settled\./)).toBeInTheDocument();
+    expect(screen.queryByText(/The chair is ruling on the items still split/)).toBeNull();
+  });
+});

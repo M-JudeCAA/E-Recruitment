@@ -85,7 +85,7 @@ your reason - every change is kept - until the chair ends the discussion. The ch
       ? `<p>The chair has ended the committee's discussion for ${job}. Votes can no longer be changed; the chair is now ruling on
 ${note || 'the items still split'}. Your link shows each ruling as it is made.</p>`
     : kind === 'discussionReopened'
-      ? `<p>The committee's discussion for ${job} is open again${note ? `: ${escapeHtml(note)}` : ''}. You can change your own vote on any
+      ? `<p>The committee's discussion for ${job} is open again${note ? `: ${escapeHtml(note.trim().replace(/\.+$/, ''))}` : ''}. You can change your own vote on any
 item still split, giving your reason, until the chair ends the discussion.</p>`
     : kind === 'allSettled'
       ? `<p>Every item the committee disagreed on for ${job} is now settled. The exercise can be closed - by you${member.isChair ? ', the secretary' : ' or the chair'} from the link, or by HR.</p>`
@@ -147,13 +147,17 @@ async function computeRanking(exercise) {
   })), exercise.decisions || [], { scoring: exercise.scoring || committee.SCORING });
   const appOf = new Map(apps.map((a) => [a.id, a]));
   const chair = (exercise.members || []).find((m) => m.isChair);
+  // A vote changed at the joint review is shown with the reason for the
+  // change, not the comment given with the vote it replaced (16 Dec 2026).
+  const changes = (exercise.scoring || committee.SCORING) >= 2 ? (await model.findRatingChanges(exercise.id)) || [] : [];
+  const changedReason = new Map(changes.map((h) => [`${h.assignmentId}:${h.criterionId}`, h.reason]));
   return {
     assignments,
     rows: rows.map((r) => {
       const raters = assignments.filter((x) => x.applicationId === r.applicationId).map((x) => ({
         memberId: x.member.id, name: x.member.name, conflict: Boolean(x.conflictAt), conflictReason: x.conflictReason,
         submitted: Boolean(x.member.submittedAt),
-        ratings: Object.fromEntries(x.ratings.map((rt) => [rt.criterionId, { value: rt.value, comment: rt.comment }]))
+        ratings: Object.fromEntries(x.ratings.map((rt) => [rt.criterionId, { value: rt.value, comment: changedReason.get(`${x.id}:${rt.criterionId}`) ?? rt.comment }]))
       }));
       return {
         ...r,
