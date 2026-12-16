@@ -194,6 +194,7 @@ describe('closing the panel', () => {
   });
 
   test('writes each final score onto its round; everyone Interviewed, nobody told until EXCO decides', async () => {
+    const notifyApprovers = jest.spyOn(require('../src/services/approvalNotificationService'), 'notifyApprovers').mockResolvedValue([]);
     prisma.interviewRound.findMany.mockResolvedValue(ready);
     prisma.interviewRound.updateMany.mockResolvedValue({ count: 1 });
     prisma.interviewRound.findFirst.mockResolvedValue(null);
@@ -210,6 +211,9 @@ describe('closing the panel', () => {
     expect(prisma.application.update).toHaveBeenCalledWith({ where: { id: 10 }, data: { status: 'Interviewed' } });
     expect(prisma.application.update).toHaveBeenCalledWith({ where: { id: 20 }, data: { status: 'Interviewed' } });
     expect(notifyCandidate).not.toHaveBeenCalled();
+    // The report is the DHRA's to present to EXCO.
+    expect(notifyApprovers).toHaveBeenCalledWith('presentInterviewReport', expect.objectContaining({ taskId: 3, vacancyId: 3 }));
+    notifyApprovers.mockRestore();
   });
 
   test('an assessment mark needs the signed result sheet the first time', async () => {

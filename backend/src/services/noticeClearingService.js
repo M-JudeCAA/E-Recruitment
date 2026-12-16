@@ -62,6 +62,15 @@ const RESOLVERS = {
   InterviewPanelSubmitted: async (taskIds, now) => doneUnless(taskIds,
     ids(await prisma.interviewPanel.findMany({ where: { id: { in: taskIds }, nominationStatus: 'Submitted' }, select: { id: true } })), now),
   SeatHandoverRequested: byStatus('seatHandover', 'Pending'),
+  // Vacancy ids: the closed panel's report with the DHRA until EXCO's
+  // decision on it is recorded (excoDocumentUrl), the panel reopens or the
+  // recruitment ends (EXCO rejected the report).
+  InterviewReportReady: async (taskIds, now) => doneUnless(taskIds,
+    ids(await prisma.interviewPanel.findMany({ where: { vacancyId: { in: taskIds }, status: 'Closed', excoDocumentUrl: null, vacancy: { status: { notIn: ['Closed', 'Rejected'] } } }, select: { vacancyId: true } }), 'vacancyId'), now),
+  // Stage ids: closed, EXCO's decision not yet recorded (Decided), the
+  // recruitment still going.
+  StageReportReady: async (taskIds, now) => doneUnless(taskIds,
+    ids(await prisma.selectionStage.findMany({ where: { id: { in: taskIds }, status: 'Closed', vacancy: { status: { notIn: ['Closed', 'Rejected'] } } }, select: { id: true } })), now),
   DirectorateApproval: byStatus('directorate', 'Pending'),
   DepartmentApproval: byStatus('department', 'Pending'),
   PositionApproval: byStatus('position', 'Pending'),

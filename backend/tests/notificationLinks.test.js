@@ -19,6 +19,13 @@ describe('linkFor', () => {
     expect(params(await linkFor('CommitteeNominationSubmitted', 2))).toEqual({ item: 'vacancy-4-approveCommittee', fallback: '/hr/vacancy/4?tab=committee' });
   });
 
+  test('a report with the DHRA to present to EXCO opens its Inbox item', async () => {
+    expect(params(await linkFor('ShortlistSentToDhra', 5))).toEqual({ item: 'vacancy-5-presentShortlist', fallback: '/hr/vacancy/5?tab=interviews' });
+    expect(params(await linkFor('InterviewReportReady', 5))).toEqual({ item: 'vacancy-5-presentInterviewReport', fallback: '/hr/vacancy/5?tab=interviews' });
+    prisma.selectionStage.findUnique.mockResolvedValue({ vacancyId: 6 });
+    expect(params(await linkFor('StageReportReady', 40))).toEqual({ item: 'stage-40-presentReport', fallback: '/hr/vacancy/6?tab=interviews' });
+  });
+
   test('other notices open where the work is', async () => {
     prisma.application.findUnique.mockResolvedValue({ vacancyId: 6 });
     expect(await linkFor('NewApplicationSubmitted', 30)).toBe('/hr/vacancy/6?tab=applicants');

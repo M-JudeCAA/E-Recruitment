@@ -17,9 +17,11 @@ const read = [authenticate, requireStaffRole('HR_Officer')];
 const write = [authenticate, requireStaffRole('Senior_HR_Officer')];
 const record = [authenticate, requireStaffRole('HR_Officer')];
 const dhra = [authenticate, requireStaffRole('Director')];
+// The nominations waiting for the DHRA: Managers see them too, view-only.
+const dhraView = [authenticate, requireStaffRole('Manager')];
 const vacancy = guardVacancy(vacancyFrom.param('vacancyId'));
 
-router.get('/nominations/pending', ...dhra, controller.pendingNominations);
+router.get('/nominations/pending', ...dhraView, controller.pendingNominations);
 router.post('/vacancies/:vacancyId/nomination/submit', ...write, vacancy, controller.submitNomination);
 router.post('/vacancies/:vacancyId/nomination/approve', ...dhra, vacancy, controller.approveNomination);
 router.post('/vacancies/:vacancyId/nomination/return', ...dhra, vacancy, controller.returnNomination);

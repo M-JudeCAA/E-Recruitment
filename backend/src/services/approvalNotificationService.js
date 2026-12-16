@@ -35,6 +35,10 @@ const KINDS = {
   // (15 Dec 2026). Neither is an approval - EXCO's decision is.
   sendShortlist: { taskType: 'ShortlistReadyToSend', role: 'Principal_HR_Officer', what: 'interview shortlist' },
   presentShortlist: { taskType: 'ShortlistSentToDhra', role: 'Director', what: 'shortlisting report' },
+  // The interview panel or a cut-off stage closed: its report is with the
+  // DHRA to present to EXCO, as the shortlisting report is.
+  presentInterviewReport: { taskType: 'InterviewReportReady', role: 'Director', what: 'interview report' },
+  presentStageReport: { taskType: 'StageReportReady', role: 'Director', what: 'stage report' },
   committee: { taskType: 'CommitteeNominationSubmitted', role: 'Director', what: 'shortlisting committee' },
   interviewPanel: { taskType: 'InterviewPanelSubmitted', role: 'Director', what: 'interview panel' },
   // A committee member, panelist or assessor handing over their place (17 Dec 2026).

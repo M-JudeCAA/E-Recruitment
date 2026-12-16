@@ -22,6 +22,8 @@ const SUBJECTS = {
   ShortlistProposed: 'Approval needed: interview shortlist',
   ShortlistReadyToSend: 'Action needed: send the interview shortlist to the DHRA',
   ShortlistSentToDhra: 'Shortlisting report to present to EXCO',
+  InterviewReportReady: 'Interview report to present to EXCO',
+  StageReportReady: 'Cut-off stage report to present to EXCO',
   MeritListProposed: 'Approval needed: merit list',
   CommitteeNominationSubmitted: 'Approval needed: shortlisting committee',
   DirectorateApproval: 'Approval needed: directorate',
