@@ -15,7 +15,9 @@ const write = [authenticate, requireStaffRole('Senior_HR_Officer')];
 
 // The nomination: HR submits it; the DHRA (a Director) approves or returns it.
 const dhra = [authenticate, requireStaffRole('Director')];
-router.get('/nominations/pending', ...dhra, controller.pendingNominations);
+// The nominations waiting for the DHRA: Managers see them too, view-only.
+const dhraView = [authenticate, requireStaffRole('Manager')];
+router.get('/nominations/pending', ...dhraView, controller.pendingNominations);
 router.post('/vacancies/:vacancyId/nomination/submit', ...write, guardVacancy(vacancyFrom.param('vacancyId')), controller.submitNomination);
 router.post('/vacancies/:vacancyId/nomination/approve', ...dhra, guardVacancy(vacancyFrom.param('vacancyId')), controller.approveNomination);
 router.post('/vacancies/:vacancyId/nomination/return', ...dhra, guardVacancy(vacancyFrom.param('vacancyId')), controller.returnNomination);

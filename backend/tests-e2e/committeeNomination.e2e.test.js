@@ -75,7 +75,9 @@ test('the DHRA returns a nomination with a reason; the Approvals Center lists th
   const pending = expectStatus(await api(tokens.dhra).get('/api/shortlist-committee/nominations/pending'), 200).body;
   expect(pending).toHaveLength(1);
   expect(pending[0].members).toHaveLength(3);
-  expect((await api(tokens.manager).get('/api/shortlist-committee/nominations/pending')).status).toBe(403);
+  // Managers see what is with the DHRA, view-only (approving stays the DHRA's); below them, nobody.
+  expect(expectStatus(await api(tokens.manager).get('/api/shortlist-committee/nominations/pending'), 200).body).toHaveLength(1);
+  expect((await api(tokens.shro).get('/api/shortlist-committee/nominations/pending')).status).toBe(403);
 
   expectStatus(await api(tokens.dhra).post(`${base}/nomination/return`, { reason: 'short' }), 400);
   const returned = expectStatus(await api(tokens.dhra).post(`${base}/nomination/return`, { reason: 'Please add someone from Internal Audit' }), 200).body.exercise;

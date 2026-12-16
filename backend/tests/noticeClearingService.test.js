@@ -64,6 +64,21 @@ describe('clearResolved', () => {
     expect([...cleared]).toEqual([1]);
   });
 
+  test('a report with the DHRA is done once EXCO has decided, the panel or stage reopened, or the recruitment ended', async () => {
+    prisma.interviewPanel.findMany.mockResolvedValue([{ vacancyId: 2 }]); // vacancy 2's report still with the DHRA
+    prisma.selectionStage.findMany.mockResolvedValue([]); // stage 40 decided
+    const cleared = await clearResolved([
+      notice(1, 'InterviewReportReady', 1), notice(2, 'InterviewReportReady', 2), notice(3, 'StageReportReady', 40)
+    ], NOW);
+    expect(prisma.interviewPanel.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { vacancyId: { in: [1, 2] }, status: 'Closed', excoDocumentUrl: null, vacancy: { status: { notIn: ['Closed', 'Rejected'] } } }
+    }));
+    expect(prisma.selectionStage.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: { in: [40] }, status: 'Closed', vacancy: { status: { notIn: ['Closed', 'Rejected'] } } }
+    }));
+    expect([...cleared].sort()).toEqual([1, 3]);
+  });
+
   test('notices that only inform are left for their reader', async () => {
     const cleared = await clearResolved([notice(1, 'ApprovalGiven', 1), notice(2, 'OfferDeclined', 2)], NOW);
     expect(prisma.notification.updateMany).not.toHaveBeenCalled();

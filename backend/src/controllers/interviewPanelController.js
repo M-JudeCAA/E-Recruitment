@@ -837,6 +837,13 @@ async function closePanel(req, panel, { force = false, staffId = null, byName = 
     people: new Map([...(panel.panelists || []), ...(panel.formerPanelists || [])].map((p) => [`interview:${p.id}`, p])),
     email: (p) => emailPanelist(p, vacancy, panel, { signReport: true })
   });
+  // The report is the DHRA's to present to EXCO (an Inbox item for Directors).
+  await approvalNotices.notifyApprovers('presentInterviewReport', {
+    taskId: panel.vacancyId,
+    vacancyId: panel.vacancyId,
+    message: `The interview panel for ${approvalNotices.vacancyName(vacancy)} has closed. Its report, with the proposed merit list, is ready for you to present to EXCO. `
+      + "HR records EXCO's decision with the final report and EXCO's minute."
+  });
   broadcastDashboardEvent('InterviewPanelUpdated', { vacancyId: panel.vacancyId });
   broadcastDashboardEvent('InterviewRecommendation', { vacancyId: panel.vacancyId });
   return { status: 200 };

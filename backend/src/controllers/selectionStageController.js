@@ -10,6 +10,7 @@ const verification = require('../services/committeeVerificationService');
 const conflictOfInterest = require('../services/conflictOfInterestService');
 const excoDecisions = require('../services/excoDecisionService');
 const vacancyModel = require('../models/vacancyModel');
+const approvalNotices = require('../services/approvalNotificationService');
 const { notifyCandidate } = require('../services/candidateNotificationService');
 const { sendMail } = require('../utils/mailer');
 const { frontendUrl, internalFrontendUrl } = require('../config/frontendUrl');
@@ -430,8 +431,8 @@ async function close(req, res) {
   });
   // A stage recorded by assessors: its report is frozen and each of them
   // asked to sign it (17 Dec 2026).
+  const vacancy = await vacancyModel.findById(stage.vacancyId);
   if (stage.recordedBy === 'Panel') {
-    const vacancy = await vacancyModel.findById(stage.vacancyId);
     await signing.afterClose({
       kind: 'Stage', sourceId: stage.id, vacancyId: stage.vacancyId,
       make: () => documents.stageReport(stage.id),
@@ -439,6 +440,13 @@ async function close(req, res) {
       email: (a) => emailAssessor(a, stage, vacancy, { signReport: true })
     });
   }
+  // The report is the DHRA's to present to EXCO (an Inbox item for Directors).
+  await approvalNotices.notifyApprovers('presentStageReport', {
+    taskId: stage.id,
+    vacancyId: stage.vacancyId,
+    message: `The ${stage.name} for ${approvalNotices.vacancyName(vacancy)} has closed: ${passed} of ${view.results.length} passed. `
+      + "Its report is ready for you to present to EXCO. HR records EXCO's decision with the final report and EXCO's minute."
+  });
   broadcastDashboardEvent('SelectionStagesUpdated', { vacancyId: stage.vacancyId });
   return list({ ...req, params: { vacancyId: String(stage.vacancyId) } }, res);
 }

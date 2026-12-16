@@ -48,6 +48,9 @@ const names = (apps) => {
 };
 
 // Any HR officer up to a Principal HR Officer attaches EXCO's signed copy.
+// `dhra` on a step (Shortlisting / Interview / Stage) says the report is with
+// the DHRA to present to EXCO meanwhile - the Inbox lists it for Directors
+// (and Managers, to see) as well (inboxService).
 const EXCO_STEP = { upTo: 'Principal_HR_Officer', who: 'HR Officer' };
 
 function step(kind, role, text, short, tab, extra = {}) {
@@ -93,7 +96,7 @@ function stageStep(stages) {
       : step('stageResults', 'HR_Officer', `Record the ${s.name} results from the signed result sheet, then close the stage.`, `${s.name} results`, 'interviews', extra);
   }
   return step('stageExco', 'HR_Officer', `The ${s.name} has closed. Open its report for EXCO and record EXCO’s decision with the final report and EXCO’s minute - only those EXCO approves go on.`,
-    `EXCO decision on the ${s.name}`, 'interviews', { ...extra, ...EXCO_STEP });
+    `EXCO decision on the ${s.name}`, 'interviews', { ...extra, ...EXCO_STEP, dhra: 'Stage', stageName: s.name });
 }
 
 function computeProgress(vacancy, facts = {}, now = new Date()) {
@@ -220,14 +223,14 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
       } else if (awaitingExco.length) {
         next = step('attachExco', 'HR_Officer',
           `${plural(awaitingExco.length, 'candidate')} on the interview shortlist still need EXCO’s approval. Print the shortlist for EXCO and record EXCO’s decision with the final report and EXCO’s minute.`,
-          'EXCO approval', 'interviews', EXCO_STEP);
+          'EXCO approval', 'interviews', { ...EXCO_STEP, dhra: 'Shortlisting' });
       } else if (shortlisted.length) {
         next = stageStep(stages) || panelOrSchedule(panel, shortlisted, legacyBooking, '');
       } else if (scheduled) {
         next = step('interviewsBooked', null, `${plural(scheduled, 'interview')} booked.`, 'interviews', 'interviews', { who: 'Interview panel' });
       } else if (panel && panel.status === 'Closed' && !panel.excoDocumentUrl) {
         next = step('attachExcoReport', 'HR_Officer',
-          'The interview panel has closed. Open the interview report, with its proposed merit list, for EXCO and record EXCO’s decision with the final report and EXCO’s minute - that decision is the approved merit list.', 'EXCO decision on the report', 'interviews');
+          'The interview panel has closed. Open the interview report, with its proposed merit list, for EXCO and record EXCO’s decision with the final report and EXCO’s minute - that decision is the approved merit list.', 'EXCO decision on the report', 'interviews', { dhra: 'Interview' });
       } else if (panel && panel.excoDocumentUrl) {
         next = step('noAppointable', 'HR_Officer',
           'EXCO’s decision on the interview report leaves nobody to appoint. Close the vacancy, and readvertise it if the post is still needed.', 'close or readvertise', 'overview');
@@ -239,7 +242,7 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
       stepIndex = 3;
       stage = { label: 'With the DHRA for EXCO', tone: 'warn' };
       next = step('attachExco', 'HR_Officer',
-        `The shortlisting report is with the DHRA to present to EXCO (${plural(awaitingExco.length, 'candidate')} proposed for interview). Record EXCO’s decision with the signed minute.`, 'EXCO decision', 'interviews', EXCO_STEP);
+        `The shortlisting report is with the DHRA to present to EXCO (${plural(awaitingExco.length, 'candidate')} proposed for interview). Record EXCO’s decision with the signed minute.`, 'EXCO decision', 'interviews', { ...EXCO_STEP, dhra: 'Shortlisting' });
     } else if (shortlisted.length) {
       stepIndex = 4;
       stage = pendingStage ? { label: `Cut-off stages · ${pendingStage.name}`, tone: 'info' } : { label: 'Interviews', tone: 'info' };

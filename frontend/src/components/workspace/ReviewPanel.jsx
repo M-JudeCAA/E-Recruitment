@@ -13,6 +13,8 @@ import { approveOrg, rejectOrg, ORG_WORD } from '../../utils/orgApproval';
 import { SidePanel, KeyValues, Pill, formatDay } from './ui';
 import { formatDeadline } from '../../utils/deadline';
 import { useReportError } from '../ErrorDialog';
+import { ReportButton } from '../ReportViewer';
+import { printFromApi } from '../../utils/printDocument';
 
 // The Inbox's "Review" side panel: one approval, its facts, and the decision
 // buttons at the bottom - so an approver never has to leave the list. One
@@ -20,8 +22,15 @@ import { useReportError } from '../ErrorDialog';
 //   vacancy    approve / return / reject (approveVacancy asks about any exception)
 //   offer      the terms, with OfferActions' approve & issue / return
 //   committee  the nominated members, approve / return (Directors)
+//   interviewPanel  the nominated panelists, approve / return (Directors)
+//   handover   a member's place to a substitute: approve / refuse
+//   sendShortlist   the committee's passes, send to the DHRA
+//   exco       a report with the DHRA to present to EXCO: open it, nothing
+//              to decide here (HR records EXCO's decision)
 //   org        a directorate, department or position: approve / reject;
 //              an import: approve all
+// review.viewOnly: a Manager looking at what is with the DHRA - the facts,
+// no buttons (the approval routes refuse them anyway).
 // onDone(message) closes the panel and refreshes the Inbox.
 // gone: set when the item has left the Inbox while open - someone else dealt
 // with it ({ by, action } of the last change, when known). The actions go.
@@ -42,6 +51,14 @@ export default function ReviewPanel({ item, staffRole, onClose, onDone, gone = n
         .then((r) => (r.data.data || []).find((o) => o.id === review.offerId) || null),
       committee: () => staffClient.get('/api/shortlist-committee/nominations/pending')
         .then((r) => (r.data || []).find((c) => c.vacancy.id === review.vacancyId) || null),
+      interviewPanel: () => staffClient.get('/api/interview-panels/nominations/pending')
+        .then((r) => (r.data || []).find((p) => p.panelId === review.panelId) || null),
+      sendShortlist: () => staffClient.get(`/api/shortlist-committee/vacancies/${review.vacancyId}`)
+        .then((r) => (r.data?.exercise?.status === 'Closed' && !r.data.exercise.sentToDhra ? r.data : null)),
+      exco: () => (review.report === 'Shortlisting'
+        ? staffClient.get(`/api/vacancies/${review.vacancyId}/exco-shortlist`).then((r) => ({ ...review, ...r.data }))
+        : Promise.resolve(review)),
+      handover: () => Promise.resolve(review),
       org: () => Promise.resolve(review)
     }[review.type];
     load().then((d) => {
@@ -65,6 +82,7 @@ export default function ReviewPanel({ item, staffRole, onClose, onDone, gone = n
   let body = null;
   let footer = null;
   let reasonDialog = null;
+  const vacancyLink = (tab, text) => <Link to={`/hr/vacancy/${review.vacancyId}${tab ? `?tab=${tab}` : ''}`} onClick={onClose}>{text}</Link>;
 
   if (review.type === 'vacancy' && data) {
     const v = data;
@@ -150,7 +168,9 @@ export default function ReviewPanel({ item, staffRole, onClose, onDone, gone = n
             ))}
           </tbody></table>
         </div>
-        <div><Link to={`/hr/vacancy/${data.vacancy.id}?tab=committee`} onClick={onClose}>Change the members</Link> on the vacancy’s Committee tab before approving, if needed.</div>
+        {review.viewOnly
+          ? <div>{vacancyLink('committee', 'Open the vacancy’s Committee tab')} for the details.</div>
+          : <div><Link to={`/hr/vacancy/${data.vacancy.id}?tab=committee`} onClick={onClose}>Change the members</Link> on the vacancy’s Committee tab before approving, if needed.</div>}
       </>
     );
     footer = (
@@ -170,6 +190,158 @@ export default function ReviewPanel({ item, staffRole, onClose, onDone, gone = n
           }} />
       );
     }
+  }
+
+  if (review.type === 'interviewPanel' && data) {
+    body = (
+      <>
+        <KeyValues rows={[
+          ['Vacancy', `${data.vacancy.title} (${data.vacancy.jobRef})`],
+          ['Submitted by', data.submittedBy?.name || 'HR'],
+          ['Submitted', data.submittedAt ? formatDay(data.submittedAt) : null]
+        ]} />
+        <div>
+          <h3>Nominated panelists</h3>
+          <table className="ws-table"><tbody>
+            {data.panelists.map((p) => (
+              <tr key={p.id}>
+                <td>
+                  <span className="t">{p.name}</span>
+                  {p.title && <div className="s">{p.title}</div>}
+                  {p.externalReason && <div className="s">From outside UCAA: {p.externalReason}</div>}
+                </td>
+                <td className="r">{p.isChair && <Pill tone="brand">Chair</Pill>}{p.isSecretary && <Pill tone="info">Secretary</Pill>}</td>
+              </tr>
+            ))}
+          </tbody></table>
+        </div>
+        {review.viewOnly
+          ? <div>{vacancyLink('interviews', 'Open the vacancy’s Interviews tab')} for the details.</div>
+          : <div>{vacancyLink('interviews', 'Change the panelists')} on the vacancy’s Interviews tab before approving, if needed.</div>}
+      </>
+    );
+    footer = (
+      <>
+        <Button variant="secondary" disabled={busy} onClick={() => setAsking('return')}>Return to HR</Button>
+        <Button loading={busy} loadingText="Approving..." onClick={() => run(() => staffClient.post(`/api/interview-panels/vacancies/${data.vacancy.id}/nomination/approve`), 'Interview panel approved. The chair and secretary have been sent their links.')}>Approve panel</Button>
+      </>
+    );
+    if (asking) {
+      reasonDialog = (
+        <ReasonDialog title={`Return the interview panel for ${data.vacancy.jobRef}`} intro="HR will see your reason, change the panelists and submit again."
+          confirmLabel="Return" minLength={10} onClose={() => setAsking(null)}
+          onSubmit={async (reason) => {
+            await staffClient.post(`/api/interview-panels/vacancies/${data.vacancy.id}/nomination/return`, { reason });
+            setAsking(null);
+            onDone('Interview panel returned to HR.');
+          }} />
+      );
+    }
+  }
+
+  if (review.type === 'handover' && data) {
+    const WORK = {
+      Shortlisting: 'Ratings they submitted still count. If they had not submitted, their applicants pass to the substitute and their unsubmitted ratings are dropped.',
+      Interview: 'Marks they submitted still count. Marks they had not submitted are dropped, and the substitute scores those candidates.',
+      Stage: 'Results they submitted still count. Results they had not submitted are dropped, and the substitute records them.'
+    };
+    body = (
+      <>
+        <KeyValues rows={[
+          ['Place', `${data.fromRole ? `${data.fromRole} of the ` : ''}${data.what}`],
+          ['Leaving', data.fromName],
+          ['Taking over', `${data.name} (${data.email})`],
+          ['Job title', data.title || null],
+          ['From outside UCAA', data.externalReason || null],
+          ['Asked by', data.askedBy],
+          ['Asked', data.askedAt ? formatDay(data.askedAt) : null],
+          ['Reason', data.reason]
+        ]} />
+        <Alert type="info" message={`${WORK[data.kind] || WORK.Interview} A handover is final for this exercise.`} />
+        <div>{vacancyLink(data.tab, 'Open the vacancy')} to see the members and their progress.</div>
+      </>
+    );
+    footer = (
+      <>
+        <Button variant="secondary" disabled={busy} onClick={() => setAsking('reject')}>Refuse</Button>
+        <Button loading={busy} loadingText="Approving..." onClick={() => run(() => staffClient.patch(`/api/seat-handovers/${data.id}/approve`), `${data.name} has taken over the place.`)}>Approve handover</Button>
+      </>
+    );
+    if (asking) {
+      reasonDialog = (
+        <ReasonDialog title={`Refuse the handover to ${data.name}`} intro="Whoever asked will see your reason." label="Reason" confirmLabel="Refuse handover" danger minLength={10}
+          onClose={() => setAsking(null)}
+          onSubmit={async (reason) => {
+            await staffClient.patch(`/api/seat-handovers/${data.id}/reject`, { reason });
+            setAsking(null);
+            onDone('The handover was refused.');
+          }} />
+      );
+    }
+  }
+
+  if (review.type === 'sendShortlist' && data) {
+    const results = data.exercise.results || [];
+    const passed = results.filter((r) => r.band === 'Passed');
+    body = (
+      <>
+        <KeyValues rows={[
+          ['Vacancy', `${data.vacancy?.title || ''}${data.vacancy?.jobRef ? ` (${data.vacancy.jobRef})` : ''}`],
+          ['Passed', `${passed.length} of ${results.length}`],
+          ['To send', `${data.exercise.passedToSend} still in the running`]
+        ]} />
+        <div>
+          <h3>The committee’s passes, in its order</h3>
+          <table className="ws-table"><tbody>
+            {passed.map((r) => (
+              <tr key={r.applicationId}>
+                <td><span className="t">{r.rank ? `${r.rank}. ` : ''}{r.candidateName}</span></td>
+                <td className="r">{r.score != null ? Number(r.score).toFixed(1) : ''}</td>
+              </tr>
+            ))}
+          </tbody></table>
+        </div>
+        <div><ReportButton url={`/api/documents/vacancies/${review.vacancyId}/shortlisting-report`} title="Shortlisting report">Shortlisting report</ReportButton></div>
+        <div>Candidates hear nothing until EXCO’s decision is recorded. {vacancyLink('committee', 'Open the Committee tab')} for the full result.</div>
+      </>
+    );
+    footer = data.exercise.passedToSend > 0 ? (
+      <Button loading={busy} loadingText="Sending..." onClick={() => run(async () => {
+        if (!(await confirm(`Send the shortlist - the ${data.exercise.passedToSend} applicant(s) the committee passed, in its order - to the DHRA to present to EXCO?`, { title: 'Send to the DHRA', confirmLabel: 'Send to the DHRA' }))) return false;
+        await staffClient.post(`/api/shortlist-committee/vacancies/${review.vacancyId}/send-to-dhra`);
+        return true;
+      }, 'The shortlist has been sent to the DHRA.')}>Send to the DHRA</Button>
+    ) : null;
+  }
+
+  if (review.type === 'exco' && data) {
+    const url = review.report === 'Interview' ? `/api/documents/vacancies/${review.vacancyId}/interview-report`
+      : review.report === 'Stage' ? `/api/documents/stages/${review.stageId}/report`
+        : data.hasCommitteeReport ? `/api/documents/vacancies/${review.vacancyId}/shortlisting-report` : null;
+    const printSheet = async () => {
+      const problem = await printFromApi(staffClient, `/api/documents/vacancies/${review.vacancyId}/exco-shortlist`);
+      if (problem) setError(problem);
+    };
+    body = (
+      <>
+        <p style={{ margin: 0 }}>
+          {review.viewOnly ? `The ${data.what} is with the DHRA to present to EXCO.` : `The ${data.what} is with you to present to EXCO.`}
+          {' '}HR records EXCO’s decision with the final report and EXCO’s minute; this item clears then.
+        </p>
+        {review.report === 'Shortlisting' && data.awaiting && (
+          <div>
+            <h3>Proposed for interview</h3>
+            <table className="ws-table"><tbody>
+              {data.awaiting.map((a) => <tr key={a.applicationId}><td><span className="t">{a.candidateName}</span></td></tr>)}
+            </tbody></table>
+          </div>
+        )}
+        <div>{url
+          ? <ReportButton url={url} title={data.what[0].toUpperCase() + data.what.slice(1)}>Open the {data.what}</ReportButton>
+          : <Button variant="secondary" onClick={printSheet}>Print the shortlist for EXCO</Button>}</div>
+        <div>{vacancyLink('interviews', 'Open the vacancy’s Interviews tab')} for EXCO’s earlier decisions.</div>
+      </>
+    );
   }
 
   if (review.type === 'org' && data) {
@@ -200,7 +372,8 @@ export default function ReviewPanel({ item, staffRole, onClose, onDone, gone = n
   return (
     <>
       <SidePanel title={item.title} eyebrow={<>{item.kind}{item.due && <> · <span className={`ws-due${item.overdue ? ' over' : ''}`}>{item.due}</span></>}</>}
-        onClose={onClose} footer={data && !gone ? footer : null}>
+        onClose={onClose} footer={data && !gone && !review.viewOnly ? footer : null}>
+        {review.viewOnly && <Alert type="info" message={review.type === 'exco' ? 'For your information.' : 'Waiting for the DHRA. You can see it here; the DHRA, or whoever they delegate to, decides.'} />}
         {gone && <Alert type="info" message={`This is no longer waiting for you${gone.by ? ` - ${gone.by} dealt with it` : ' - someone else dealt with it'}${gone.action ? ` (${gone.action})` : ''}.`} />}
         <Alert type="error" message={error} />
         {!data && !error && <div className="ws-empty"><Spinner size={18} /></div>}

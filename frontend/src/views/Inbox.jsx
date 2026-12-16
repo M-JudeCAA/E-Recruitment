@@ -217,7 +217,7 @@ export default function Inbox() {
                   <div className={`ws-due${item.overdue ? ' over' : item.due?.startsWith('due today') ? ' soon' : ''}`}>{item.due || item.waiting || ''}</div>
                   <Button variant={item.overdue || (!item.info && key === 'week' && item.review) ? 'primary' : 'secondary'}
                     style={{ padding: '5px 12px', fontSize: 13 }} onClick={() => open(item)}>
-                    {item.review ? 'Review' : 'Open'}
+                    {item.viewOnly ? 'View' : item.review?.type === 'exco' ? 'Open' : item.review ? 'Review' : 'Open'}
                   </Button>
                 </div>
               ))}

@@ -1835,6 +1835,11 @@ enum SlaTaskType {
   // approve it, and the answer back to the HR officer who asked.
   SeatHandoverRequested
   SeatHandoverDecided
+  // A closed interview panel's report, or a closed cut-off stage's, is with
+  // the DHRA (Directors) to present to EXCO - as ShortlistSentToDhra for the
+  // shortlisting report. Cleared once HR records EXCO's decision.
+  InterviewReportReady
+  StageReportReady
   // A vacancy's reserve list has lapsed (scripts/expireReservePool.js), to
   // the Principal HR Officers. In-app only.
   ReserveListLapsed
