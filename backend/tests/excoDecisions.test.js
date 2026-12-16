@@ -63,7 +63,7 @@ describe('the decision as HR enters it', () => {
 describe('the shortlisting report', () => {
   const call = async (body) => {
     const res = mockRes();
-    await shortlist.attach({ user: hr, params: { id: '3' }, body, file: signedCopy() }, res);
+    await shortlist.attach({ user: hr, params: { id: '3' }, body, file: signedCopy(), minuteFile: signedCopy() }, res);
     return res;
   };
   // Those waiting for EXCO, and (asked with committeeBand) the applicants the committee did not pass.
@@ -95,6 +95,59 @@ describe('the shortlisting report', () => {
     res = await call({ decision: 'Rejected', nextStep: 'EndRecruitment', comments: 'The post is no longer needed' });
     expect(res.status).toHaveBeenCalledWith(201);
     expect(closure.endRecruitment).toHaveBeenCalledWith(VACANCY, 'Open', expect.stringContaining('EXCO rejected the shortlisting report'), 50);
+  });
+
+  describe('17 Dec 2026: the final report (required) and EXCO\'s minute (needed before the vacancy closes)', () => {
+    const callWith = async (body, files) => {
+      const res = mockRes();
+      await shortlist.attach({ user: hr, params: { id: '3' }, body, ...files }, res);
+      return res;
+    };
+
+    test('the final report HR sent to EXCO is required', async () => {
+      const res = await callWith({ decision: 'Approved' }, { minuteFile: signedCopy() });
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'REPORT_REQUIRED' }));
+      expect(prisma.excoDecision.create).not.toHaveBeenCalled();
+    });
+
+    test('ending the recruitment closes the vacancy, so it needs the minute', async () => {
+      prisma.vacancyAdvertEvidence.count.mockResolvedValue(1);
+      const res = await callWith({ decision: 'Rejected', nextStep: 'EndRecruitment', comments: 'The post is no longer needed' }, { file: signedCopy() });
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'MINUTE_REQUIRED' }));
+      expect(prisma.excoDecision.create).not.toHaveBeenCalled();
+    });
+
+    test('recorded without the minute: the report is kept, the minute left to add', async () => {
+      prisma.excoShortlistApproval.create.mockResolvedValue({ id: 8, documentName: 'Final report.pdf' });
+      const res = await callWith({ decision: 'Approved' }, { file: { ...signedCopy(), originalname: 'Final report.pdf' } });
+      expect(res.status).toHaveBeenCalledWith(201);
+      const data = prisma.excoDecision.create.mock.calls[0][0].data;
+      expect(data).toMatchObject({ reportName: 'Final report.pdf', reportUrl: expect.stringContaining('/api/files/'), reportHash: expect.any(String) });
+      expect(data.documentUrl).toBeUndefined();
+      // The approval's own copy is the final report.
+      expect(prisma.excoShortlistApproval.create).toHaveBeenCalledWith({ data: expect.objectContaining({ documentName: 'Final report.pdf' }) });
+    });
+
+    test('the minute is added later, once; until then the vacancy can\'t close', async () => {
+      prisma.excoDecision.findMany.mockResolvedValue([{ id: 4, report: 'Shortlisting', excoReference: 'EXCO 9/2026', documentUrl: null }]);
+      expect(await excoDecisions.missingMinutes(3)).toEqual([{ id: 4, report: 'Shortlisting', label: "EXCO's decision on the shortlisting report (EXCO 9/2026)" }]);
+      // A stage's decision is named by the stage.
+      prisma.excoDecision.findMany.mockResolvedValueOnce([{ id: 5, report: 'Stage', stageId: 8, excoReference: null, documentUrl: null }]);
+      prisma.selectionStage.findMany.mockResolvedValueOnce([{ id: 8, name: 'Written test' }]);
+      expect((await excoDecisions.missingMinutes(3))[0].label).toBe("EXCO's decision on the Written test report");
+      await expect(excoDecisions.assertMinutes(3)).rejects.toMatchObject({ status: 409, code: 'EXCO_MINUTE_MISSING' });
+
+      prisma.excoDecision.findFirst.mockResolvedValue({ id: 4, vacancyId: 3, report: 'Shortlisting', documentUrl: null });
+      prisma.excoDecision.updateMany.mockResolvedValue({ count: 1 });
+      prisma.excoDecision.findUnique.mockResolvedValue({ id: 4, documentName: 'EXCO minute.pdf' });
+      await excoDecisions.addMinute({ user: hr, minuteFile: signedCopy() }, 3, 4);
+      expect(prisma.excoDecision.updateMany).toHaveBeenCalledWith({
+        where: { id: 4, documentUrl: null },
+        data: expect.objectContaining({ documentName: 'EXCO minute.pdf', minuteAddedById: 50 })
+      });
+      prisma.excoDecision.findFirst.mockResolvedValue({ id: 4, vacancyId: 3, report: 'Shortlisting', documentUrl: '/api/files/m.pdf' });
+      await expect(excoDecisions.addMinute({ user: hr, minuteFile: signedCopy() }, 3, 4)).rejects.toMatchObject({ status: 409, code: 'MINUTE_ATTACHED' });
+    });
   });
 
   test('approved with changes: the struck-off candidate is rejected, the thank-you held until the vacancy is filled or closed', async () => {
@@ -145,7 +198,7 @@ describe('the interview report', () => {
   const panel = (extra = {}) => ({ id: 9, vacancyId: 3, status: 'Closed', criteria: [], competencyWeight: 30, panelists: PANELISTS, excoDocumentUrl: null, ...extra });
   const call = async (body) => {
     const res = mockRes();
-    await panelHr.decideExco({ user: hr, params: { vacancyId: '3' }, body, file: signedCopy(), method: 'POST', originalUrl: '/x', headers: {} }, res);
+    await panelHr.decideExco({ user: hr, params: { vacancyId: '3' }, body, file: signedCopy(), minuteFile: signedCopy(), method: 'POST', originalUrl: '/x', headers: {} }, res);
     return res;
   };
   beforeEach(() => {

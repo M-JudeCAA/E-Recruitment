@@ -1,5 +1,7 @@
 const crypto = require('crypto');
 const prisma = require('../config/db');
+const signing = require('../services/reportSigningService');
+const documents = require('../services/documentService');
 const model = require('../models/shortlistCommitteeModel');
 const vacancyModel = require('../models/vacancyModel');
 const committee = require('../services/shortlistCommitteeService');
@@ -22,6 +24,8 @@ const approvalNotices = require('../services/approvalNotificationService');
 const internalVerification = require('../services/internalVerificationService');
 const hiringManagers = require('../services/hiringManagerService');
 const auditService = require('../services/auditService');
+const seatHandovers = require('../services/seatHandoverService');
+const { seatHolders } = require('../utils/seats');
 
 // HR's side of the shortlisting committee (shortlistCommitteeService.js has
 // the ranking rules). HR builds the assessment sheet, invites the committee,
@@ -65,16 +69,36 @@ async function audit(vacancyId, action, performedById, payload) {
 
 // Sends a member their private link. Never throws - HR gets the link back
 // to pass on by hand if the email fails.
-async function emailMember(member, vacancy, exercise, kind, { candidateName } = {}) {
+async function emailMember(member, vacancy, exercise, kind, { candidateName, note, pending } = {}) {
   const role = member.isChair ? 'as chair of the shortlisting committee'
     : member.isSecretary ? 'as secretary of the shortlisting committee' : 'as a member of the shortlisting committee';
   const reviewEnds = exercise.moderationDeadline ? ` The joint review ends by ${escapeHtml(formatWhen(exercise.moderationDeadline))}.` : '';
-  const lead = kind === 'moderation'
-    ? `<p>Rating has closed. As chair, please use your link to settle the items the committee disagreed on.${reviewEnds}</p>`
+  const job = `<strong>${escapeHtml(vacancy.jobRef)} ${escapeHtml(vacancy.title)}</strong>`;
+  // The joint review runs in two phases (16 Dec 2026): a discussion, in which
+  // votes may change, then the chair's rulings on what is still split.
+  // The report to sign once the exercise has closed (17 Dec 2026).
+  const lead = kind === 'signReport' || kind === 'signReminder'
+    ? signing.signRequest('shortlisting committee', job, { reminder: kind === 'signReminder' })
+    : kind === 'moderation'
+    ? `<p>Rating has closed for ${job}, and the committee's joint review is open. It runs in two steps:</p>
+<p><strong>1. Discussion.</strong> Every member, you included, can see everyone's ratings and change their own vote on a disputed item,
+giving a reason. Nobody rules yet.<br><strong>2. Your rulings.</strong> When the discussion is done, end it from your link - votes then
+can't change - and rule on whatever is still split, with the committee's reason.${reviewEnds}</p>`
     : kind === 'review'
-      ? `<p>Rating has closed for <strong>${escapeHtml(vacancy.jobRef)} ${escapeHtml(vacancy.title)}</strong>, and the committee's joint review is open.
+      ? `<p>Rating has closed for ${job}, and the committee's joint review is open.
 Your link now shows every member's ratings. Where the committee disagreed on an essential criterion you can change your own vote, giving
-your reason - every change is kept. The chair rules on whatever is still split.${reviewEnds}</p>`
+your reason - every change is kept - until the chair ends the discussion. The chair then rules on whatever is still split.${reviewEnds}</p>`
+    : kind === 'discussionEnded'
+      ? `<p>The chair has ended the committee's discussion for ${job}. Votes can no longer be changed; the chair is now ruling on
+${note || 'the items still split'}. Your link shows each ruling as it is made.</p>`
+    : kind === 'discussionReopened'
+      ? `<p>The committee's discussion for ${job} is open again${note ? `: ${escapeHtml(note.trim().replace(/\.+$/, ''))}` : ''}. You can change your own vote on any
+item still split, giving your reason, until the chair ends the discussion.</p>`
+    : kind === 'allSettled'
+      ? `<p>Every item the committee disagreed on for ${job} is now settled. The exercise can be closed - by you${member.isChair ? ', the secretary' : ' or the chair'} from the link, or by HR.</p>`
+    : kind === 'reminder'
+      ? `<p>A reminder about the shortlisting committee for ${job}. Waiting for you:</p>
+<ul>${(pending || []).map((p) => `<li>${escapeHtml(p)}</li>`).join('')}</ul>${reviewEnds ? `<p>${reviewEnds.trim()}</p>` : ''}`
     : kind === 'acting'
       ? `<p>The chair of the shortlisting committee for <strong>${escapeHtml(vacancy.jobRef)} ${escapeHtml(vacancy.title)}</strong> has a conflict
 of interest for <strong>${escapeHtml(candidateName || 'one applicant')}</strong>. HR has asked you to rule, in the chair's place, on the items the
@@ -102,7 +126,7 @@ Your ratings stay private from the other members, and you can change them until 
     const info = await sendMail({
       from: 'public',
       to: member.email,
-      subject: `Shortlisting committee - ${vacancy.jobRef} ${vacancy.title}`,
+      subject: `${kind === 'signReport' || kind === 'signReminder' ? 'Shortlisting report to sign' : 'Shortlisting committee'} - ${vacancy.jobRef} ${vacancy.title}`,
       html: `<p>Dear ${escapeHtml(member.name)},</p>${lead}
 <p>Your private link (please don't share it): <a href="${linkFor(member)}">${linkFor(member)}</a></p>
 <p>UCAA Human Resources</p>`
@@ -130,13 +154,17 @@ async function computeRanking(exercise) {
   })), exercise.decisions || [], { scoring: exercise.scoring || committee.SCORING });
   const appOf = new Map(apps.map((a) => [a.id, a]));
   const chair = (exercise.members || []).find((m) => m.isChair);
+  // A vote changed at the joint review is shown with the reason for the
+  // change, not the comment given with the vote it replaced (16 Dec 2026).
+  const changes = (exercise.scoring || committee.SCORING) >= 2 ? (await model.findRatingChanges(exercise.id)) || [] : [];
+  const changedReason = new Map(changes.map((h) => [`${h.assignmentId}:${h.criterionId}`, h.reason]));
   return {
     assignments,
     rows: rows.map((r) => {
       const raters = assignments.filter((x) => x.applicationId === r.applicationId).map((x) => ({
         memberId: x.member.id, name: x.member.name, conflict: Boolean(x.conflictAt), conflictReason: x.conflictReason,
         submitted: Boolean(x.member.submittedAt),
-        ratings: Object.fromEntries(x.ratings.map((rt) => [rt.criterionId, { value: rt.value, comment: rt.comment }]))
+        ratings: Object.fromEntries(x.ratings.map((rt) => [rt.criterionId, { value: rt.value, comment: changedReason.get(`${x.id}:${rt.criterionId}`) ?? rt.comment }]))
       }));
       return {
         ...r,
@@ -180,12 +208,17 @@ function coverageOf(exercise, rows) {
 
 function memberProgress(exercise, assignments) {
   const criterionIds = exercise.criteria.map((c) => c.id);
+  // A substitute's seat holds the assignments a member before them submitted
+  // (they stay under that member and count), so its progress counts them.
+  const holders = seatHolders(exercise.members, exercise.formerMembers || []);
+  const formerById = new Map((exercise.formerMembers || []).map((f) => [f.id, f]));
   return exercise.members.map((m) => {
-    const mine = assignments.filter((a) => a.memberId === m.id);
+    const mine = assignments.filter((a) => (holders.get(a.memberId) ?? a.memberId) === m.id);
     const done = mine.filter((a) => a.conflictAt || criterionIds.every((id) => a.ratings.some((r) => r.criterionId === id)));
     return {
       id: m.id, name: m.name, email: m.email, isChair: m.isChair, isSecretary: m.isSecretary, submittedAt: m.submittedAt, externalReason: m.externalReason,
-      assigned: mine.length, completed: done.length, conflicts: mine.filter((a) => a.conflictAt).length
+      assigned: mine.length, completed: done.length, conflicts: mine.filter((a) => a.conflictAt).length,
+      tookOverFrom: m.replacesId ? formerById.get(m.replacesId)?.name ?? null : null
     };
   });
 }
@@ -254,7 +287,7 @@ async function get(req, res) {
 
   const { assignments, rows } = exercise.status === 'Setup' ? { assignments: [], rows: [] } : await computeRanking(exercise);
   const showResults = ['Moderation', 'Closed'].includes(exercise.status);
-  const { members, decisions, ...rest } = exercise;
+  const { members, decisions, formerMembers, ...rest } = exercise;
   const peopleIds = [exercise.nominationSubmittedById, exercise.nominationDecidedById].filter(Boolean);
   const people = peopleIds.length ? await prisma.staffUser.findMany({ where: { id: { in: peopleIds } }, select: { id: true, name: true } }) : [];
   res.json({
@@ -267,6 +300,9 @@ async function get(req, res) {
       // instead of offering Approve and refusing it.
       nominationSubmittedByYou: Boolean(exercise.nominationSubmittedById) && exercise.nominationSubmittedById === req.user.id,
       members: memberProgress(exercise, assignments),
+      // Who handed over their place, and every handover asked for (17 Dec 2026).
+      formerMembers: seatHandovers.formerSeats(formerMembers),
+      handovers: await seatHandovers.forSource('Shortlisting', exercise.id),
       decisions,
       proposedCount: await model.countByStatus(vacancyId, ['ShortlistProposed']),
       approvedCount: await model.countByStatus(vacancyId, PAST_SHORTLIST),
@@ -791,6 +827,15 @@ async function closeExercise(req, exercise, { staffId = null, byName = null } = 
     message: `The shortlisting committee for ${approvalNotices.vacancyName(vacancy)} has closed: ${passed} of ${rows.length} applicant(s) passed. `
       + 'Review the result and send the shortlist to the DHRA to present to EXCO.'
   });
+  // The report is frozen and every member asked to sign it (17 Dec 2026).
+  if (vacancy) {
+    await signing.afterClose({
+      kind: 'Shortlisting', sourceId: exercise.id, vacancyId: exercise.vacancyId,
+      make: () => documents.shortlistingReport(exercise.vacancyId),
+      people: new Map([...(exercise.members || []), ...(exercise.formerMembers || [])].map((m) => [`committee:${m.id}`, m])),
+      email: (m) => emailMember(m, vacancy, exercise, 'signReport')
+    });
+  }
   broadcastDashboardEvent('ShortlistCommitteeUpdated', { vacancyId: exercise.vacancyId });
   return { status: 200 };
 }
@@ -881,7 +926,7 @@ async function sendToDhra(req, res) {
     vacancyId: vacancy.id,
     excludeIds: [req.user.id],
     message: `${req.user.name || 'HR'} sent the shortlisting report for ${approvalNotices.vacancyName(vacancy)} to you to present to EXCO: `
-      + `${ids.length} candidate(s) proposed for interview. HR records EXCO's decision with the signed minute.`
+      + `${ids.length} candidate(s) proposed for interview. HR records EXCO's decision with the final report and EXCO's minute.`
   });
   broadcastDashboardEvent('ApplicationUpdated', { vacancyId: vacancy.id });
   res.json({ sent: ids.length, applicationIds: ids });
@@ -984,5 +1029,5 @@ module.exports = {
   submitNomination, approveNomination, returnNomination, pendingNominations,
   get, create, update, addMember, updateMember, removeMember, reissueLink, openRating, addAssignment,
   lockSheet, setSheetLock, sheetChanges, sheetEditor, setupAccess, openRatingFor, startModerationFor,
-  startModeration, close, closeExercise, sendToDhra, setActingChair, computeRanking, PAST_SHORTLIST, linkFor
+  startModeration, close, closeExercise, sendToDhra, setActingChair, computeRanking, PAST_SHORTLIST, linkFor, emailMember
 };

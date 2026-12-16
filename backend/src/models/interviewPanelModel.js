@@ -1,5 +1,6 @@
 const prisma = require('../config/db');
 const { RECORD_ORDER } = require('../utils/recordOrder');
+const { splitSeats } = require('../utils/seats');
 
 // A vacancy's interview panel - InterviewPanel, InterviewPanelist,
 // InterviewScore and InterviewScoreChange - in one model file, since
@@ -25,10 +26,11 @@ const ROUND_SELECT = {
 
 module.exports = {
   LIVE_ROUND,
-  findByVacancy: (vacancyId) => prisma.interviewPanel.findUnique({
+  // panelists: who holds a seat now; formerPanelists: who handed theirs over (utils/seats.js).
+  findByVacancy: async (vacancyId) => splitSeats(await prisma.interviewPanel.findUnique({
     where: { vacancyId },
     include: { panelists: { orderBy: PANELIST_ORDER } }
-  }),
+  }), 'panelists', 'formerPanelists'),
   create: (data) => prisma.interviewPanel.create({ data }),
   update: (id, data) => prisma.interviewPanel.update({ where: { id }, data }),
   // Stage and nomination moves are conditional on what was just read, so two
@@ -36,7 +38,8 @@ module.exports = {
   move: (id, where, data) => prisma.interviewPanel.updateMany({ where: { id, ...where }, data }),
 
   // --- panelists ---
-  findPanelistByToken: (token) => prisma.interviewPanelist.findUnique({
+  findPanelistByToken: async (token) => {
+    const panelist = await prisma.interviewPanelist.findUnique({
     where: { token },
     include: {
       panel: {
@@ -46,12 +49,14 @@ module.exports = {
         }
       }
     }
-  }),
+    });
+    return panelist ? { ...panelist, panel: splitSeats(panelist.panel, 'panelists', 'formerPanelists') } : panelist;
+  },
   createPanelist: (data) => prisma.interviewPanelist.create({ data }),
   updatePanelist: (id, data) => prisma.interviewPanelist.update({ where: { id }, data }),
   deletePanelist: (id) => prisma.interviewPanelist.delete({ where: { id } }),
-  clearChair: (panelId) => prisma.interviewPanelist.updateMany({ where: { panelId, isChair: true }, data: { isChair: false } }),
-  clearSecretary: (panelId) => prisma.interviewPanelist.updateMany({ where: { panelId, isSecretary: true }, data: { isSecretary: false } }),
+  clearChair: (panelId) => prisma.interviewPanelist.updateMany({ where: { panelId, isChair: true, replacedAt: null }, data: { isChair: false } }),
+  clearSecretary: (panelId) => prisma.interviewPanelist.updateMany({ where: { panelId, isSecretary: true, replacedAt: null }, data: { isSecretary: false } }),
 
   // --- rounds ---
   // Every round the panel scores, with every panelist's marks.

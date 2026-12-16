@@ -59,13 +59,15 @@ const record = (stageId, applicationId, fields) => {
 const decide = (stageId, fields) => {
   let req = request(app).post(`/api/selection-stages/${stageId}/exco-decision`).set('Authorization', `Bearer ${tokens.hro}`);
   for (const [k, v] of Object.entries(fields)) req = req.field(k, typeof v === 'string' ? v : JSON.stringify(v));
-  return req.attach('document', sheet(), { filename: 'EXCO minute.pdf', contentType: 'application/pdf' });
+  return req.attach('report', sheet(), { filename: 'Final report.pdf', contentType: 'application/pdf' })
+    .attach('minute', sheet(), { filename: 'EXCO minute.pdf', contentType: 'application/pdf' });
 };
 const assessorSession = (assessor) => {
   const cookie = `${verification.COOKIE}=${verification.sessionValue(assessor, new Date(), 'stage')}`;
   const url = (path = '') => `/api/stage-panel/${assessor.token}${path}`;
   return {
     get: () => request(app).get(url()).set('Cookie', cookie),
+    post: (path, body = {}) => request(app).post(url(path)).set('Cookie', cookie).send(body),
     put: (path, body) => request(app).put(url(path)).set('Cookie', cookie).send(body)
   };
 };
@@ -149,8 +151,24 @@ test('a written test and a medical, each with its cut-off and EXCO decision, the
   expectStatus(await doctor.put(`/candidates/${apps[0].id}`, { fit: true, comment: 'Fit for duty', submit: true }), 200);
   list = expectStatus(await api(tokens.shro).post(`/api/selection-stages/${medical.id}/close`, {}), 200).body;
   expect(list.stages[1].results[0]).toEqual(expect.objectContaining({ fit: true, outcome: 'Pass', recordedBy: 'Assessors (average)' }));
-  // The assessor's link closes with the stage.
-  expectStatus(await doctor.get(), 410);
+  // Once closed the assessor's link opens only the report, for them to sign
+  // (17 Dec 2026) - frozen at the close; HR sees it signed, the Word copy blank.
+  let signing = expectStatus(await doctor.get(), 200).body;
+  expect(signing).toEqual(expect.objectContaining({ signingOnly: true }));
+  expect(signing.report).toEqual(expect.objectContaining({ version: 1, signedCount: 0, mySignedAt: null }));
+  expect(signing.report.html).toContain('Awaiting signature');
+  expectStatus(await doctor.put(`/candidates/${apps[0].id}`, { fit: false, submit: true }), 410);
+  expect(expectStatus(await doctor.post('/report/sign'), 200).body.report).toEqual(expect.objectContaining({ signedCount: 1, complete: true }));
+  expect(expectStatus(await doctor.post('/report/sign'), 200).body.message).toMatch(/already signed/);
+  expect(await prisma.reportSignature.count()).toBe(1);
+  const hrReport = expectStatus(await api(tokens.hro).get(`/api/documents/stages/${medical.id}/report`), 200).body;
+  expect(hrReport.signing).toEqual(expect.objectContaining({ version: 1, signedCount: 1, complete: true }));
+  expect(hrReport.html).toContain('Signed electronically');
+  const word = await request(app).get(`/api/documents/stages/${medical.id}/report?format=docx`).set('Authorization', `Bearer ${tokens.hro}`);
+  expect(word.status).toBe(200);
+  expect(word.headers['content-type']).toContain('wordprocessingml');
+  const wordPreview = expectStatus(await api(tokens.hro).get(`/api/documents/stages/${medical.id}/report?format=docx&preview=1`), 200).body;
+  expect(wordPreview.html).not.toMatch(/Signed electronically|Awaiting signature/);
 
   // Still no interviews: the medical waits for EXCO.
   expect(expectStatus(await request(app).post(`/api/interviews/vacancies/${vacancy.id}/plan`).set('Authorization', `Bearer ${tokens.shro}`).send({ applicationIds: [apps[0].id] }), 409).body.code)
@@ -160,7 +178,15 @@ test('a written test and a medical, each with its cut-off and EXCO decision, the
   expect((await prisma.selectionStage.findUnique({ where: { id: medical.id } })).status).toBe('Recording');
   expectStatus(await doctor.put(`/candidates/${apps[0].id}`, { fit: true, submit: true }), 200);
   expectStatus(await api(tokens.shro).post(`/api/selection-stages/${medical.id}/close`, {}), 200);
+  // Closed again: a second version to sign; the first is kept, set aside.
+  signing = expectStatus(await doctor.get(), 200).body;
+  expect(signing.report).toEqual(expect.objectContaining({ version: 2, signedCount: 0, mySignedAt: null }));
+  expect(await prisma.exerciseReport.count({ where: { kind: 'Stage', sourceId: medical.id, supersededAt: { not: null } } })).toBe(1);
   expectStatus(await decide(medical.id, { decision: 'Approved' }), 201);
+  // EXCO's decision carries both files.
+  expect(await prisma.excoDecision.findFirst({ where: { stageId: medical.id, decision: 'Approved' } })).toEqual(expect.objectContaining({
+    reportName: 'Final report.pdf', documentName: 'EXCO minute.pdf', minuteAddedAt: expect.any(Date)
+  }));
 
   // Every stage decided: the booking gate now waits only for the panel.
   expect(expectStatus(await request(app).post(`/api/interviews/vacancies/${vacancy.id}/plan`).set('Authorization', `Bearer ${tokens.shro}`).send({ applicationIds: [apps[0].id] }), 409).body.code)

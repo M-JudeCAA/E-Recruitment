@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Users, Crown, Trash2, Plus, Send, Link2, ChevronDown, ChevronUp, Gavel, Lock, ListChecks, ShieldCheck, Undo2, PenLine, Printer } from 'lucide-react';
+import { Users, Crown, Trash2, Plus, Send, Link2, ChevronDown, ChevronUp, Gavel, Lock, ListChecks, ShieldCheck, Undo2, PenLine } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import staffClient from '../models/staffApiClient';
 import Card from './Card';
@@ -15,16 +15,19 @@ import { searchDirectory } from '../models/directorySearch';
 import ReasonDialog from './ReasonDialog';
 import InfoTip from './InfoTip';
 import SheetLock from './SheetLock';
-import { printFromApi } from '../utils/printDocument';
+import SheetSection from './SheetSection';
+import SeatHandovers from './SeatHandovers';
+import { ReportButton } from './ReportViewer';
 import { inputStyle, sectionLabel, hintText, chipStyle } from './interviews/formStyles';
 import { BAND_LABELS, CONSENSUS_LABELS, QUALIFIED_BANDS, STAGE_LABELS, PASS_MARK, ratingLabel, sheetPoints, formatPoints } from '../utils/shortlistCommittee';
 import { showDateTime } from '../utils/dates';
 
 // HR's side of a vacancy's shortlisting committee (backend
-// shortlistCommitteeController.js). Setup: the assessment sheet (generated
-// from the vacancy's requirements, editable) and the committee - anyone at
+// shortlistCommitteeController.js). Setup: the committee first - anyone at
 // UCAA, one chair - nominated by HR and approved by the DHRA (a Director),
-// who may change the members first. Rating: members rate through their private links, blind
+// who may change the members first; then the assessment sheet (generated
+// from the vacancy's requirements), which the committee's secretary prepares
+// on their link - folded away here (SheetSection) for HR to step in. Rating: members rate through their private links, blind
 // to each other; HR sees progress only. Moderation: the ranking appears and
 // the chair settles disputed items. Closed: the committee's result is the
 // proposed interview shortlist - everyone it passed, in its order, no number
@@ -246,6 +249,7 @@ function MembersEditor({ members, editable, onAdd, onRemove, onMakeChair, onSetS
             {m.isSecretary && <span style={{ ...hintText, color: 'var(--color-primary)' }}><PenLine size={12} /> secretary</span>}
             <span style={{ display: 'block', ...hintText }}>{m.email}</span>
             {m.externalReason && <span style={{ display: 'block', ...hintText }}><strong>From outside UCAA:</strong> {m.externalReason}</span>}
+            {m.tookOverFrom && <span style={{ display: 'block', ...hintText }}>Took over from {m.tookOverFrom}</span>}
           </span>
           {m.assigned != null && m.assigned > 0 && (
             <span style={hintText}>
@@ -512,7 +516,7 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
             </p>
           </div>
           {canEdit && (
-            <Button onClick={() => run(() => staffClient.post(base), 'Committee set up - review the assessment sheet and invite the members.')} loading={busy}>
+            <Button onClick={() => run(() => staffClient.post(base), 'Committee set up - add the members and submit the committee to the DHRA.')} loading={busy}>
               <Users size={16} /> Set up committee
             </Button>
           )}
@@ -626,10 +630,20 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
 
       {stage === 'Setup' && (
         <>
-          <CriteriaEditor criteria={exercise.criteria} onSave={saveCriteria} saving={busy} readOnly={!canEdit || Boolean(exercise.sheetLockedAt)} />
-          <SheetLock lockedAt={exercise.sheetLockedAt} lockedBy={exercise.sheetLockedBy} noun="assessment sheet" busy={busy}
-            onLock={canEdit ? () => run(() => staffClient.post(`${base}/sheet/lock`), 'Assessment sheet locked.') : null}
-            onUnlock={canEdit ? () => run(() => staffClient.delete(`${base}/sheet/lock`), 'Assessment sheet unlocked - it can be changed again.') : null} />
+          {/* 16 Dec 2026: the members and the DHRA's approval first; the sheet
+              is the committee's to prepare, folded below for HR to step in. */}
+          {(() => {
+            const membersEditable = exercise.nominationStatus === 'Submitted' ? isDhra : canEdit;
+            return (
+              <MembersEditor members={exercise.members} editable={membersEditable} busy={busy} internalDomains={data.internalDomains}
+                onAdd={addMember} onRemove={removeMember} onMakeChair={membersEditable ? makeChair : null} onSetSecretary={membersEditable ? setSecretary : null} />
+            );
+          })()}
+          <SeatHandovers kind="Shortlisting" seats={exercise.members} former={exercise.formerMembers} handovers={exercise.handovers}
+            staffRole={staffRole} internalDomains={data.internalDomains} open={exercise.nominationStatus === 'Approved'} onChanged={() => { load(); onChanged?.(); }} />
+          <NominationPanel exercise={exercise} canEdit={canEdit} isDhra={isDhra} busy={busy}
+            onSubmit={submitNomination} onApprove={approveNomination} onReturn={() => setReturning(true)} />
+          {canEdit && <div style={{ marginBottom: 12 }}>{accessEnd}</div>}
           {canEdit && (
             <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 16 }}>
               <label style={hintText}>Raters per applicant
@@ -650,16 +664,12 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
               </span>
             </div>
           )}
-          {(() => {
-            const membersEditable = exercise.nominationStatus === 'Submitted' ? isDhra : canEdit;
-            return (
-              <MembersEditor members={exercise.members} editable={membersEditable} busy={busy} internalDomains={data.internalDomains}
-                onAdd={addMember} onRemove={removeMember} onMakeChair={membersEditable ? makeChair : null} onSetSecretary={membersEditable ? setSecretary : null} />
-            );
-          })()}
-          <NominationPanel exercise={exercise} canEdit={canEdit} isDhra={isDhra} busy={busy}
-            onSubmit={submitNomination} onApprove={approveNomination} onReturn={() => setReturning(true)} />
-          {canEdit && <div style={{ marginBottom: 12 }}>{accessEnd}</div>}
+          <SheetSection noun="assessment sheet" who="committee" lockedAt={exercise.sheetLockedAt} lockedBy={exercise.sheetLockedBy} canTakeOver={canEdit}>
+            <CriteriaEditor criteria={exercise.criteria} onSave={saveCriteria} saving={busy} readOnly={!canEdit || Boolean(exercise.sheetLockedAt)} />
+            <SheetLock lockedAt={exercise.sheetLockedAt} lockedBy={exercise.sheetLockedBy} noun="assessment sheet" busy={busy}
+              onLock={canEdit ? () => run(() => staffClient.post(`${base}/sheet/lock`), 'Assessment sheet locked.') : null}
+              onUnlock={canEdit ? () => run(() => staffClient.delete(`${base}/sheet/lock`), 'Assessment sheet unlocked - it can be changed again.') : null} />
+          </SheetSection>
           {canEdit && exercise.nominationStatus === 'Approved' && (
             <>
               <p style={{ ...hintText, marginTop: 0 }}>
@@ -691,6 +701,8 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
           </p>
           <MembersEditor members={exercise.members} editable={false} busy={busy}
             onMakeChair={canEdit ? makeChair : null} onSetSecretary={canEdit ? setSecretary : null} onReissue={canEdit ? reissue : null} />
+          <SeatHandovers kind="Shortlisting" seats={exercise.members} former={exercise.formerMembers} handovers={exercise.handovers}
+            staffRole={staffRole} internalDomains={data.internalDomains} open={true} onChanged={() => { load(); onChanged?.(); }} />
           {canEdit && <CoverageList coverage={exercise.coverage} onAdd={addRater} busy={busy} />}
           {canEdit && <div style={{ margin: '12px 0', display: 'flex', gap: 12, flexWrap: 'wrap' }}>{moderationDeadlineField}{accessEnd}</div>}
           {canEdit && (
@@ -707,11 +719,21 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
             <>
               <p style={{ ...hintText, fontSize: 13 }}>
                 {exercise.disputedCount > 0
-                  ? `${exercise.disputedCount} applicant(s) have essential criteria the committee couldn't agree on, or too few raters. At the joint review members may change their own vote on a disputed item, with a reason; the chair rules on what is still split, from their link (or an acting chair you name, where the chair stood down). The ranking updates as they do.`
+                  ? `${exercise.disputedCount} applicant(s) have essential criteria the committee couldn't agree on, or too few raters. The joint review runs in two steps: a discussion, in which members - the chair too - may change their own vote with a reason; then, once the chair ends it on their link, the chair's rulings on what is still split (an acting chair you name rules where the chair stood down). The ranking updates as they do.`
                   : 'Nothing is in dispute. Close the exercise to make the ranking final.'}
               </p>
+              {exercise.disputedCount > 0 && (exercise.scoring || 2) >= 2 && (
+                <p style={{ fontSize: 13, margin: '0 0 12px' }}>
+                  <strong>Now:</strong>{' '}
+                  {exercise.rulingStartedAt
+                    ? `Step 2, the chair's rulings - ${exercise.rulingStartedBy || 'the chair'} ended the discussion ${showDateTime(exercise.rulingStartedAt)}; votes are closed.`
+                    : 'Step 1, the discussion - members can change their votes until the chair ends it on their link.'}
+                </p>
+              )}
               <MembersEditor members={exercise.members} editable={false} busy={busy}
                 onMakeChair={canEdit ? makeChair : null} onSetSecretary={canEdit ? setSecretary : null} onReissue={canEdit ? reissue : null} />
+              <SeatHandovers kind="Shortlisting" seats={exercise.members} former={exercise.formerMembers} handovers={exercise.handovers}
+                staffRole={staffRole} internalDomains={data.internalDomains} open onChanged={() => { load(); onChanged?.(); }} />
               {canEdit && <div style={{ marginBottom: 12 }}>{moderationDeadlineField}</div>}
             </>
           )}
@@ -723,11 +745,8 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
           )}
           {stage === 'Closed' && (
             <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', margin: '4px 0 12px' }}>
-              <Button variant="secondary" onClick={async () => {
-                const problem = await printFromApi(staffClient, `/api/documents/vacancies/${vacancy.id}/shortlisting-report`);
-                if (problem) setError(problem);
-              }}><Printer size={14} /> Print the shortlisting report</Button>
-              <span style={hintText}>The committee, the criteria, each applicant's points and the recommendation - for the committee to sign. Its wording is on the Templates page.</span>
+              <ReportButton url={`/api/documents/vacancies/${vacancy.id}/shortlisting-report`} title="Shortlisting report">Open the shortlisting report</ReportButton>
+              <span style={hintText}>The committee, the criteria, each applicant's points and the recommendation. Members sign it on their links; the Word copy is unsigned, for signing outside the system. Its wording is on the Templates page.</span>
             </div>
           )}
           {stage === 'Closed' && (

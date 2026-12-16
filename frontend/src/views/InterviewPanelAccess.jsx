@@ -9,7 +9,8 @@ import Alert from '../components/Alert';
 import TextArea from '../components/TextArea';
 import Skeleton from '../components/Skeleton';
 import { useConfirm } from '../components/ConfirmDialog';
-import { Profile, AdvertPane, CodeSignIn, MicrosoftSignIn } from '../components/panel/PanelShared';
+import { Profile, AdvertPane, CodeSignIn, MicrosoftSignIn, ReportSigning } from '../components/panel/PanelShared';
+import OwnHandover from '../components/panel/OwnHandover';
 import { SheetEditor, AssessmentEntry } from '../components/InterviewPanel';
 import SheetLock from '../components/SheetLock';
 import { totalOf, complete, validMark, formatScore, groupChanges, finalScoreLine, TOTAL_MARKS } from '../utils/interviewPanel';
@@ -37,6 +38,15 @@ const STATE = {
 const input = {
   width: 90, padding: '8px 10px', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontSize: 15, boxSizing: 'border-box'
 };
+
+// What the panelist before them in this place did for the candidate. Their
+// marks stay private until the whole panel has scored (mine.hidden).
+function inheritedText(data) {
+  const who = `${data.inheritedFrom}, whose place you took,`;
+  if (data.mine?.conflict) return `${who} stood down for this candidate. That stands.`;
+  if (data.mine?.hidden) return `${who} has already scored this candidate. Their marks stand, and you will see them with everyone's once the whole panel has scored.`;
+  return `${who} submitted ${formatScore(data.mine?.total)} out of ${TOTAL_MARKS}. That stands.`;
+}
 
 function MarksFields({ criteria, marks, comments, onMark, onComment, disabled }) {
   return criteria.map((c) => {
@@ -113,11 +123,17 @@ function ScoreSheet({ apiBase, data, onChanged }) {
       <h3 style={{ marginTop: 0 }}>Your marks</h3>
       <Alert type="error" message={error} />
       <Alert type="success" message={message} />
-      {data.mine?.submitted && <Alert type="success" message={`You submitted ${formatScore(data.mine.total)} out of ${TOTAL_MARKS}.`} />}
+      {data.inheritedFrom
+        ? <Alert type="info" message={inheritedText(data)} />
+        : data.mine?.submitted && <Alert type="success" message={`You submitted ${formatScore(data.mine.total)} out of ${TOTAL_MARKS}.`} />}
       {data.canRevise && !data.panel && <ReviseMarks apiBase={apiBase} data={data} onChanged={onChanged} />}
-      <MarksFields criteria={data.criteria} marks={marks} comments={comments} disabled={!data.editable}
-        onMark={(id, v) => setMarks({ ...marks, [id]: v })} onComment={(id, v) => setComments({ ...comments, [id]: v })} />
-      <p style={{ fontSize: 16, fontWeight: 600, margin: '4px 0 12px' }}>Total: {formatScore(total)} / {TOTAL_MARKS}</p>
+      {!data.mine?.hidden && (
+        <>
+          <MarksFields criteria={data.criteria} marks={marks} comments={comments} disabled={!data.editable}
+            onMark={(id, v) => setMarks({ ...marks, [id]: v })} onComment={(id, v) => setComments({ ...comments, [id]: v })} />
+          <p style={{ fontSize: 16, fontWeight: 600, margin: '4px 0 12px' }}>Total: {formatScore(total)} / {TOTAL_MARKS}</p>
+        </>
+      )}
       {(data.editable || comment) && (
         <TextArea label="Overall comment (optional)" value={comment} onChange={(e) => setComment(e.target.value)} disabled={!data.editable} />
       )}
@@ -408,11 +424,12 @@ export default function InterviewPanelAccess() {
   };
 
   const wrap = (children) => <div style={{ maxWidth: 1200, margin: '0 auto' }}>{children}</div>;
-  if (closed) return wrap(<><PageHeader title="Interview panel" /><Alert type="success" message={closed} /></>);
+  if (closed && !ctx?.signingOnly) return wrap(<><PageHeader title="Interview panel" /><Alert type="success" message={closed} /></>);
   if (signIn?.method === 'microsoft') return <MicrosoftSignIn apiBase={apiBase} title="Interview panel" info={signIn} onSignedIn={load} />;
   if (signIn) return <CodeSignIn apiBase={apiBase} title="Interview panel" info={signIn} onSignedIn={load} />;
   if (error && !ctx) return wrap(<><PageHeader title="Interview panel" /><Alert type="error" message={error} /></>);
   if (!ctx) return wrap(<><Skeleton width={260} height={22} style={{ marginBottom: 12 }} /><Skeleton width="100%" height={200} radius={6} /></>);
+  if (ctx.signingOnly) return wrap(<>{closed && <Alert type="success" message={closed} />}<ReportSigning apiBase={apiBase} title="Interview panel" ctx={ctx} onSigned={setCtx} onSignOut={signOut} /></>);
 
   const role = ctx.isChair ? ', you chair this panel' : ctx.isSecretary ? ', you are the panel secretary' : '';
   if (ctx.stage === 'Setup') {
@@ -421,6 +438,7 @@ export default function InterviewPanelAccess() {
         <PageHeader title={`Interview panel - ${ctx.vacancy.jobRef} ${ctx.vacancy.title}`} subtitle={`Hi ${ctx.name}${role}. Scoring hasn't opened yet.`}
           actions={<Button variant="ghost" onClick={signOut}><LogOut size={14} /> Sign out</Button>} />
         <SetupView apiBase={apiBase} ctx={ctx} onUpdated={setCtx} />
+        <OwnHandover apiBase={apiBase} what="interview panel" withTitle />
       </>
     );
   }
@@ -507,7 +525,8 @@ export default function InterviewPanelAccess() {
             ))}
           </Card>
           {ctx.entersMarks && ctx.assessments?.length > 0 && <AssessmentMarks apiBase={apiBase} ctx={ctx} onSaved={refresh} />}
-          {ctx.canClose && <ClosePanel apiBase={apiBase} ctx={ctx} onClosed={setClosed} />}
+          {ctx.canClose && <ClosePanel apiBase={apiBase} ctx={ctx} onClosed={(text) => { setClosed(text); load(); }} />}
+          <OwnHandover apiBase={apiBase} what="interview panel" withTitle />
         </>
       )}
     </>

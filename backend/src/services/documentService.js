@@ -7,6 +7,7 @@ const { AppError } = require('../utils/errorResponse');
 const panelRules = require('./interviewPanelService');
 const stageRules = require('./selectionStageService');
 const reservePool = require('./reservePoolService');
+const signing = require('./reportSigningService');
 
 // The printed documents: each loads its record, builds the placeholder
 // values its template offers (config/documentTemplates.js), and renders it.
@@ -166,6 +167,17 @@ function scoreParts(assessments, share) {
 // oral, competency and final scores, ranked; the recommendations follow
 // the ranking: the top passes up to the number of positions are recommended
 // for appointment, the other passes for the talent pool.
+// A seat handed over (17 Dec 2026): ", handed over to B on 17 Dec 2026" on the
+// member who left and ", took over from A" on who took their place.
+function seatNotes(all) {
+  const byId = new Map((all || []).map((m) => [m.id, m]));
+  return (m) => {
+    if (m.replacedAt) return `, handed over to ${e(byId.get(m.replacedById)?.name || 'another member')} on ${longDate(m.replacedAt)}`;
+    if (m.replacesId && byId.has(m.replacesId)) return `, took over from ${e(byId.get(m.replacesId).name)}`;
+    return '';
+  };
+}
+
 async function interviewReport(vacancyId) {
   const vacancy = await prisma.vacancy.findUnique({ where: { id: vacancyId }, include: { department: { include: { directorate: true } } } });
   if (!vacancy) throw new AppError('Vacancy not found', 404);
@@ -199,7 +211,11 @@ async function interviewReport(vacancyId) {
   const appoint = passed.slice(0, vacancy.positionsRequired || 1);
   const pool = passed.slice(vacancy.positionsRequired || 1);
   const name = (r) => r.application.candidate.fullName;
-  const roleOf = (p) => (p.isChair ? 'Chairperson' : p.isSecretary ? 'Secretary' : 'Member');
+  const seatNote = seatNotes(panel.panelists);
+  const roleOf = (p) => `${p.isChair ? 'Chairperson' : p.isSecretary ? 'Secretary' : 'Member'}${seatNote(p)}`;
+  // Who scored a candidate: a panelist who handed over counts only for what they submitted.
+  const submittedBy = new Set(rounds.flatMap((r) => (r.panelScores || []).filter((s) => s.submittedAt || s.conflictAt).map((s) => s.panelistId)));
+  const sitting = panel.panelists.filter((p) => !p.replacedAt || submittedBy.has(p.id));
 
   const panelTable = '<table><thead><tr><th>#</th><th>Name</th><th>Title</th><th>Role</th></tr></thead><tbody>'
     + panel.panelists.map((p, i) => `<tr><td>${i + 1}</td><td>${e(p.name)}</td><td>${e(p.title || '')}</td><td>${roleOf(p)}</td></tr>`).join('')
@@ -213,7 +229,7 @@ async function interviewReport(vacancyId) {
   const share = panelRules.assessmentsShare(assessments);
   // A column for each panelist who scores - not the secretary (UAT, 14 Dec
   // 2026), unless they scored before then.
-  const scorers = panel.panelists.filter((p) => !p.isSecretary || rounds.some((r) => (r.panelScores || []).some((s) => s.panelistId === p.id)));
+  const scorers = sitting.filter((p) => !p.isSecretary || rounds.some((r) => (r.panelScores || []).some((s) => s.panelistId === p.id)));
   const head = ['Rank', 'Candidate', ...scorers.map((p) => e(p.name)), `Oral (average, ${100 - share}%)`, ...assessments.map((a) => `${e(a.label)} (${a.weight}%)`), 'Final score', 'Remark'];
   const totalBy = (r, p) => {
     const sc = r.panelScores.find((x) => x.panelistId === p.id);
@@ -283,9 +299,9 @@ async function interviewReport(vacancyId) {
       + '</tbody></table>'
     : '';
   const recommendations = `${meritTable}<ol>${items.map((t) => `<li>${t}</li>`).join('')}</ol>`;
-  const signatureTable = '<table><thead><tr><th>Name</th><th>Role</th><th>Signature</th><th>Date</th></tr></thead><tbody>'
-    + panel.panelists.map((p) => `<tr><td>${e(p.name)}</td><td>${roleOf(p)}</td><td>&nbsp;<br><br></td><td>&nbsp;</td></tr>`).join('')
-    + '</tbody></table>';
+  // Every panelist signs (17 Dec 2026), on their link, once the panel closes.
+  const signers = sitting.map((p) => ({ key: `interview:${p.id}`, name: p.name, role: roleOf(p) }));
+  const signatureTable = signing.signatureTable(signers);
   const invited = rounds.length;
   const venues = [...new Set(rounds.map((r) => r.location || (r.mode && r.mode !== 'In-person' ? r.mode : null)).filter(Boolean))];
 
@@ -301,7 +317,7 @@ async function interviewReport(vacancyId) {
       oralWeight: 100 - share, competencyWeight: share, finalScoreParts: scoreParts(assessments, share), passMark: panelRules.PASS_MARK,
       panelTable, criteriaTable, scoresTable, analysis: analysis.join(''), reviewNotes, recommendations, signatureTable
     }, `Oral interview report - ${vacancy.jobRef}`)),
-    vacancyId, applicationId: null, candidateIds: rounds.map((r) => r.application.candidateId)
+    vacancyId, applicationId: null, candidateIds: rounds.map((r) => r.application.candidateId), signers
   };
 }
 
@@ -341,9 +357,11 @@ async function shortlistingReport(vacancyId) {
   const roleOf = (m) => (m.isChair ? 'Chairperson' : m.isSecretary ? 'Secretary' : 'Member');
   const BAND = { Passed: 'Passed', Failed: 'Not successful', Disputed: 'Disputed', Unanimous: 'Qualified (unanimous)', Majority: 'Qualified (majority)', NotQualified: 'Not qualified' };
 
-  const members = exercise.members || [];
+  // Everyone who held a seat, those who handed over beside who took over (17 Dec 2026).
+  const members = [...(exercise.members || []), ...(exercise.formerMembers || [])];
+  const seatNote = seatNotes(members);
   const committeeTable = '<table><thead><tr><th>#</th><th>Name</th><th>Role</th></tr></thead><tbody>'
-    + members.map((m, i) => `<tr><td>${i + 1}</td><td>${e(m.name)}${m.externalReason ? ' (from outside UCAA)' : ''}</td><td>${roleOf(m)}</td></tr>`).join('')
+    + members.map((m, i) => `<tr><td>${i + 1}</td><td>${e(m.name)}${m.externalReason ? ' (from outside UCAA)' : ''}</td><td>${roleOf(m)}${seatNote(m)}</td></tr>`).join('')
     + '</tbody></table>';
   const criteriaTable = `<table><thead><tr><th>#</th><th>Criterion</th><th>Type</th>${v2 ? '<th>Points</th>' : '<th>Weight</th>'}</tr></thead><tbody>`
     + criteria.map((c, i) => `<tr><td>C${i + 1}</td><td>${e(c.label)}</td><td>${c.kind}</td><td>${v2 ? fmt(points[c.id]) : e(c.weight)}</td></tr>`).join('')
@@ -379,6 +397,9 @@ async function shortlistingReport(vacancyId) {
   const notes = [
     ...(changes || []).map((h) => `${e(h.memberName)} changed their rating of ${e(nameOf.get(h.assignment.applicationId) || 'an applicant')} on "${e(criterionLabel.get(h.criterionId) || h.criterionId)}" `
       + `from ${h.fromValue === 2 ? 'Met' : 'Not met'} to ${h.toValue === 2 ? 'Met' : 'Not met'}: ${e(h.reason)}`),
+    // Rulings withdrawn at the joint review (16 Dec 2026) stay on the record.
+    ...(Array.isArray(exercise.withdrawnRulings) ? exercise.withdrawnRulings : []).map((w) => `${e(w.by)} ruled "${e(criterionLabel.get(w.criterionId) || w.criterionId)}" `
+      + `${w.outcome === 'Met' ? 'met' : 'not met'} for ${e(nameOf.get(w.applicationId) || 'an applicant')} (${e(w.reason)}); ${e(w.withdrawnBy)} withdrew that ruling: ${e(w.withdrawnReason)}`),
     ...decisions.map((d) => `The chair (${e(d.decidedByName)}) ruled "${e(criterionLabel.get(d.criterionId) || d.criterionId)}" ${d.outcome === 'Met' ? 'met' : 'not met'} for `
       + `${e(nameOf.get(d.applicationId) || 'an applicant')}: ${e(d.reason)}`)
   ];
@@ -394,9 +415,10 @@ async function shortlistingReport(vacancyId) {
       + `${proposedList.map((a) => `${e(a.name)} (rank ${a.rank})`).join(', ')}.`]
     : [`That the position of ${e(vacancy.title)} be re-advertised, as no applicant passed.`];
   const recommendations = `<ol>${recs.map((t) => `<li>${t}</li>`).join('')}</ol>`;
-  const signatureTable = '<table><thead><tr><th>Name</th><th>Role</th><th>Signature</th><th>Date</th></tr></thead><tbody>'
-    + members.map((m) => `<tr><td>${e(m.name)}</td><td>${roleOf(m)}</td><td>&nbsp;<br><br></td><td>&nbsp;</td></tr>`).join('')
-    + '</tbody></table>';
+  // Every member signs (17 Dec 2026), on their link, once the exercise closes.
+  // A member who handed over signs only when their ratings counted.
+  const signers = members.filter((m) => !m.replacedAt || m.submittedAt).map((m) => ({ key: `committee:${m.id}`, name: m.name, role: roleOf(m) }));
+  const signatureTable = signing.signatureTable(signers);
 
   return {
     ...(await templates.render('shortlistingReport', {
@@ -409,7 +431,7 @@ async function shortlistingReport(vacancyId) {
       passMark: committee.PASS_MARK, essentialShare: committee.ESSENTIAL_SHARE, desirableShare: committee.DESIRABLE_SHARE,
       committeeTable, criteriaTable, resultsTable, criteriaMatrix, analysis: analysis.join(''), reviewNotes, recommendations, signatureTable
     }, `Shortlisting report - ${vacancy.jobRef}`)),
-    vacancyId, applicationId: null, candidateIds: []
+    vacancyId, applicationId: null, candidateIds: [], signers
   };
 }
 
@@ -418,7 +440,11 @@ async function shortlistingReport(vacancyId) {
 async function stageReport(stageId) {
   const stage = await prisma.selectionStage.findUnique({
     where: { id: Number(stageId) },
-    include: { results: { include: { application: { select: { candidateId: true, candidate: { select: { fullName: true } } } } } } }
+    include: {
+      results: { include: { application: { select: { candidateId: true, candidate: { select: { fullName: true } } } } } },
+      assessors: { orderBy: { id: 'asc' } },
+      marks: { where: { submittedAt: { not: null } }, select: { assessorId: true } }
+    }
   });
   if (!stage) throw new AppError('Stage not found', 404);
   if (!['Closed', 'Decided'].includes(stage.status)) throw new AppError('The report is ready once the stage has closed', 422);
@@ -439,15 +465,24 @@ async function stageReport(stageId) {
       ...(rows.length > passed.length ? [`That the other ${rows.length - passed.length} candidate(s) do not go further in this recruitment.`] : [])]
     : [`That no candidate goes on to ${onward}, as none passed the ${e(stage.name)}; the position of ${e(vacancy.title)} be re-advertised.`];
   const attended = rows.filter((r) => !r.absent).length;
+  // A stage recorded by assessors is signed by each of them (17 Dec 2026);
+  // one recorded by HR rests on the signed result sheets.
+  // An assessor who handed over signs for what they submitted (17 Dec 2026).
+  const marked = new Set((stage.marks || []).map((m) => m.assessorId));
+  const stageNote = seatNotes(stage.assessors || []);
+  const signers = stage.recordedBy === 'Panel'
+    ? (stage.assessors || []).filter((a) => !a.replacedAt || marked.has(a.id)).map((a) => ({ key: `stage:${a.id}`, name: a.name, role: `Assessor${stageNote(a)}` }))
+    : [];
+  const signatureTable = signers.length ? `<p><strong>Signatures of the assessors</strong></p>${signing.signatureTable(signers)}` : '';
   return {
     ...(await templates.render('stageReport', {
       date: longDate(new Date()), jobTitle: vacancy.title, jobRef: vacancy.jobRef, department: vacancy.department?.name,
       stageName: stage.name, stageDate: stage.scheduledAt ? longDate(stage.scheduledAt) : 'the date set', venue: stage.venue || 'UCAA',
       recordedBy: stage.recordedBy === 'Panel' ? 'a panel of assessors (the average of their marks)' : 'HR, from the signed result sheet',
       rule: stageRules.ruleText(stage), invited: rows.length, attended, passed: passed.length, nextStep: onward,
-      resultsTable, recommendations: `<ol>${items.map((t) => `<li>${t}</li>`).join('')}</ol>`
+      resultsTable, recommendations: `<ol>${items.map((t) => `<li>${t}</li>`).join('')}</ol>`, signatureTable
     }, `${stage.name} report - ${vacancy.jobRef}`)),
-    vacancyId: stage.vacancyId, applicationId: null, candidateIds: rows.map((r) => r.application.candidateId)
+    vacancyId: stage.vacancyId, applicationId: null, candidateIds: rows.map((r) => r.application.candidateId), signers
   };
 }
 

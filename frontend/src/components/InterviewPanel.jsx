@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ClipboardList, Crown, PenLine, Trash2, Plus, Send, Link2, ShieldCheck, Undo2, Lock, Printer, FileText } from 'lucide-react';
+import { ClipboardList, Crown, PenLine, Trash2, Plus, Send, Link2, ShieldCheck, Undo2, Lock, FileText } from 'lucide-react';
 import staffClient from '../models/staffApiClient';
 import { useDashboardEvents } from '../models/dashboardSocket';
 import Card from './Card';
@@ -13,8 +13,10 @@ import { useConfirm } from './ConfirmDialog';
 import { useReportError } from './ErrorDialog';
 import { AddMemberForm } from './ShortlistCommittee';
 import { inputStyle, sectionLabel, hintText, chipStyle } from './interviews/formStyles';
-import { printFromApi } from '../utils/printDocument';
+import { ReportButton } from './ReportViewer';
 import SheetLock from './SheetLock';
+import SheetSection from './SheetSection';
+import SeatHandovers from './SeatHandovers';
 import {
   sheetTotal, overTotalAt, formatScore, finalScore, finalScoreLine, assessmentsProblem, TOTAL_MARKS, MAX_COMPETENCY_WEIGHT, MAX_ASSESSMENTS
 } from '../utils/interviewPanel';
@@ -133,6 +135,7 @@ function Panelists({ panel, editable, canManage, busy, onAdd, onRemove, onChair,
             {p.isSecretary && <span style={{ ...hintText, color: 'var(--color-primary)' }}><PenLine size={12} /> secretary</span>}
             <span style={{ display: 'block', ...hintText }}>{[p.title, p.email].filter(Boolean).join(' · ')}</span>
             {p.externalReason && <span style={{ display: 'block', ...hintText }}><strong>From outside UCAA:</strong> {p.externalReason}</span>}
+            {p.tookOverFrom && <span style={{ display: 'block', ...hintText }}>Took over from {p.tookOverFrom}</span>}
           </span>
           {panel.status !== 'Setup' && (!p.isSecretary || p.scored > 0) && <span style={hintText}>{p.scored} scored</span>}
           {canManage && panel.status !== 'Closed' && !p.isChair && (panel.status === 'Setup' || !p.isSecretary) && <button type="button" style={chipStyle(false)} onClick={() => onChair(p)} disabled={busy}><Crown size={12} /> Make chair</button>}
@@ -293,10 +296,6 @@ function ResultsTable({ panel, base, canRecord, onSaved, reportError }) {
 function ExcoReport({ panel, base, vacancyId, canRecord, onChanged, reportError }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const print = async () => {
-    const problem = await printFromApi(staffClient, `/api/documents/vacancies/${vacancyId}/interview-report`);
-    if (problem) setError(problem);
-  };
   // Who the panel passed, in its order - what EXCO may strike off or reorder.
   const passed = panel.rounds
     .filter((r) => r.recommendation === 'Shortlist' && r.applicationStatus === 'Interviewed')
@@ -319,7 +318,7 @@ function ExcoReport({ panel, base, vacancyId, canRecord, onChanged, reportError 
     <div style={{ marginTop: 16, paddingTop: 12, borderTop: '1px solid var(--color-border)' }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
         <strong>Oral interview report</strong>
-        <Button variant="secondary" onClick={print}><Printer size={14} /> Print the report</Button>
+        <ReportButton url={`/api/documents/vacancies/${vacancyId}/interview-report`} title="Oral interview report">Open the report</ReportButton>
       </div>
       <Alert type="error" message={error} />
       {panel.excoDocumentUrl ? (
@@ -332,11 +331,11 @@ function ExcoReport({ panel, base, vacancyId, canRecord, onChanged, reportError 
         </p>
       ) : canRecord ? (
         <>
-          <p style={{ ...hintText, fontSize: 13 }}>Print the report for the panel to sign and EXCO to decide on, then record EXCO&apos;s decision with the signed minute. The merit list waits for its approval.</p>
+          <p style={{ ...hintText, fontSize: 13 }}>The panel signs the report on their links once the panel closes. Send EXCO the final report (the Word copy, signed outside the system), then record EXCO&apos;s decision with that report and, when you have it, the EXCO minute. The merit list waits for its approval.</p>
           <ExcoDecisionForm report="Interview" candidates={passed} allowReorder nextSteps={['ReopenPanel', 'EndRecruitment']} onSubmit={record} busy={busy} />
         </>
       ) : <p style={hintText}>An HR officer records EXCO&apos;s decision on the report.</p>}
-      <ExcoDecisionHistory decisions={panel.excoDecisions} />
+      <ExcoDecisionHistory decisions={panel.excoDecisions} canAttach={canRecord} onChanged={onChanged} />
     </div>
   );
 }
@@ -402,7 +401,7 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged, onPanel 
               </p>
             )}
           </div>
-          {canEdit && data.excoShortlistDecided && <Button onClick={() => run(() => staffClient.post(base), 'Interview panel set up - check the score sheet and add the panelists.')} loading={busy}><ClipboardList size={16} /> Set up interview panel</Button>}
+          {canEdit && data.excoShortlistDecided && <Button onClick={() => run(() => staffClient.post(base), 'Interview panel set up - add the panelists and submit the panel to the DHRA.')} loading={busy}><ClipboardList size={16} /> Set up interview panel</Button>}
         </div>
         <Alert type="error" message={error} />
       </Card>
@@ -431,7 +430,7 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged, onPanel 
     try {
       const res = await staffClient.post(`${base}/close`, { force });
       setData(res.data);
-      setMessage('The panel has closed and the results are on the interviews. Print the report for EXCO.');
+      setMessage('The panel has closed and the results are on the interviews. The report has gone to the panel to sign; open it for EXCO.');
       onChanged?.();
     } catch (err) {
       if (err.response?.data?.code === 'SCORES_NOT_SUBMITTED') {
@@ -444,6 +443,17 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged, onPanel 
       setBusy(false);
     }
   };
+  const sheetSection = (
+    <SheetSection noun="score sheet" who="panel" lockedAt={panel.sheetLockedAt} lockedBy={panel.sheetLockedBy} canTakeOver={canEdit && setup}>
+      <SheetEditor criteria={panel.criteria} assessments={panel.assessments} editable={canEdit && setup && !panel.sheetLockedAt} busy={busy}
+        onSave={(criteria, assessments) => run(() => staffClient.patch(base, { criteria, assessments }), 'Score sheet saved.')} />
+      {setup && (
+        <SheetLock lockedAt={panel.sheetLockedAt} lockedBy={panel.sheetLockedBy} noun="score sheet" busy={busy}
+          onLock={canEdit ? () => run(() => staffClient.post(`${base}/sheet/lock`), 'Score sheet locked.') : null}
+          onUnlock={canEdit ? () => run(() => staffClient.delete(`${base}/sheet/lock`), 'Score sheet unlocked - it can be changed again.') : null} />
+      )}
+    </SheetSection>
+  );
   const b = panel.blockers;
   const blockers = b ? [
     b.notScored.length && `Not scored yet: ${b.notScored.join(', ')} - or mark the interview as a no-show, or cancel it.`,
@@ -467,17 +477,17 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged, onPanel 
         <Alert type="warning" message={<>Couldn&apos;t email {links.map((l) => l.name).join(', ')}. Share {links.length === 1 ? 'this link' : 'these links'} another way:{links.map((l) => <span key={l.name} style={{ display: 'block', wordBreak: 'break-all' }}>{l.name}: {l.url}</span>)}</>} />
       )}
 
-      <SheetEditor criteria={panel.criteria} assessments={panel.assessments} editable={canEdit && setup && !panel.sheetLockedAt} busy={busy}
-        onSave={(criteria, assessments) => run(() => staffClient.patch(base, { criteria, assessments }), 'Score sheet saved.')} />
-      {setup && (
-        <SheetLock lockedAt={panel.sheetLockedAt} lockedBy={panel.sheetLockedBy} noun="score sheet" busy={busy}
-          onLock={canEdit ? () => run(() => staffClient.post(`${base}/sheet/lock`), 'Score sheet locked.') : null}
-          onUnlock={canEdit ? () => run(() => staffClient.delete(`${base}/sheet/lock`), 'Score sheet unlocked - it can be changed again.') : null} />
-      )}
+      {/* 16 Dec 2026: the panelists and the DHRA's approval first; the score
+          sheet is the panel's to prepare, folded below for HR to step in. */}
       <Panelists panel={panel} editable={editable} canManage={setup ? editable : canEdit} busy={busy} internalDomains={data.internalDomains}
         onAdd={addPanelist} onRemove={removePanelist} onReissue={reissue}
         onChair={(p) => run(() => staffClient.patch(`${base}/panelists/${p.id}`, { isChair: true }), `${p.name} now chairs the panel.`)}
         onSecretary={(p, on) => run(() => staffClient.patch(`${base}/panelists/${p.id}`, { isSecretary: on }), on ? `${p.name} is now the panel secretary.` : `${p.name} is no longer the secretary.`)} />
+      <SeatHandovers kind="Interview" noun="panelist" seats={panel.panelists} former={panel.formerPanelists} handovers={panel.handovers}
+        staffRole={staffRole} internalDomains={data.internalDomains} open={panel.nominationStatus === 'Approved' && panel.status !== 'Closed'}
+        onChanged={() => { load(); onChanged?.(); }} />
+
+      {!setup && sheetSection}
 
       {setup && (
         <>
@@ -493,6 +503,7 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged, onPanel 
               }
             }}
             onReturn={() => setReturning(true)} />
+          {sheetSection}
           {canEdit && panel.nominationStatus === 'Approved' && (
             <>
               <p style={{ ...hintText, marginTop: 0 }}>The chair opens scoring from their link once the score sheet is locked; you can open it here too.</p>

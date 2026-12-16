@@ -433,15 +433,18 @@ describe('a member\'s link', () => {
     expect(prisma.shortlistMember.updateMany).not.toHaveBeenCalled();
   });
 
+  // Rulings come once the chair has ended the discussion (16 Dec 2026).
+  const RULING = { status: 'Moderation', rulingStartedAt: new Date(), rulingStartedBy: 'Chair Person' };
+
   test('only the chair rules on disputes', async () => {
-    prisma.shortlistMember.findUnique.mockResolvedValue(member({ exercise: { ...member().exercise, status: 'Moderation' } }));
+    prisma.shortlistMember.findUnique.mockResolvedValue(member({ exercise: { ...member().exercise, ...RULING } }));
     const res = mockRes();
     await panel.decide({ params: { token: 't2' }, body: { applicationId: 100, criterionId: 'e1e1e1', outcome: 'Met', reason: 'Agreed at the meeting' } }, res);
     expect(res.status).toHaveBeenCalledWith(403);
   });
 
   test('the chair rules on a disputed item', async () => {
-    prisma.shortlistMember.findUnique.mockResolvedValue({ ...member({ exercise: { ...member().exercise, status: 'Moderation' } }), ...MEMBERS[0], exercise: { ...member().exercise, status: 'Moderation' } });
+    prisma.shortlistMember.findUnique.mockResolvedValue({ ...MEMBERS[0], exercise: { ...member().exercise, ...RULING } });
     prisma.shortlistAssignment.findMany.mockResolvedValue(assignmentsFor({ 100: [[2, 3], [1, 3], [0, 3]] }));
     prisma.application.findMany.mockResolvedValue(appsFor([100]));
     const res = mockRes();
@@ -452,7 +455,7 @@ describe('a member\'s link', () => {
   });
 
   describe('when the chair stood down from an applicant', () => {
-    const moderation = (overrides = {}) => ({ ...exercise({ status: 'Moderation', ...overrides }), vacancy: { id: 3, jobRef: 'UCAA/1', title: 'ATC', positionsRequired: 1 } });
+    const moderation = (overrides = {}) => ({ ...exercise({ ...RULING, ...overrides }), vacancy: { id: 3, jobRef: 'UCAA/1', title: 'ATC', positionsRequired: 1 } });
     beforeEach(() => {
       // Chair (1) conflicted on 100; members 2 and 3 split on the essential.
       prisma.shortlistAssignment.findMany.mockResolvedValue(assignmentsFor({ 100: [[2, 3], [2, 3], [0, 3]] })
@@ -574,7 +577,7 @@ describe('UAT, 3 Dec 2026: what members see, the secretary and the deadlines', (
 
     test('is named like the chair - one at a time, audited', async () => {
       await call(2, { isSecretary: true });
-      expect(prisma.shortlistMember.updateMany).toHaveBeenCalledWith({ where: { exerciseId: 7, isSecretary: true }, data: { isSecretary: false } });
+      expect(prisma.shortlistMember.updateMany).toHaveBeenCalledWith({ where: { exerciseId: 7, isSecretary: true, replacedAt: null }, data: { isSecretary: false } });
       expect(prisma.shortlistMember.update).toHaveBeenCalledWith({ where: { id: 2 }, data: { isSecretary: true } });
       expect(prisma.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'Shortlisting committee secretary named' }) });
     });
@@ -669,6 +672,121 @@ describe('scoring 2 at the joint review', () => {
     res = mockRes();
     await panel.saveRatings({ params: { token: 't2', applicationId: '100' }, body: { ratings: [{ criterionId: 'd1d1d1', value: 0 }] } }, res);
     expect(prisma.shortlistRating.upsert).toHaveBeenCalledTimes(1);
+  });
+
+  describe('16 Dec 2026: a discussion, then the chair\'s rulings', () => {
+    const rule = async (token = 't1') => {
+      const res = mockRes();
+      await panel.decide({ params: { token }, body: { applicationId: 100, criterionId: 'e1e1e1', outcome: 'Met', reason: 'Degree confirmed from transcript' } }, res);
+      return res;
+    };
+    const call = async (fn, token = 't1', body = {}) => {
+      const res = mockRes();
+      await panel[fn]({ params: { token }, body }, res);
+      return res;
+    };
+
+    test('nobody rules while the discussion is open', async () => {
+      asMember(0);
+      const res = await rule();
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect(res.json.mock.calls[0][0].code).toBe('DISCUSSION_OPEN');
+      expect(prisma.shortlistDecision.upsert).not.toHaveBeenCalled();
+    });
+
+    test('the chair sees what is waiting: their own vote to review and the discussion to end', async () => {
+      asMember(0);
+      prisma.shortlistAssignment.findMany.mockResolvedValueOnce([{ applicationId: 100, calibration: false, conflictAt: null, ratings: [], application: { id: 100, candidate: { fullName: 'Candidate 100' } } }]);
+      const res = await call('view');
+      const body = res.json.mock.calls[0][0];
+      expect(body.review).toMatchObject({ phase: 'discussion', stillSplit: 1, canEndDiscussion: true, canReopenDiscussion: false });
+      expect(body.pending.map((p) => p.key)).toEqual(['review', 'endDiscussion']);
+      // The chair is not told to wait for the chair.
+      expect(body.pending[0].text).toMatch(/before you end the discussion/);
+      expect(body.disputes[0].items[0]).toMatchObject({ canRevise: true });
+    });
+
+    test('only the chair ends the discussion; every other member is emailed; votes then stay as they are', async () => {
+      asMember(1);
+      expect((await call('endDiscussion', 't2')).status).toHaveBeenCalledWith(403);
+      asMember(0);
+      const res = await call('endDiscussion');
+      expect(res.status).not.toHaveBeenCalled();
+      expect(prisma.shortlistExercise.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: { id: 7, status: 'Moderation', rulingStartedAt: null }, data: expect.objectContaining({ rulingStartedBy: 'Chair Person' })
+      }));
+      expect(sendMail.mock.calls.map(([m]) => m.to).sort()).toEqual(['three@example.test', 'two@example.test']);
+      expect(sendMail.mock.calls[0][0].html).toMatch(/ended the committee's discussion/);
+
+      asMember(2, { rulingStartedAt: new Date() });
+      const late = await revise({ criterionId: 'e1e1e1', value: 2, reason: 'The transcript shows the degree after all' });
+      expect(late.status).toHaveBeenCalledWith(409);
+      expect(late.json.mock.calls[0][0].code).toBe('DISCUSSION_ENDED');
+    });
+
+    test('after the discussion the chair rules once; a second ruling needs the first withdrawn', async () => {
+      asMember(0, { rulingStartedAt: new Date() });
+      expect((await rule()).status).not.toHaveBeenCalled();
+      expect(prisma.shortlistDecision.upsert).toHaveBeenCalled();
+      asMember(0, { rulingStartedAt: new Date(), decisions: [{ id: 9, applicationId: 100, criterionId: 'e1e1e1', outcome: 'Met', reason: 'x', decidedByName: 'Chair Person' }] });
+      const again = await rule();
+      expect(again.status).toHaveBeenCalledWith(409);
+      expect(again.json.mock.calls[0][0].code).toBe('ALREADY_RULED');
+    });
+
+    test('withdrawing a ruling keeps it on record, splits the item again and reopens the discussion for everyone', async () => {
+      const decision = { id: 9, applicationId: 100, criterionId: 'e1e1e1', outcome: 'Met', reason: 'Degree confirmed', decidedByName: 'Chair Person', decidedAt: new Date('2026-12-16T07:00:00Z') };
+      asMember(0, { rulingStartedAt: new Date(), decisions: [decision] });
+      expect((await call('withdrawRuling', 't1', { applicationId: 100, criterionId: 'e1e1e1', reason: 'short' })).status).toHaveBeenCalledWith(400);
+      asMember(1, { rulingStartedAt: new Date(), decisions: [decision] });
+      expect((await call('withdrawRuling', 't2', { applicationId: 100, criterionId: 'e1e1e1', reason: 'Ruled on the wrong criterion' })).status).toHaveBeenCalledWith(403);
+
+      prisma.shortlistDecision.deleteMany.mockResolvedValue({ count: 1 });
+      asMember(0, { rulingStartedAt: new Date(), decisions: [decision] });
+      const res = await call('withdrawRuling', 't1', { applicationId: 100, criterionId: 'e1e1e1', reason: 'Ruled on the wrong criterion.' });
+      expect(res.status).not.toHaveBeenCalled();
+      expect(prisma.shortlistDecision.deleteMany).toHaveBeenCalledWith({ where: { id: 9 } });
+      expect(prisma.shortlistExercise.update).toHaveBeenCalledWith({
+        where: { id: 7 },
+        data: expect.objectContaining({
+          rulingStartedAt: null,
+          withdrawnRulings: [expect.objectContaining({ outcome: 'Met', by: 'Chair Person', withdrawnBy: 'Chair Person', withdrawnReason: 'Ruled on the wrong criterion.' })]
+        })
+      });
+      expect(sendMail.mock.calls.map(([m]) => m.to).sort()).toEqual(['three@example.test', 'two@example.test']);
+      expect(sendMail.mock.calls[0][0].html).toMatch(/open again.*withdrew the ruling/s);
+      // A reason ending in a full stop doesn't get a second one.
+      expect(sendMail.mock.calls[0][0].html).toMatch(/wrong criterion\. You can change/);
+      expect(sendMail.mock.calls[0][0].html).not.toMatch(/criterion\.\./);
+    });
+
+    test('a vote changed at the review is shown with the reason for the change, not the comment on the vote it replaced', async () => {
+      const votes = assignmentsFor({ 100: [[2, 3], [2, 3], [2, 3]] });
+      votes[2].ratings[0].comment = 'No relevant degree on file';
+      prisma.shortlistAssignment.findMany.mockResolvedValue(votes);
+      prisma.shortlistRatingChange.findMany.mockResolvedValue([{
+        assignmentId: 1002, criterionId: 'e1e1e1', fromValue: 0, toValue: 2, reason: 'Transcript checked', memberName: 'Member Three',
+        changedAt: new Date('2026-12-16T09:00:00Z'), assignment: { applicationId: 100, memberId: 3 }
+      }]);
+      asMember(1);
+      prisma.shortlistAssignment.findMany.mockResolvedValueOnce([{ applicationId: 100, calibration: false, conflictAt: null, ratings: [], application: { id: 100, candidate: { fullName: 'Candidate 100' } } }]);
+      const res = await call('view', 't2');
+      const [item] = res.json.mock.calls[0][0].disputes[0].items;
+      expect(item.ratings.find((r) => r.name === 'Member Three')).toEqual({ name: 'Member Three', value: 2, comment: 'Transcript checked' });
+    });
+
+    test('a member with nothing to change is told nothing is waiting; the secretary is told to close once all is settled', async () => {
+      prisma.shortlistAssignment.findMany.mockResolvedValue(assignmentsFor({ 100: [[2, 3], [2, 3], [2, 3]] }));
+      asMember(1);
+      prisma.shortlistAssignment.findMany.mockResolvedValueOnce([]);
+      const res = await call('view', 't2');
+      expect(res.json.mock.calls[0][0].pending).toEqual([]);
+      const secretary = { id: 4, name: 'Sec Retary', email: 'sec@example.test', isChair: false, isSecretary: true, token: 't4', submittedAt: null };
+      prisma.shortlistMember.findUnique.mockResolvedValue({ ...secretary, exercise: { ...moderation(), members: [...MEMBERS, secretary] } });
+      prisma.shortlistAssignment.findMany.mockResolvedValueOnce([]);
+      const sec = await call('view', 't4');
+      expect(sec.json.mock.calls[0][0].pending.map((p) => p.key)).toEqual(['close']);
+    });
   });
 });
 

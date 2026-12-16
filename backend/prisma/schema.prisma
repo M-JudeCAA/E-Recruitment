@@ -1223,6 +1223,15 @@ model ShortlistExercise {
   // sheetLockedBy is who locked it, by name (a member has no account).
   sheetLockedAt           DateTime?
   sheetLockedBy           String?                   @db.VarChar(191)
+  // The joint review in two phases (16 Dec 2026, scoring 2): a discussion in
+  // which members - the chair included - may change their votes, then the
+  // chair's rulings once the chair ends it (rulingStartedAt; by name).
+  // Withdrawing a ruling reopens the discussion. Rulings the chair withdrew:
+  // [{ applicationId, criterionId, outcome, reason, by, decidedAt,
+  //    withdrawnReason, withdrawnBy, withdrawnAt }] - kept for the report.
+  rulingStartedAt         DateTime?
+  rulingStartedBy         String?                   @db.VarChar(191)
+  withdrawnRulings        Json?
   createdById             Int
   createdAt               DateTime                  @default(now())
   ratingOpenedAt          DateTime?
@@ -1263,6 +1272,15 @@ model ShortlistMember {
   codeSentAt     DateTime?
   verifiedAt     DateTime?
   submittedAt    DateTime?
+  // Last daily reminder of what is waiting for them (16 Dec 2026,
+  // scripts/sendCommitteeReminders.js) - at most one a day.
+  remindedAt     DateTime?
+  // Handed over to a substitute (17 Dec 2026, services/seatHandoverService.js):
+  // the row stays, with its submitted work, but no longer holds the seat -
+  // replacedById is the substitute's row, replacesId the row a substitute took over from.
+  replacedAt     DateTime?
+  replacedById   Int?
+  replacesId     Int?
   createdAt      DateTime              @default(now())
   assignments    ShortlistAssignment[]
 
@@ -1526,6 +1544,12 @@ model InterviewPanelist {
   codeAttempts   Int              @default(0)
   codeSentAt     DateTime?
   verifiedAt     DateTime?
+  // Handed over to a substitute (17 Dec 2026, services/seatHandoverService.js):
+  // the row stays, with its submitted work, but no longer holds the seat -
+  // replacedById is the substitute's row, replacesId the row a substitute took over from.
+  replacedAt     DateTime?
+  replacedById   Int?
+  replacesId     Int?
   createdAt      DateTime         @default(now())
   scores         InterviewScore[]
 
@@ -1806,6 +1830,11 @@ enum SlaTaskType {
   // The same for a vacancy's interview panel (interviewPanelController).
   InterviewPanelSubmitted
   InterviewPanelDecided
+  // A committee member, interview panelist or stage assessor handing over
+  // their seat (17 Dec 2026): to the Principal HR Officers and above who
+  // approve it, and the answer back to the HR officer who asked.
+  SeatHandoverRequested
+  SeatHandoverDecided
   // A vacancy's reserve list has lapsed (scripts/expireReservePool.js), to
   // the Principal HR Officers. In-app only.
   ReserveListLapsed
@@ -2327,6 +2356,88 @@ enum ExcoDecisionOutcome {
 // candidateName, panelRank, excoRank }], reorderReason }. nextStep, after a
 // rejection: ReviseShortlist | EndRecruitment (shortlisting), ReopenPanel |
 // EndRecruitment (interview). The signed minute is the evidence.
+// The report the system writes when a shortlisting exercise, interview panel
+// or cut-off stage closes (17 Dec 2026), frozen as it stood (html, hash) so
+// the members' electronic signatures belong to a fixed text. Each close makes
+// a new version; a reopened exercise's earlier report is kept, superseded.
+// signers: [{ key, name, role }] as at the close - key "<scope>:<member id>"
+// (committee / interview / stage). The Word copy is this html with the
+// signature cells blank, for signing by hand outside the system.
+model ExerciseReport {
+  id           Int               @id @default(autoincrement())
+  vacancyId    Int
+  kind         ExcoReport
+  sourceId     Int // ShortlistExercise / InterviewPanel / SelectionStage id
+  version      Int
+  title        String            @db.VarChar(191)
+  html         String            @db.LongText
+  hash         String            @db.VarChar(64)
+  signers      Json
+  frozenAt     DateTime          @default(now())
+  supersededAt DateTime?
+  remindedOn   String?           @db.VarChar(10) // the APP_TIMEZONE day signers were last reminded
+  signatures   ReportSignature[]
+
+  @@unique([kind, sourceId, version])
+  @@index([vacancyId])
+}
+
+// A member of a shortlisting committee, an interview panel or a cut-off
+// stage's assessors handing over their seat to a substitute (17 Dec 2026,
+// services/seatHandoverService.js) - asked by the member on their link or
+// by HR, approved by a Principal HR Officer or above (at once when one asks
+// with "Approve now"). Permanent for the exercise: on approval the
+// substitute gets a new row (fromId's replacedById, toId), the submitted
+// work stays counted under the original, and what was unfinished moves to
+// the substitute. kind as ExerciseReport (Shortlisting = the committee).
+model SeatHandover {
+  id             Int                @id @default(autoincrement())
+  vacancyId      Int
+  kind           ExcoReport
+  sourceId       Int // ShortlistExercise / InterviewPanel / SelectionStage id
+  fromId         Int // the member, panelist or assessor handing over
+  fromName       String             @db.VarChar(191)
+  toId           Int? // the substitute's row, once approved
+  name           String             @db.VarChar(191)
+  email          String             @db.VarChar(191)
+  title          String?            @db.VarChar(191) // an interview panelist's job title
+  externalReason String?            @db.Text
+  reason         String             @db.Text
+  requestedVia   String             @db.VarChar(10) // Link (the member) / HR
+  requestedById  Int? // the staff member, when HR asked
+  status         SeatHandoverStatus @default(Pending)
+  decidedById    Int?
+  decidedAt      DateTime?
+  decisionReason String?            @db.Text
+  createdAt      DateTime           @default(now())
+
+  @@index([vacancyId])
+  @@index([kind, sourceId, status])
+}
+
+enum SeatHandoverStatus {
+  Pending
+  Approved
+  Rejected
+  Withdrawn
+}
+
+// A member's electronic signature on a frozen report: they pressed Sign on
+// their link after its two-step sign-in (method: Microsoft / emailed code).
+model ReportSignature {
+  id        Int            @id @default(autoincrement())
+  reportId  Int
+  report    ExerciseReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  signerKey String         @db.VarChar(40)
+  name      String         @db.VarChar(191)
+  role      String         @db.VarChar(60)
+  method    String         @db.VarChar(40)
+  ipAddress String?        @db.VarChar(64)
+  signedAt  DateTime       @default(now())
+
+  @@unique([reportId, signerKey])
+}
+
 model ExcoDecision {
   id                      Int                 @id @default(autoincrement())
   vacancyId               Int
@@ -2338,9 +2449,18 @@ model ExcoDecision {
   comments                String?             @db.Text
   changes                 Json?
   nextStep                String?             @db.VarChar(40)
-  documentUrl             String
-  documentName            String
-  documentHash            String              @db.VarChar(64)
+  // EXCO's minute (17 Dec 2026): optional when the decision is recorded, but
+  // the vacancy can't close until every decision has one. Decisions recorded
+  // before held one signed copy here, shown as their minute.
+  documentUrl             String?
+  documentName            String?
+  documentHash            String?             @db.VarChar(64)
+  minuteAddedAt           DateTime?
+  minuteAddedById         Int?
+  // The final report HR sent to EXCO (required since 17 Dec 2026).
+  reportUrl               String?
+  reportName              String?
+  reportHash              String?             @db.VarChar(64)
   excoShortlistApprovalId Int?
   stageId                 Int? // report Stage: which cut-off stage
   recordedById            Int
@@ -2382,21 +2502,21 @@ enum SelectionStageRule {
 }
 
 model SelectionStage {
-  id           Int                     @id @default(autoincrement())
+  id           Int                      @id @default(autoincrement())
   vacancyId    Int
-  vacancy      Vacancy                 @relation(fields: [vacancyId], references: [id])
+  vacancy      Vacancy                  @relation(fields: [vacancyId], references: [id])
   position     Int
-  name         String                  @db.VarChar(120)
-  kind         SelectionStageKind      @default(Scored)
-  recordedBy   SelectionStageRecorder  @default(HR)
+  name         String                   @db.VarChar(120)
+  kind         SelectionStageKind       @default(Scored)
+  recordedBy   SelectionStageRecorder   @default(HR)
   rule         SelectionStageRule?
   passMark     Int?
   topN         Int?
-  status       SelectionStageStatus    @default(Setup)
+  status       SelectionStageStatus     @default(Setup)
   // The invitation candidates get.
   scheduledAt  DateTime?
-  venue        String?                 @db.VarChar(191)
-  instructions String?                 @db.Text
+  venue        String?                  @db.VarChar(191)
+  instructions String?                  @db.Text
   invitedAt    DateTime?
   invitedById  Int?
   closedAt     DateTime?
@@ -2404,10 +2524,10 @@ model SelectionStage {
   decidedAt    DateTime?
   // EXCO sent the report back for the results to be looked at again.
   reopenedAt   DateTime?
-  reopenReason String?                 @db.Text
+  reopenReason String?                  @db.Text
   createdById  Int
-  createdAt    DateTime                @default(now())
-  updatedAt    DateTime                @default(now()) @updatedAt
+  createdAt    DateTime                 @default(now())
+  updatedAt    DateTime                 @default(now()) @updatedAt
   assessors    SelectionStageAssessor[]
   results      SelectionStageResult[]
   marks        SelectionStageMark[]
@@ -2429,6 +2549,12 @@ model SelectionStageAssessor {
   codeAttempts  Int                  @default(0)
   codeSentAt    DateTime?
   verifiedAt    DateTime?
+  // Handed over to a substitute (17 Dec 2026, services/seatHandoverService.js):
+  // the row stays, with its submitted work, but no longer holds the seat -
+  // replacedById is the substitute's row, replacesId the row a substitute took over from.
+  replacedAt    DateTime?
+  replacedById  Int?
+  replacesId    Int?
   createdAt     DateTime             @default(now())
   marks         SelectionStageMark[]
 

@@ -1,9 +1,11 @@
 const prisma = require('../config/db');
+const signing = require('../services/reportSigningService');
 const rules = require('../services/selectionStageService');
 const verification = require('../services/committeeVerificationService');
 const accessLog = require('../services/accessLogService');
 const { sendMail } = require('../utils/mailer');
-const { escapeHtml } = require('../utils/interviewFormat');
+const { escapeHtml, formatDay, localDay } = require('../utils/interviewFormat');
+const showDate = (d) => formatDay(localDay(d));
 const { verifyIdToken, EntraAuthError } = require('../services/entraAuthService');
 const { internalFrontendUrl } = require('../config/frontendUrl');
 const { broadcastDashboardEvent } = require('../realtime/dashboardSocket');
@@ -17,7 +19,7 @@ const { broadcastDashboardEvent } = require('../realtime/dashboardSocket');
 
 const SCOPE = 'stage';
 
-async function loadAssessor(req, res, { verified = true } = {}) {
+async function loadAssessor(req, res, { verified = true, forSigning = false } = {}) {
   const assessor = await prisma.selectionStageAssessor.findUnique({
     where: { token: req.params.token },
     include: { stage: { include: { vacancy: { select: { id: true, jobRef: true, title: true } } } } }
@@ -25,8 +27,14 @@ async function loadAssessor(req, res, { verified = true } = {}) {
   if (!assessor) { res.status(410).json({ error: 'This link is no longer valid - ask HR for the current one' }); return null; }
   req.committeeMember = { id: assessor.id, name: `${assessor.name} (${assessor.stage.name} assessor)`, email: assessor.email };
   const { stage } = assessor;
+  if (assessor.replacedAt && stage.status === 'Recording') { res.status(410).json({ error: `You handed over your place as ${stage.name} assessor on ${showDate(assessor.replacedAt)}. Thank you.`, code: 'SEAT_HANDED_OVER' }); return null; }
   if (stage.status === 'Setup') { res.status(410).json({ error: 'This stage hasn\'t started yet - HR will let you know' }); return null; }
-  if (stage.status !== 'Recording') { res.status(410).json({ error: `The ${stage.name} results are closed. Thank you.` }); return null; }
+  if (stage.status !== 'Recording') {
+    // Closed (or decided): the link opens only the report, for the assessors
+    // who sign it (17 Dec 2026) - and the sign-in that gets them there.
+    req.signingReport = forSigning || !verified ? await signing.openForSigning('Stage', stage.id, `stage:${assessor.id}`) : null;
+    if (!req.signingReport) { res.status(410).json({ error: `The ${stage.name} results are closed. Thank you.` }); return null; }
+  }
   if (verified && !verification.isVerified(req, assessor, new Date(), SCOPE)) {
     const method = verification.methodFor(assessor);
     res.status(401).json({
@@ -45,6 +53,31 @@ async function loadAssessor(req, res, { verified = true } = {}) {
 }
 
 const update = (id, data) => prisma.selectionStageAssessor.update({ where: { id }, data });
+
+// The assessors who held this assessor's seat before them (a handover, 17 Dec
+// 2026), nearest first - their submitted marks stand in the seat.
+async function predecessorsOf(assessor) {
+  if (!assessor.replacesId) return [];
+  const all = await prisma.selectionStageAssessor.findMany({ where: { stageId: assessor.stageId }, select: { id: true, name: true, replacesId: true } });
+  const byId = new Map(all.map((a) => [a.id, a]));
+  const chain = [];
+  let cur = byId.get(assessor.replacesId);
+  while (cur && !chain.some((c) => c.id === cur.id)) { chain.push(cur); cur = cur.replacesId ? byId.get(cur.replacesId) : null; }
+  return chain;
+}
+
+// The assessor's marks, and the submitted marks of whoever held the seat before them.
+async function seatMarks(assessor) {
+  const before = await predecessorsOf(assessor);
+  const marks = await prisma.selectionStageMark.findMany({ where: { assessorId: { in: [assessor.id, ...before.map((b) => b.id)] } } });
+  const nameOf = new Map(before.map((b) => [b.id, b.name]));
+  return (applicationId) => {
+    const own = marks.find((m) => m.assessorId === assessor.id && m.applicationId === applicationId);
+    if (own) return own;
+    const earlier = marks.find((m) => m.applicationId === applicationId && m.submittedAt && nameOf.has(m.assessorId));
+    return earlier ? { ...earlier, inheritedFrom: nameOf.get(earlier.assessorId) } : null;
+  };
+}
 
 // --- sign-in (as the interview panel's) ---
 
@@ -125,16 +158,19 @@ async function signOut(req, res) {
 
 // GET - the candidates at the stage and the assessor's own marks.
 async function view(req, res) {
-  const assessor = await loadAssessor(req, res);
+  const assessor = await loadAssessor(req, res, { forSigning: true });
   if (!assessor) return;
+  if (req.signingReport) {
+    return res.json(signing.closedView({ name: assessor.name, vacancy: assessor.stage.vacancy, report: req.signingReport, key: `stage:${assessor.id}` }));
+  }
   const { stage } = assessor;
-  const [results, mine] = await Promise.all([
+  const [results, markOf] = await Promise.all([
     prisma.selectionStageResult.findMany({
       where: { stageId: stage.id },
       include: { application: { select: { id: true, vacancyId: true, candidateId: true, candidate: { select: { fullName: true } } } } },
       orderBy: { id: 'asc' }
     }),
-    prisma.selectionStageMark.findMany({ where: { assessorId: assessor.id } })
+    seatMarks(assessor)
   ]);
   await accessLog.record(req, {
     action: `Viewed the candidates (${stage.name} assessor)`, vacancyId: stage.vacancyId,
@@ -145,10 +181,14 @@ async function view(req, res) {
     stage: { id: stage.id, name: stage.name, kind: stage.kind, ruleText: rules.ruleText(stage), scheduledAt: stage.scheduledAt, venue: stage.venue, reopened: stage.reopenedAt ? { at: stage.reopenedAt, reason: stage.reopenReason } : null },
     vacancy: stage.vacancy,
     candidates: results.map((r) => {
-      const m = mine.find((x) => x.applicationId === r.applicationId);
+      const m = markOf(r.applicationId);
+      // Recorded by the assessor whose place this one took - it stands, but an
+      // assessor sees only their own results, so not what it was.
+      const own = m && !m.inheritedFrom ? m : null;
       return {
         applicationId: r.applicationId, candidateName: r.application.candidate.fullName, absent: r.absent,
-        mark: m?.mark ?? null, fit: m?.fit ?? null, comment: m?.comment ?? null, submitted: Boolean(m?.submittedAt)
+        mark: own?.mark ?? null, fit: own?.fit ?? null, comment: own?.comment ?? null, submitted: Boolean(m?.submittedAt),
+        inheritedFrom: m?.inheritedFrom || null
       };
     })
   });
@@ -165,6 +205,10 @@ async function saveMark(req, res) {
   const result = await prisma.selectionStageResult.findUnique({ where: { stageId_applicationId: { stageId: stage.id, applicationId } } });
   if (!result) return res.status(404).json({ error: 'That candidate is not at this stage' });
   if (result.absent) return res.status(422).json({ error: 'HR has marked this candidate absent' });
+  const earlier = (await seatMarks(assessor))(applicationId);
+  if (earlier?.inheritedFrom) {
+    return res.status(409).json({ error: `${earlier.inheritedFrom}, whose place you took, already recorded this candidate - their result stands`, code: 'SEAT_ALREADY_SCORED' });
+  }
   const body = req.body || {};
   const data = { comment: typeof body.comment === 'string' ? body.comment.trim().slice(0, 2000) || null : undefined };
   if (stage.kind === 'FitUnfit') {
@@ -192,4 +236,17 @@ async function saveMark(req, res) {
   return view(req, res);
 }
 
-module.exports = { sendCode, verify, signInWithMicrosoft, signOut, view, saveMark };
+
+// Once closed (17 Dec 2026) the link opens the report for the member to sign.
+// POST /:token/report/sign - they sign it (reportSigningService).
+async function signReport(req, res) {
+  const assessor = await loadAssessor(req, res, { forSigning: true });
+  if (!assessor) return;
+  if (!req.signingReport) return res.status(409).json({ error: 'The report is ready to sign once the stage has closed' });
+  return signing.signOnLink(req, res, { report: req.signingReport, key: `stage:${assessor.id}`, name: assessor.name, method: verification.methodFor(assessor) });
+}
+
+// Handing over their place (17 Dec 2026, services/seatHandoverService.js).
+const { handover, requestHandover, withdrawHandover } = require('../services/seatHandoverService').linkHandlers('Stage', (req, res) => loadAssessor(req, res));
+
+module.exports = { handover, requestHandover, withdrawHandover, signReport, sendCode, verify, signInWithMicrosoft, signOut, view, saveMark };

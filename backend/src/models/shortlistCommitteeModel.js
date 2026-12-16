@@ -1,5 +1,6 @@
 const prisma = require('../config/db');
 const { RECORD_ORDER } = require('../utils/recordOrder');
+const { splitSeats } = require('../utils/seats');
 
 // The shortlisting committee's tables - ShortlistExercise, ShortlistMember,
 // ShortlistAssignment, ShortlistRating and ShortlistDecision - in one model
@@ -12,10 +13,11 @@ module.exports = {
   // Whether a vacancy is shortlisted by a committee at all (hand-ranking is
   // closed to it - vacancyController.saveRanking, applicationController.shortlist).
   hasExercise: async (vacancyId) => Boolean(await prisma.shortlistExercise.findUnique({ where: { vacancyId }, select: { id: true } })),
-  findExerciseByVacancy: (vacancyId) => prisma.shortlistExercise.findUnique({
+  // members: who holds a seat now; formerMembers: who handed theirs over (utils/seats.js).
+  findExerciseByVacancy: async (vacancyId) => splitSeats(await prisma.shortlistExercise.findUnique({
     where: { vacancyId },
     include: { members: { orderBy: MEMBER_ORDER }, decisions: true }
-  }),
+  }), 'members', 'formerMembers'),
   createExercise: (data) => prisma.shortlistExercise.create({ data }),
   updateExercise: (id, data) => prisma.shortlistExercise.update({ where: { id }, data }),
   // Stage moves are conditional on the stage just read, so two HR users
@@ -24,7 +26,8 @@ module.exports = {
 
   // --- members ---
   findMember: (id) => prisma.shortlistMember.findUnique({ where: { id }, include: { exercise: true } }),
-  findMemberByToken: (token) => prisma.shortlistMember.findUnique({
+  findMemberByToken: async (token) => {
+    const member = await prisma.shortlistMember.findUnique({
     where: { token },
     include: {
       exercise: {
@@ -35,12 +38,14 @@ module.exports = {
         }
       }
     }
-  }),
+    });
+    return member ? { ...member, exercise: splitSeats(member.exercise, 'members', 'formerMembers') } : member;
+  },
   createMember: (data) => prisma.shortlistMember.create({ data }),
   updateMember: (id, data) => prisma.shortlistMember.update({ where: { id }, data }),
   deleteMember: (id) => prisma.shortlistMember.delete({ where: { id } }),
   // One chair per exercise - clearing the others before setting a new one.
-  clearChair: (exerciseId) => prisma.shortlistMember.updateMany({ where: { exerciseId, isChair: true }, data: { isChair: false } }),
+  clearChair: (exerciseId) => prisma.shortlistMember.updateMany({ where: { exerciseId, isChair: true, replacedAt: null }, data: { isChair: false } }),
   // A member's change of their own vote at the joint review, and the vote.
   reviseRating: (assignmentId, criterionId, change) => prisma.$transaction([
     prisma.shortlistRating.update({ where: { assignmentId_criterionId: { assignmentId, criterionId } }, data: { value: change.toValue } }),
@@ -51,7 +56,7 @@ module.exports = {
     orderBy: { changedAt: 'asc' },
     select: { assignmentId: true, criterionId: true, fromValue: true, toValue: true, reason: true, memberName: true, changedAt: true, assignment: { select: { applicationId: true, memberId: true } } }
   }),
-  clearSecretary: (exerciseId) => prisma.shortlistMember.updateMany({ where: { exerciseId, isSecretary: true }, data: { isSecretary: false } }),
+  clearSecretary: (exerciseId) => prisma.shortlistMember.updateMany({ where: { exerciseId, isSecretary: true, replacedAt: null }, data: { isSecretary: false } }),
   markSubmitted: (id, at) => prisma.shortlistMember.updateMany({ where: { id, submittedAt: null }, data: { submittedAt: at } }),
 
   // --- assignments and ratings ---
@@ -102,6 +107,37 @@ module.exports = {
     where: { exerciseId_applicationId_criterionId: { exerciseId, applicationId, criterionId } },
     create: { exerciseId, applicationId, criterionId, ...data },
     update: { ...data, decidedAt: new Date() }
+  }),
+
+  // The joint review's phases (16 Dec 2026): the chair ends the discussion
+  // (conditional - only while it is open), or it is reopened.
+  startRulings: (exerciseId, byName) => prisma.shortlistExercise.updateMany({
+    where: { id: exerciseId, status: 'Moderation', rulingStartedAt: null },
+    data: { rulingStartedAt: new Date(), rulingStartedBy: byName }
+  }),
+  reopenDiscussion: (exerciseId) => prisma.shortlistExercise.updateMany({
+    where: { id: exerciseId, status: 'Moderation', NOT: { rulingStartedAt: null } },
+    data: { rulingStartedAt: null, rulingStartedBy: null }
+  }),
+  // A ruling withdrawn by whoever may rule on it: removed, kept in
+  // withdrawnRulings, and the discussion reopened - in one transaction.
+  // Returns false if the ruling was already gone.
+  withdrawDecision: (exercise, decision, withdrawal) => prisma.$transaction(async (tx) => {
+    const gone = await tx.shortlistDecision.deleteMany({ where: { id: decision.id } });
+    if (gone.count === 0) return false;
+    const before = Array.isArray(exercise.withdrawnRulings) ? exercise.withdrawnRulings : [];
+    await tx.shortlistExercise.update({
+      where: { id: exercise.id },
+      data: {
+        rulingStartedAt: null,
+        rulingStartedBy: null,
+        withdrawnRulings: [...before, {
+          applicationId: decision.applicationId, criterionId: decision.criterionId, outcome: decision.outcome, reason: decision.reason,
+          by: decision.decidedByName, decidedAt: decision.decidedAt, ...withdrawal
+        }]
+      }
+    });
+    return true;
   }),
 
   // --- applications ---

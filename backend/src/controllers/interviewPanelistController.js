@@ -1,6 +1,7 @@
 const model = require('../models/interviewPanelModel');
 const rules = require('../services/interviewPanelService');
 const prisma = require('../config/db');
+const signing = require('../services/reportSigningService');
 const { sendError } = require('../utils/errorResponse');
 const {
   computeResults, closePanel, scorersOf, sheetChanges, sheetEditor, setSheetLock, setupAccess, openScoringFor, enterAssessmentMark, missingMarks
@@ -13,7 +14,9 @@ const vacancyModel = require('../models/vacancyModel');
 const { toPublicVacancy } = require('../utils/publicVacancy');
 const { broadcastDashboardEvent } = require('../realtime/dashboardSocket');
 const { sendMail } = require('../utils/mailer');
-const { escapeHtml } = require('../utils/interviewFormat');
+const { escapeHtml, formatDay, localDay } = require('../utils/interviewFormat');
+const showDate = (d) => formatDay(localDay(d));
+const { seatWork } = require('../utils/seats');
 const { verifyIdToken, EntraAuthError } = require('../services/entraAuthService');
 const { internalFrontendUrl } = require('../config/frontendUrl');
 
@@ -46,14 +49,19 @@ const SCOPE = 'interview';
 const onList = (panel) => (r) => r.roundStatus === 'Scheduled' || (Boolean(panel.reopenedAt) && r.roundStatus === 'Completed');
 const MIN_REASON = 10;
 
-async function loadPanelist(req, res, { verified = true } = {}) {
+async function loadPanelist(req, res, { verified = true, forSigning = false } = {}) {
   const panelist = await model.findPanelistByToken(req.params.token);
   if (!panelist) { res.status(410).json({ error: 'This link is no longer valid - ask HR for the current one' }); return null; }
   req.committeeMember = { id: panelist.id, name: `${panelist.name} (interview panel)`, email: panelist.email };
   const { panel } = panelist;
+  if (panelist.replacedAt && panel.status !== 'Closed') { res.status(410).json({ error: `You handed over your place on this interview panel on ${showDate(panelist.replacedAt)}. Thank you.`, code: 'SEAT_HANDED_OVER' }); return null; }
   if (panel.status === 'Setup' && !setupAccess(panel, panelist)) { res.status(410).json({ error: 'Scoring has not opened yet - HR will let you know' }); return null; }
-  if (panel.status === 'Closed') { res.status(410).json({ error: 'This interview panel has closed. Thank you.' }); return null; }
-  if (panel.accessExpiresAt && new Date(panel.accessExpiresAt) <= new Date()) {
+  if (panel.status === 'Closed') {
+    // Closed: the link opens only the report, for the panelists who sign it
+    // (17 Dec 2026) - and the sign-in that gets them there.
+    req.signingReport = forSigning || !verified ? await signing.openForSigning('Interview', panel.id, `interview:${panelist.id}`) : null;
+    if (!req.signingReport) { res.status(410).json({ error: 'This interview panel has closed. Thank you.' }); return null; }
+  } else if (panel.accessExpiresAt && new Date(panel.accessExpiresAt) <= new Date()) {
     res.status(410).json({ error: 'Access to this interview panel has ended. Please contact HR if you still need it.' }); return null;
   }
   if (verified && !verification.isVerified(req, panelist, new Date(), SCOPE)) {
@@ -150,7 +158,13 @@ async function signOut(req, res) {
 
 // --- scoring ---
 
-const mineOf = (row, panelist) => row.scores.find((s) => s.panelistId === panelist.id) || null;
+// The panelist's marks for a candidate - or, in a seat handed over to them,
+// what the panelist before them submitted (inherited, not theirs to change).
+const mineOf = (row, panelist) => seatWork(row.scores, panelist.id, 'panelistId');
+const INHERITED = 'The panelist whose place you took had already scored this candidate - their marks stand';
+// Marks stay private until the whole panel has scored a candidate - the
+// predecessor's too: a substitute sees that they scored, not what.
+const marksHidden = (mine, row) => Boolean(mine?.inherited) && !row.panelDone;
 
 // The secretary scores nobody - unless they already had, before 14 Dec 2026.
 const scoresHere = (panelist, row) => !panelist.isSecretary || row.scores.some((s) => s.panelistId === panelist.id);
@@ -177,8 +191,11 @@ function stateOf(mine) {
 
 // GET - the panelist's list of candidates and where each stands.
 async function view(req, res) {
-  const panelist = await loadPanelist(req, res);
+  const panelist = await loadPanelist(req, res, { forSigning: true });
   if (!panelist) return;
+  if (req.signingReport) {
+    return res.json(signing.closedView({ name: panelist.name, vacancy: panelist.panel.vacancy, report: req.signingReport, key: `interview:${panelist.id}` }));
+  }
   const { panel } = panelist;
   // Before scoring: the sheet, for the secretary to lock and the chair to open.
   if (panel.status === 'Setup') {
@@ -223,7 +240,7 @@ async function view(req, res) {
         roundNumber: r.roundNumber,
         scheduledDate: r.scheduledDate,
         state: stateOf(mine),
-        myTotal: mine && !mine.conflict ? mine.total : null,
+        myTotal: mine && !mine.conflict && !marksHidden(mine, r) ? mine.total : null,
         panelDone: r.panelDone,
         scored: r.counted,
         scorers: scorersOf(panel, { panelScores: r.scores }).length,
@@ -276,22 +293,27 @@ async function candidate(req, res) {
     documents: app.documents.map((d) => ({ ...d, fileUrl: fileUrl(d.fileUrl) })),
     coverLetterUrl: fileUrl(app.coverLetterUrl),
     criteria: panel.criteria,
-    mine: mine ? { marks: mine.marks, comments: mine.comments, comment: mine.comment, total: mine.total, submitted: mine.submitted, conflict: mine.conflict ? { reason: mine.conflictReason } : null, changes: mine.changes } : null,
+    mine: !mine ? null
+      : marksHidden(mine, row)
+        ? { marks: {}, comments: {}, comment: null, total: null, submitted: mine.submitted, conflict: mine.conflict ? { reason: null } : null, changes: [], hidden: true }
+        : { marks: mine.marks, comments: mine.comments, comment: mine.comment, total: mine.total, submitted: mine.submitted, conflict: mine.conflict ? { reason: mine.conflictReason } : null, changes: mine.changes },
     scores: scoresHere(panelist, row),
     editable: scoresHere(panelist, row) && (!mine || (!mine.submitted && !mine.conflict)),
     panelDone: row.panelDone,
     waitingFor: row.panelDone ? [] : scorersOf(panel, { panelScores: row.scores })
-      .filter((p) => !row.scores.some((s) => s.panelistId === p.id && (s.submitted || s.conflict)))
+      .filter((p) => !row.scores.some((s) => s.seatId === p.id && (s.submitted || s.conflict)))
       .map((p) => p.name),
     panel: shown ? {
       scores: row.scores.filter((s) => s.submitted && !s.conflict).map((s) => ({ name: s.name, total: s.total, marks: s.marks, comment: s.comment, changes: s.changes })),
       oral: row.oral, spread: row.spread, final: row.final,
       // A review confirmed before 14 Dec 2026, kept for the record.
       review: row.reviewed ? { note: row.panelReviewNote, by: row.panelReviewedBy, at: row.panelReviewedAt } : null,
-      canRevise: Boolean(mine?.submitted) && !mine.conflict
+      canRevise: Boolean(mine?.submitted) && !mine.conflict && !mine.inherited
     } : null,
     // Before everyone has scored, a panelist can still change their own submitted marks.
-    canRevise: Boolean(mine?.submitted) && !mine.conflict
+    canRevise: Boolean(mine?.submitted) && !mine.conflict && !mine.inherited,
+    // Scored by the panelist this one took over from.
+    inheritedFrom: mine?.inherited ? mine.name : null
   });
 }
 
@@ -327,6 +349,7 @@ async function saveMarks(req, res) {
   if (!row) return;
   if (!scoresHere(panelist, row)) return res.status(403).json({ error: NOT_A_SCORER, code: 'SECRETARY_DOES_NOT_SCORE' });
   const mine = mineOf(row, panelist);
+  if (mine?.inherited) return res.status(409).json({ error: INHERITED, code: 'SEAT_ALREADY_SCORED' });
   if (mine?.conflict) return res.status(422).json({ error: 'You stood down for this candidate' });
   if (mine?.submitted) return res.status(422).json({ error: 'You have submitted your marks for this candidate - to change them, give your reason (Change my marks)' });
   const { criteria } = panelist.panel;
@@ -345,6 +368,7 @@ async function submit(req, res) {
   if (!row) return;
   if (!scoresHere(panelist, row)) return res.status(403).json({ error: NOT_A_SCORER, code: 'SECRETARY_DOES_NOT_SCORE' });
   const mine = mineOf(row, panelist);
+  if (mine?.inherited) return res.status(409).json({ error: INHERITED, code: 'SEAT_ALREADY_SCORED' });
   if (mine?.conflict) return res.status(422).json({ error: 'You stood down for this candidate' });
   if (mine?.submitted) return res.status(409).json({ error: 'You have already submitted your marks for this candidate' });
   const { criteria } = panelist.panel;
@@ -372,6 +396,7 @@ async function declareConflict(req, res) {
   if (!row) return;
   if (!scoresHere(panelist, row)) return res.status(403).json({ error: NOT_A_SCORER, code: 'SECRETARY_DOES_NOT_SCORE' });
   const mine = mineOf(row, panelist);
+  if (mine?.inherited) return res.status(409).json({ error: INHERITED, code: 'SEAT_ALREADY_SCORED' });
   if (mine?.submitted) return res.status(422).json({ error: 'You have already submitted your marks for this candidate' });
   if (mine?.conflict) return res.status(409).json({ error: 'You have already stood down for this candidate' });
   const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 1000) : '';
@@ -390,6 +415,7 @@ async function revise(req, res) {
   const row = await loadRow(req, res, panelist);
   if (!row) return;
   const mine = mineOf(row, panelist);
+  if (mine?.inherited) return res.status(409).json({ error: INHERITED, code: 'SEAT_ALREADY_SCORED' });
   if (!mine?.submitted || mine.conflict) return res.status(422).json({ error: 'Only a panelist whose submitted marks count can change them' });
   const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 2000) : '';
   if (reason.length < MIN_REASON) return res.status(400).json({ error: 'Say why you are changing your marks (10 characters or more)' });
@@ -525,7 +551,21 @@ async function openScoring(req, res) {
   return view(req, res);
 }
 
+
+// Once closed (17 Dec 2026) the link opens the report for the member to sign.
+// POST /:token/report/sign - they sign it (reportSigningService).
+async function signReport(req, res) {
+  const panelist = await loadPanelist(req, res, { forSigning: true });
+  if (!panelist) return;
+  if (!req.signingReport) return res.status(409).json({ error: 'The report is ready to sign once the panel has closed' });
+  return signing.signOnLink(req, res, { report: req.signingReport, key: `interview:${panelist.id}`, name: panelist.name, method: verification.methodFor(panelist) });
+}
+
+// Handing over their place (17 Dec 2026, services/seatHandoverService.js).
+const { handover, requestHandover, withdrawHandover } = require('../services/seatHandoverService').linkHandlers('Interview', (req, res) => loadPanelist(req, res));
+
 module.exports = {
-  sendCode, verify, signInWithMicrosoft, signOut, view, candidate, saveMarks, submit, declareConflict, revise, close, file, filePreview, advert,
+  handover, requestHandover, withdrawHandover,
+  signReport, sendCode, verify, signInWithMicrosoft, signOut, view, candidate, saveMarks, submit, declareConflict, revise, close, file, filePreview, advert,
   updateSheet, lockSheet, openScoring, enterMark
 };

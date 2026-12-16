@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Paperclip, ShieldCheck } from 'lucide-react';
+import { Paperclip, PenLine, Printer, ShieldCheck } from 'lucide-react';
 import client from '../../models/panelClient';
 import { signInWithMicrosoft } from '../../models/entraAuth';
 import PageHeader from '../PageHeader';
@@ -12,6 +12,8 @@ import VacancyAdvert from '../VacancyAdvert';
 import { experienceTotal } from '../../utils/experienceYears';
 import { orgLabel } from '../../utils/orgNames';
 import { qualificationText } from '../../utils/qualificationText';
+import { documentPage, printDocument } from '../../utils/printDocument';
+import { showDateTime } from '../../utils/dates';
 
 // What the shortlisting committee's page (views/ShortlistPanelAccess.jsx)
 // and the interview panel's page (views/InterviewPanelAccess.jsx) share: the
@@ -193,4 +195,67 @@ export function MicrosoftSignIn({ apiBase, title = 'Shortlisting committee', inf
     </div>
   );
 }
-
+
+// Once the exercise has closed, a member's link opens only its report, for
+// them to sign electronically (17 Dec 2026; backend reportSigningService):
+// the report as frozen at the close, each signature shown beside the
+// signer's name. They sign once; the Word copy HR keeps is never signed.
+export function ReportSigning({ apiBase, title, ctx, onSigned, onSignOut }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const report = ctx.report;
+  const heading = `${title} - ${ctx.vacancy?.jobRef ? `${ctx.vacancy.jobRef} ` : ''}${ctx.vacancy?.title || ''}`;
+  const actions = onSignOut ? <Button variant="ghost" onClick={onSignOut}>Sign out</Button> : null;
+  if (!report) {
+    return (
+      <>
+        <PageHeader title={heading} actions={actions} />
+        <Alert type="info" message="This exercise has closed. There is nothing for you to sign." />
+      </>
+    );
+  }
+  const sign = async () => {
+    setBusy(true); setError(''); setMessage('');
+    try {
+      const res = await client.post(`${apiBase}/report/sign`, {});
+      setMessage(res.data?.message || 'You have signed the report.');
+      onSigned({ ...ctx, report: res.data.report });
+    } catch (err) {
+      setError(err.response?.data?.error || 'The report could not be signed - please try again');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const print = () => {
+    if (!printDocument(report.title, report.html)) setError('Your browser blocked the print window - allow pop-ups for this site.');
+  };
+  const signed = Boolean(report.mySignedAt);
+  return (
+    <>
+      <PageHeader title={heading}
+        subtitle={`Hi ${ctx.name}. The exercise has closed. ${signed ? 'You have signed its report - thank you.' : 'Read the report below and sign it: your electronic signature goes beside your name.'}`}
+        actions={actions} />
+      <Card>
+        <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between' }}>
+          <div style={{ fontSize: 14 }}>
+            <strong>{report.title}</strong>
+            <div style={muted}>
+              Signed by {report.signedCount} of {report.signers.length}
+              {signed ? ` · you signed on ${showDateTime(report.mySignedAt)}` : ''}
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <Button variant="secondary" onClick={print}><Printer size={14} /> Print or save as PDF</Button>
+            {!signed && <Button onClick={sign} loading={busy} loadingText="Signing..."><PenLine size={14} /> Sign the report</Button>}
+          </div>
+        </div>
+        {!signed && <p style={{ ...muted, marginBottom: 0 }}>By signing you confirm this report is a true record of the exercise. Your name, the date and how you signed in are recorded with it.</p>}
+      </Card>
+      <Alert type="error" message={error} />
+      <Alert type="success" message={message} />
+      <iframe title="The report" sandbox="" srcDoc={documentPage(report.title, report.html, { printButton: false })}
+        style={{ width: '100%', height: '75vh', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)', background: '#fff', marginTop: 12 }} />
+    </>
+  );
+}

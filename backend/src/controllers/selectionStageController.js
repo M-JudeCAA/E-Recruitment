@@ -1,6 +1,9 @@
 const crypto = require('crypto');
+const { splitSeats, seatHolders } = require('../utils/seats');
 const fs = require('fs');
 const prisma = require('../config/db');
+const signing = require('../services/reportSigningService');
+const documents = require('../services/documentService');
 const rules = require('../services/selectionStageService');
 const auditService = require('../services/auditService');
 const verification = require('../services/committeeVerificationService');
@@ -45,6 +48,11 @@ const hrName = (req) => `${req.user.name || 'HR'} (HR)`;
 // interview and nobody has rejected them since.
 const poolWhere = (vacancyId) => ({ vacancyId, status: 'Shortlisted', excoApprovalId: { not: null } });
 
+// assessors: who holds a seat now; formerAssessors: who handed theirs over (utils/seats.js).
+const seatHandovers = require('../services/seatHandoverService');
+const { internalDomains } = require('../services/entraAuthService');
+const withSeats = (stage) => splitSeats(stage, 'assessors', 'formerAssessors');
+
 const STAGE_INCLUDE = {
   assessors: { orderBy: { id: 'asc' } },
   results: { include: { application: { select: { id: true, status: true, candidateId: true, candidate: { select: { fullName: true } } } } } },
@@ -68,9 +76,21 @@ function linkFor(assessor) {
 }
 
 /** Emails an assessor their private link. Never throws. */
-async function emailAssessor(assessor, stage, vacancy, { reopenReason } = {}) {
+async function emailAssessor(assessor, stage, vacancy, { reopenReason, signReport, signReminder } = {}) {
   const job = `<strong>${escapeHtml(vacancy.jobRef)} ${escapeHtml(vacancy.title)}</strong>`;
   const what = stage.kind === 'FitUnfit' ? 'whether each candidate is fit or unfit' : 'each candidate\'s mark out of 100';
+  // The report to sign once the stage has closed (17 Dec 2026).
+  if (signReport || signReminder) {
+    return sendMail({
+      from: 'public',
+      to: assessor.email,
+      subject: `${stage.name} report to sign - ${vacancy.jobRef} ${vacancy.title}`,
+      html: `<p>Dear ${escapeHtml(assessor.name)},</p>
+${signing.signRequest(escapeHtml(stage.name), job, { reminder: Boolean(signReminder) })}
+<p>Your private link (please don't share it): <a href="${linkFor(assessor)}">${linkFor(assessor)}</a></p>
+<p>UCAA Human Resources</p>`
+    }).catch((err) => console.error(`Stage report request to ${assessor.email} failed:`, err.message));
+  }
   await sendMail({
     from: 'public',
     to: assessor.email,
@@ -102,13 +122,20 @@ function present(stage) {
   const { ranks } = rules.outcomes(stage, results);
   results.forEach((r) => { r.rank = ranks.get(r.applicationId) ?? null; });
   results.sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999) || a.candidateName.localeCompare(b.candidateName));
-  const { marks, ...rest } = stage;
+  const { marks, formerAssessors, ...rest } = stage;
+  // A substitute's count includes what the assessor before them in the seat submitted.
+  const holders = seatHolders(stage.assessors, formerAssessors || []);
   return {
     ...rest,
+    // Assessors who handed over their place (17 Dec 2026) - their submitted marks still count.
+    formerAssessors: seatHandovers.formerSeats(formerAssessors).map((a) => ({
+      ...a, submitted: marks.filter((m) => m.assessorId === a.id && m.submittedAt).length
+    })),
     ruleText: rules.ruleText(stage),
     assessors: stage.assessors.map((a) => ({
       id: a.id, name: a.name, email: a.email, verifiedAt: a.verifiedAt,
-      submitted: marks.filter((m) => m.assessorId === a.id && m.submittedAt).length
+      submitted: marks.filter((m) => (holders.get(m.assessorId) ?? m.assessorId) === a.id && m.submittedAt).length,
+      tookOverFrom: a.replacesId ? (formerAssessors || []).find((f) => f.id === a.replacesId)?.name ?? null : null
     })),
     results,
     passed: results.filter((r) => r.outcome === 'Pass').length
@@ -116,12 +143,12 @@ function present(stage) {
 }
 
 async function loadStages(vacancyId) {
-  return prisma.selectionStage.findMany({ where: { vacancyId }, orderBy: { position: 'asc' }, include: STAGE_INCLUDE });
+  return ((await prisma.selectionStage.findMany({ where: { vacancyId }, orderBy: { position: 'asc' }, include: STAGE_INCLUDE })) || []).map(withSeats);
 }
 
 async function loadStage(req, res, allowed) {
   const id = parseId(req.params.stageId);
-  const stage = id ? await prisma.selectionStage.findUnique({ where: { id }, include: STAGE_INCLUDE }) : null;
+  const stage = id ? withSeats(await prisma.selectionStage.findUnique({ where: { id }, include: STAGE_INCLUDE })) : null;
   if (!stage) { res.status(404).json({ error: 'Stage not found' }); return null; }
   if (allowed && !allowed.includes(stage.status)) {
     res.status(422).json({ error: `Not possible while the stage is ${{ Setup: 'being set up', Recording: 'recording results', Closed: 'closed', Decided: 'decided by EXCO' }[stage.status]}`, code: 'STAGE_STATUS' });
@@ -158,9 +185,12 @@ async function list(req, res) {
     interviewsBooked(vacancyId)
   ]);
   const history = await excoDecisions.history(vacancyId, 'Stage');
+  const handovers = await Promise.all(stages.map((s) => seatHandovers.forSource('Stage', s.id)));
   res.json({
-    stages: stages.map((s) => ({ ...present(s), excoDecisions: history.filter((d) => d.stageId === s.id) })),
+    stages: stages.map((s, i) => ({ ...present(s), excoDecisions: history.filter((d) => d.stageId === s.id), handovers: handovers[i] })),
     poolCount,
+    // UCAA's email domains - a substitute from elsewhere needs a reason (seat handovers).
+    internalDomains: internalDomains(),
     excoShortlistDecided: decided > 0,
     interviewsBooked: booked,
     canAdd: !booked && stages.length < rules.MAX_STAGES,
@@ -371,7 +401,7 @@ async function close(req, res) {
   const stage = await loadStage(req, res, ['Recording']);
   if (!stage) return;
   await attachPool(stage);
-  const fresh = await prisma.selectionStage.findUnique({ where: { id: stage.id }, include: STAGE_INCLUDE });
+  const fresh = withSeats(await prisma.selectionStage.findUnique({ where: { id: stage.id }, include: STAGE_INCLUDE }));
   const view = present(fresh);
   const missing = view.results.filter((r) => !r.absent && (stage.recordedBy === 'Panel' ? !r.done : !rules.hasResult(stage, r)));
   if (missing.length) {
@@ -398,6 +428,17 @@ async function close(req, res) {
   await audit(stage.vacancyId, `${stage.name} closed: ${passed} of ${view.results.length} passed`, req, {
     results: view.results.map((r) => ({ applicationId: r.applicationId, mark: r.mark, fit: r.fit, absent: r.absent, outcome: result.get(r.applicationId) }))
   });
+  // A stage recorded by assessors: its report is frozen and each of them
+  // asked to sign it (17 Dec 2026).
+  if (stage.recordedBy === 'Panel') {
+    const vacancy = await vacancyModel.findById(stage.vacancyId);
+    await signing.afterClose({
+      kind: 'Stage', sourceId: stage.id, vacancyId: stage.vacancyId,
+      make: () => documents.stageReport(stage.id),
+      people: new Map([...(stage.assessors || []), ...(stage.formerAssessors || [])].map((a) => [`stage:${a.id}`, a])),
+      email: (a) => emailAssessor(a, stage, vacancy, { signReport: true })
+    });
+  }
   broadcastDashboardEvent('SelectionStagesUpdated', { vacancyId: stage.vacancyId });
   return list({ ...req, params: { vacancyId: String(stage.vacancyId) } }, res);
 }
@@ -415,7 +456,7 @@ async function decideExco(req, res) {
   let doc;
   try {
     input = excoDecisions.parse('Stage', req.body);
-    doc = await excoDecisions.evidence(req.file);
+    doc = await excoDecisions.evidence(req, input);
   } catch (err) {
     discard(req.file);
     return sendError(res, err, 400);
@@ -514,5 +555,5 @@ async function decideExco(req, res) {
 
 module.exports = {
   list, create, update, remove, addAssessor, removeAssessor, reissueLink, invite, recordResult, close, decideExco,
-  present, poolWhere, linkFor, STAGE_INCLUDE
+  present, poolWhere, linkFor, emailAssessor, STAGE_INCLUDE
 };

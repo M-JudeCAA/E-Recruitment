@@ -175,11 +175,17 @@ test('panelists score in the system; closing writes the results; the merit list 
   expect(after[1]).toEqual(expect.objectContaining({ oralScore: 57, score: 57.9, recommendation: 'Reject' }));
   expect(after[1].application.status).toBe('Interviewed');
   expect(await prisma.candidateNotification.count({ where: { type: 'ApplicationRejected' } })).toBe(0);
-  // The link has closed.
-  expectStatus(await as(panelists[0]).get(), 410);
+  // The link now opens only the report, frozen at the close, for the panel to sign (17 Dec 2026):
+  // every panelist and the secretary sign it.
+  const toSign = expectStatus(await as(panelists[0]).get(), 200).body;
+  expect(toSign).toEqual(expect.objectContaining({ signingOnly: true }));
+  expect(toSign.report).toEqual(expect.objectContaining({ version: 1, signedCount: 0, mySignedAt: null }));
+  expect(toSign.report.signers).toHaveLength(4);
+  expect(expectStatus(await as(panelists[0]).post('/report/sign', {}), 200).body.report.signedCount).toBe(1);
 
   // The report, from the scores.
   const report = expectStatus(await api(tokens.hro).get(`/api/documents/vacancies/${vacancy.id}/interview-report`), 200).body;
+  expect(report.signing).toEqual(expect.objectContaining({ signedCount: 1, complete: false }));
   expect(report.html).toContain('ORAL INTERVIEW REPORT');
   expect(report.html).toContain('Ann Strong');
   expect(report.html).toContain('85.6');
@@ -193,7 +199,8 @@ test('panelists score in the system; closing writes the results; the merit list 
   });
   expect(expectStatus(res, 409).body.code).toBe('EXCO_REPORT_APPROVAL_REQUIRED');
   expectStatus(await request(app).post(`${base}/exco-approval`).set('Authorization', `Bearer ${tokens.hro}`)
-    .field('excoReference', 'EXCO 51/2026').attach('document', Buffer.from('%PDF-1.4 signed report'), { filename: 'Report.pdf', contentType: 'application/pdf' }), 201);
+    .field('excoReference', 'EXCO 51/2026').attach('report', Buffer.from('%PDF-1.4 final report'), { filename: 'Report.pdf', contentType: 'application/pdf' })
+    .attach('minute', Buffer.from('%PDF-1.4 EXCO minute'), { filename: 'Minute.pdf', contentType: 'application/pdf' }), 201);
   // EXCO's approval settles Bob: rejected, his thank-you held until the vacancy is filled or closed (14 Dec 2026); none for Ann.
   const bobAfter = await prisma.application.findUnique({ where: { id: apps[1].id } });
   expect(bobAfter.status).toBe('Rejected');

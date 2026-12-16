@@ -50,6 +50,22 @@ const vacancyFrom = {
     return row?.application?.vacancyId;
   },
   // A cut-off stage (selectionStageController, 15 Dec 2026).
+  // A seat handover (17 Dec 2026), by its id in the path.
+  seatHandover: (name) => async (req) => {
+    const id = toId(req.params[name]);
+    if (!id) return null;
+    const row = await prisma.seatHandover.findUnique({ where: { id }, select: { vacancyId: true } });
+    return row?.vacancyId;
+  },
+  // The seat a handover is asked for: body { kind, seatId }.
+  seat: () => async (req) => {
+    const id = toId(req.body?.seatId);
+    if (!id) return null;
+    if (req.body.kind === 'Shortlisting') return (await prisma.shortlistMember.findUnique({ where: { id }, select: { exercise: { select: { vacancyId: true } } } }))?.exercise?.vacancyId;
+    if (req.body.kind === 'Interview') return (await prisma.interviewPanelist.findUnique({ where: { id }, select: { panel: { select: { vacancyId: true } } } }))?.panel?.vacancyId;
+    if (req.body.kind === 'Stage') return (await prisma.selectionStageAssessor.findUnique({ where: { id }, select: { stage: { select: { vacancyId: true } } } }))?.stage?.vacancyId;
+    return null;
+  },
   selectionStage: (name) => async (req) => {
     const id = toId(req.params[name]);
     if (!id) return null;

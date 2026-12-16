@@ -195,6 +195,38 @@ async function forStaff(req, now = new Date()) {
     }
   }
 
+  // A committee member, panelist or assessor handing over their place
+  // (17 Dec 2026): a Principal HR Officer or above approves - never whoever
+  // asked for it, nor on their authority.
+  if (rank >= ROLE_RANK.Principal_HR_Officer) {
+    const handovers = await prisma.seatHandover.findMany({
+      where: { status: 'Pending', ...(notConflicted ? { vacancyId: notConflicted } : {}) },
+      orderBy: { createdAt: 'asc' }
+    }) || [];
+    const vacancies = handovers.length
+      ? await prisma.vacancy.findMany({ where: { id: { in: [...new Set(handovers.map((h) => h.vacancyId))] } }, select: { id: true, title: true, jobRef: true } }) || []
+      : [];
+    const PLACES = { Shortlisting: ['shortlisting committee', 'committee'], Interview: ['interview panel', 'interviews'], Stage: ['assessors', 'interviews'] };
+    for (const h of handovers) {
+      if (h.requestedById && (h.requestedById === me || h.requestedById === req.actingAsDelegateFor)) continue;
+      const v = vacancies.find((x) => x.id === h.vacancyId);
+      const [what, tab] = PLACES[h.kind] || PLACES.Interview;
+      items.push({
+        key: `seat-handover-${h.id}`,
+        kind: 'Handover approval',
+        title: `${v?.title || 'Vacancy'} · ${what}`,
+        context: `${h.fromName}'s place to ${h.name}${h.requestedVia === 'Link' ? ` - asked by ${h.fromName}` : ''}: ${h.reason}`,
+        vacancyId: h.vacancyId,
+        jobRef: v?.jobRef,
+        tab,
+        link: `/hr/vacancy/${h.vacancyId}?tab=${tab}`,
+        waiting: waitingLabel(h.createdAt, now),
+        since: h.createdAt,
+        notice: { taskType: 'SeatHandoverRequested', taskId: h.id, vacancyId: h.vacancyId }
+      });
+    }
+  }
+
   if (rank >= ROLE_RANK.Manager) {
     const offers = await prisma.offer.findMany({
       where: { status: 'Recommended', ...(notConflicted ? { application: { vacancyId: notConflicted } } : {}) },

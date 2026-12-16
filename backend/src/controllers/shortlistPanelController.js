@@ -1,9 +1,10 @@
 const model = require('../models/shortlistCommitteeModel');
 const committee = require('../services/shortlistCommitteeService');
 const {
-  computeRanking, closeExercise, sheetChanges, sheetEditor, setSheetLock, setupAccess, openRatingFor, startModerationFor
+  computeRanking, closeExercise, sheetChanges, sheetEditor, setSheetLock, setupAccess, openRatingFor, startModerationFor, emailMember
 } = require('./shortlistCommitteeController');
 const prisma = require('../config/db');
+const signing = require('../services/reportSigningService');
 const { sendError } = require('../utils/errorResponse');
 const { sendUploadedFile, sendPreview, downloadOptions } = require('./fileController');
 const accessLog = require('../services/accessLogService');
@@ -12,7 +13,8 @@ const vacancyModel = require('../models/vacancyModel');
 const { toPublicVacancy } = require('../utils/publicVacancy');
 const verification = require('../services/committeeVerificationService');
 const { sendMail } = require('../utils/mailer');
-const { escapeHtml } = require('../utils/interviewFormat');
+const { escapeHtml, formatDay, localDay } = require('../utils/interviewFormat');
+const showDate = (d) => formatDay(localDay(d));
 const { verifyIdToken, EntraAuthError } = require('../services/entraAuthService');
 const { internalFrontendUrl } = require('../config/frontendUrl');
 
@@ -45,15 +47,22 @@ function parseJsonList(text) {
 }
 
 // verified: false for the sign-in calls themselves (request a code, check it).
-async function loadMember(req, res, { verified = true } = {}) {
+async function loadMember(req, res, { verified = true, forSigning = false } = {}) {
   const member = await model.findMemberByToken(req.params.token);
   if (!member) { res.status(410).json({ error: 'This link is no longer valid - ask HR for the current one' }); return null; }
   // Who is acting through the link, for the audit and activity logs.
   req.committeeMember = { id: member.id, name: member.name, email: member.email };
   const { status } = member.exercise;
+  // Handed over (17 Dec 2026): nothing more to do here - after the close the
+  // link still opens the report, when their submitted ratings count.
+  if (member.replacedAt && status !== 'Closed') { res.status(410).json({ error: `You handed over your place on this committee on ${showDate(member.replacedAt)}. Thank you.`, code: 'SEAT_HANDED_OVER' }); return null; }
   if (status === 'Setup' && !setupAccess(member.exercise, member)) { res.status(410).json({ error: 'Rating has not opened yet - HR will let you know' }); return null; }
-  if (status === 'Closed') { res.status(410).json({ error: 'This shortlisting exercise has closed. Thank you.' }); return null; }
-  if (member.exercise.accessExpiresAt && new Date(member.exercise.accessExpiresAt) <= new Date()) {
+  if (status === 'Closed') {
+    // Closed: the link opens only the report, for the members who sign it
+    // (17 Dec 2026) - and the sign-in that gets them there.
+    req.signingReport = forSigning || !verified ? await signing.openForSigning('Shortlisting', member.exercise.id, `committee:${member.id}`) : null;
+    if (!req.signingReport) { res.status(410).json({ error: 'This shortlisting exercise has closed. Thank you.' }); return null; }
+  } else if (member.exercise.accessExpiresAt && new Date(member.exercise.accessExpiresAt) <= new Date()) {
     res.status(410).json({ error: 'Access to this shortlisting exercise has ended. Please contact HR if you still need it.' }); return null;
   }
   // The second step: the link opens nothing until the member has entered a
@@ -172,9 +181,66 @@ function completeFor(criteria, assignment, scoring = committee.SCORING) {
 const scoringOf = (exercise) => exercise.scoring || committee.SCORING;
 
 // GET - the member's list and where they stand.
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/**
+ * What is waiting for this member (16 Dec 2026) - shown at the top of their
+ * link ("What needs you") and in their daily reminder email
+ * (scripts/sendCommitteeReminders.js). Each: { key, text, tab } - tab is the
+ * page tab it is done on ('applicants' | 'disputes'), or null for the steps
+ * box. Pure, from what view() and the reminder job both load:
+ * assignments (the member's), disputes (disputesFor, at the joint review),
+ * raters ({ assigned, submitted } per member who rates, during rating),
+ * stillDisputed (applicants still Disputed, at the joint review).
+ */
+function pendingFor(exercise, member, { assignments = [], disputes = [], raters = [], stillDisputed = 0 } = {}) {
+  const out = [];
+  const scoring = scoringOf(exercise);
+  if (exercise.status === 'Rating') {
+    const mine = assignments.filter((a) => !a.conflictAt);
+    if (mine.length && !member.submittedAt) {
+      const left = mine.filter((a) => !completeFor(exercise.criteria, a, scoring)).length;
+      out.push({
+        key: 'rate', tab: 'applicants',
+        text: left ? `Rate ${plural(left, 'applicant')} still to finish, then submit your ratings.` : 'Every applicant is rated - submit your ratings.'
+      });
+    }
+    if (member.isChair && raters.length && raters.every((r) => r.submitted)) {
+      out.push({ key: 'startReview', tab: null, text: 'Every member has submitted - close rating and start the joint review.' });
+    }
+    return out;
+  }
+  if (exercise.status !== 'Moderation') return out;
+  const phase = reviewPhase(exercise);
+  const items = disputes.flatMap((d) => d.items.map((i) => ({ ...i, d })));
+  const split = items.filter((i) => !i.decision && !i.agreed);
+  if (phase === 'discussion') {
+    const mineToReview = split.filter((i) => i.canRevise).length;
+    if (mineToReview) {
+      out.push({
+        key: 'review', tab: 'disputes',
+        text: `Review ${plural(mineToReview, 'disputed item')} with the committee - change your vote, giving your reason, if the discussion has changed your mind, before ${member.isChair ? 'you end' : 'the chair ends'} the discussion.`
+      });
+    }
+    if (member.isChair && scoring >= 2 && split.length) {
+      out.push({ key: 'endDiscussion', tab: 'disputes', text: `${plural(split.length, 'item')} still split. When the committee has discussed them, end the discussion and rule on what is still split.` });
+    }
+  } else {
+    const toRule = split.filter((i) => i.d.canRule).length;
+    if (toRule) out.push({ key: 'rule', tab: 'disputes', text: `Rule on ${plural(toRule, 'item')} still split, giving the committee's reason.` });
+  }
+  if ((member.isChair || member.isSecretary) && stillDisputed === 0) {
+    out.push({ key: 'close', tab: null, text: 'Every disputed item is settled - close the exercise.' });
+  }
+  return out;
+}
+
 async function view(req, res) {
-  const member = await loadMember(req, res);
+  const member = await loadMember(req, res, { forSigning: true });
   if (!member) return;
+  if (req.signingReport) {
+    return res.json(signing.closedView({ name: member.name, vacancy: member.exercise.vacancy, report: req.signingReport, key: `committee:${member.id}` }));
+  }
   const { exercise } = member;
   const assignments = await model.findMemberAssignments(member.id);
   const body = {
@@ -235,10 +301,35 @@ async function view(req, res) {
   if (member.isChair && exercise.status === 'Rating') {
     body.moderation = { allowed: true, pending: (body.progress || []).filter((p) => p.assigned > 0 && !p.submitted).map((p) => p.name) };
   }
+  // The joint review's phase, and whether this member ends the discussion
+  // (the chair) or may reopen it (the chair, while rulings are being made).
+  if (exercise.status === 'Moderation') {
+    const phase = reviewPhase(exercise);
+    const stillSplit = (body.disputes || []).reduce((n, d) => n + d.items.filter((i) => !i.decision && !i.agreed).length, 0);
+    body.review = {
+      phase,
+      rulingStartedAt: exercise.rulingStartedAt, rulingStartedBy: exercise.rulingStartedBy,
+      stillSplit,
+      canEndDiscussion: member.isChair && phase === 'discussion' && scoringOf(exercise) >= 2,
+      canReopenDiscussion: member.isChair && phase === 'rulings' && scoringOf(exercise) >= 2
+    };
+  }
   // Who may close it from here, and what still stands in the way.
   if ((member.isSecretary || member.isChair) && exercise.status === 'Moderation') {
     const disputed = ranking.rows.filter((r) => r.band === 'Disputed').map((r) => r.candidateName);
     body.close = { allowed: true, disputed };
+  }
+  // What is waiting for them, and the joint review's latest news (16 Dec 2026).
+  body.pending = pendingFor(exercise, member, {
+    assignments,
+    disputes: body.disputes || [],
+    raters: (body.progress || []).filter((p) => p.assigned > 0),
+    stillDisputed: ranking ? ranking.rows.filter((r) => r.band === 'Disputed').length : 0
+  });
+  if (exercise.status === 'Moderation') {
+    const withdrawn = Array.isArray(exercise.withdrawnRulings) ? exercise.withdrawnRulings : [];
+    const last = withdrawn[withdrawn.length - 1];
+    body.review.lastWithdrawal = last ? { by: last.withdrawnBy, at: last.withdrawnAt, reason: last.withdrawnReason } : null;
   }
   res.json(body);
 }
@@ -249,8 +340,19 @@ async function view(req, res) {
 // member (not the chair) stood down from. canRule says whether this member
 // rules on that applicant: the chair, or the acting chair HR named;
 // `role` says which ('chair' | 'acting' | 'member').
+// The joint review's phase (16 Dec 2026): 'discussion' - members, the chair
+// included, may change their votes and nobody rules - until the chair ends
+// it, then 'rulings' on what is still split. Scoring 1 has no vote changes,
+// so the chair rules from the start.
+function reviewPhase(exercise) {
+  if (scoringOf(exercise) < 2) return 'rulings';
+  return exercise.rulingStartedAt ? 'rulings' : 'discussion';
+}
+
 async function disputesFor(exercise, member, ranking) {
   const { rows } = ranking || await computeRanking(exercise);
+  const phase = reviewPhase(exercise);
+  const withdrawn = Array.isArray(exercise.withdrawnRulings) ? exercise.withdrawnRulings : [];
   const changes = scoringOf(exercise) >= 2 ? (await model.findRatingChanges(exercise.id)) || [] : [];
   const essential = exercise.criteria.filter((c) => c.kind === 'Essential');
   const changed = (r, criterionId) => changes.some((h) => h.assignment.applicationId === r.applicationId && h.criterionId === criterionId);
@@ -278,10 +380,12 @@ async function disputesFor(exercise, member, ranking) {
             // Scoring 2: the member's own counted vote, which they may change
             // (with a reason) until the item is settled.
             myVote: mine ? mine.ratings[c.id]?.value ?? null : null,
-            canRevise: scoringOf(exercise) >= 2 && Boolean(mine) && !decision && r.disputed.includes(c.id),
+            // ... only while the discussion is open.
+            canRevise: phase === 'discussion' && Boolean(mine) && !decision && r.disputed.includes(c.id),
             history: changes.filter((h) => h.assignment.applicationId === r.applicationId && h.criterionId === c.id)
               .map((h) => ({ name: h.memberName, from: h.fromValue, to: h.toValue, reason: h.reason, at: h.changedAt })),
-            decision: decision ? { outcome: decision.outcome, reason: decision.reason, by: decision.decidedByName } : null,
+            decision: decision ? { outcome: decision.outcome, reason: decision.reason, by: decision.decidedByName, at: decision.decidedAt } : null,
+            withdrawn: withdrawn.filter((w) => w.applicationId === r.applicationId && w.criterionId === c.id),
             // Agreed by the members at the review (their votes now all the same).
             agreed: !decision && !r.disputed.includes(c.id) ? r.criteria.find((x) => x.id === c.id)?.outcome || null : null,
             ratings: r.raters.filter((x) => x.submitted && !x.conflict).map((x) => ({
@@ -415,6 +519,10 @@ async function decide(req, res) {
   const member = await loadMember(req, res);
   if (!member) return;
   if (member.exercise.status !== 'Moderation') return res.status(422).json({ error: 'Rulings are made at moderation' });
+  // Rulings only once the chair has ended the discussion (16 Dec 2026).
+  if (reviewPhase(member.exercise) === 'discussion') {
+    return res.status(409).json({ error: 'The committee is still discussing - end the discussion before ruling on what is still split', code: 'DISCUSSION_OPEN' });
+  }
   const applicationId = Number(req.body.applicationId);
   const criterion = member.exercise.criteria.find((c) => c.id === req.body.criterionId);
   if (!criterion || criterion.kind !== 'Essential') return res.status(400).json({ error: 'Choose an essential criterion' });
@@ -425,7 +533,8 @@ async function decide(req, res) {
   const disputes = await disputesFor(member.exercise, member);
   const entry = disputes.find((d) => d.applicationId === applicationId);
   if (!entry) return res.status(403).json({ error: 'Only the chair, or the acting chair HR named for this applicant, can rule on it' });
-  if (!entry.items.some((i) => i.criterionId === criterion.id)) {
+  const item = entry.items.find((i) => i.criterionId === criterion.id);
+  if (!item) {
     return res.status(422).json({ error: 'That item is not in dispute' });
   }
   if (!entry.canRule) {
@@ -433,11 +542,111 @@ async function decide(req, res) {
       ? `${entry.actingChair} is ruling on this applicant in your place`
       : 'You declared a conflict of interest for this applicant - HR will name an acting chair for it' });
   }
+  // A ruling is changed only by withdrawing it (kept on record) first.
+  if (item.decision) return res.status(409).json({ error: 'This item has already been ruled on - withdraw that ruling first to change it', code: 'ALREADY_RULED' });
+  if (item.agreed) return res.status(422).json({ error: 'The committee agreed on this item at the review - there is nothing to rule on' });
   await model.upsertDecision(member.exercise.id, applicationId, criterion.id, {
     outcome: req.body.outcome, reason, decidedByMemberId: member.id, decidedByName: member.name
   });
   broadcastDashboardEvent('ShortlistCommitteeUpdated', { vacancyId: member.exercise.vacancyId });
+  await tellIfAllSettled(member.exercise, member);
   res.json({ message: 'Ruling recorded.' });
+}
+
+// Once nothing is left in dispute, whoever closes the exercise - the
+// secretary and the chair - is told, except the member who just settled it.
+async function tellIfAllSettled(exercise, byMember) {
+  try {
+    const fresh = await model.findExerciseByVacancy(exercise.vacancyId);
+    const { rows } = await computeRanking(fresh);
+    if (rows.some((r) => r.band === 'Disputed')) return;
+    const vacancy = await vacancyModel.findById(exercise.vacancyId);
+    for (const m of fresh.members.filter((x) => (x.isSecretary || x.isChair) && x.id !== byMember.id)) {
+      await emailMember(m, vacancy, fresh, 'allSettled');
+    }
+  } catch (err) {
+    console.error('Telling the committee nothing is left in dispute failed:', err.message);
+  }
+}
+
+// The members told about a change of phase: everyone but the chair, who made it.
+const othersThanChair = (exercise) => exercise.members.filter((m) => !m.isChair);
+
+// POST rulings/start - the chair ends the discussion (16 Dec 2026): votes
+// can no longer change, and the chair (and any acting chair) rules on what is
+// still split. Every other member is emailed.
+async function endDiscussion(req, res) {
+  const member = await loadMember(req, res);
+  if (!member) return;
+  const { exercise } = member;
+  if (exercise.status !== 'Moderation') return res.status(422).json({ error: 'The discussion is part of the joint review, once rating has closed' });
+  if (!member.isChair) return res.status(403).json({ error: 'Only the chair ends the discussion' });
+  if (reviewPhase(exercise) !== 'discussion') return res.status(409).json({ error: 'The discussion has already ended', code: 'DISCUSSION_ENDED' });
+  const disputes = await disputesFor(exercise, member);
+  const split = disputes.flatMap((d) => d.items.filter((i) => !i.decision && !i.agreed).map((i) => ({ ...i, candidateName: d.candidateName })));
+  const moved = await model.startRulings(exercise.id, member.name);
+  if (moved.count === 0) return res.status(409).json({ error: 'The discussion has already ended', code: 'DISCUSSION_ENDED' });
+  await prisma.auditLog.create({
+    data: { entityType: 'Vacancy', entityId: exercise.vacancyId, action: `Shortlisting committee discussion ended by ${member.name} (chair)`, payload: { stillSplit: split.length } }
+  });
+  const vacancy = await vacancyModel.findById(exercise.vacancyId);
+  const note = split.length ? `${split.length} item${split.length === 1 ? '' : 's'} still split` : 'nothing - every item was settled in the discussion';
+  for (const m of othersThanChair(exercise)) await emailMember(m, vacancy, exercise, 'discussionEnded', { note });
+  broadcastDashboardEvent('ShortlistCommitteeUpdated', { vacancyId: exercise.vacancyId });
+  if (!split.length) await tellIfAllSettled(exercise, member);
+  res.json({ message: split.length ? `The discussion has ended. Rule on the ${split.length} item(s) still split.` : 'The discussion has ended - nothing is left to rule on.' });
+}
+
+// DELETE rulings/start - the chair reopens the discussion: votes on items
+// still split can change again; rulings already made stand.
+async function reopenDiscussion(req, res) {
+  const member = await loadMember(req, res);
+  if (!member) return;
+  const { exercise } = member;
+  if (exercise.status !== 'Moderation') return res.status(422).json({ error: 'The discussion is part of the joint review, once rating has closed' });
+  if (!member.isChair) return res.status(403).json({ error: 'Only the chair reopens the discussion' });
+  if (scoringOf(exercise) < 2) return res.status(422).json({ error: 'This exercise is settled by the chair alone' });
+  const moved = await model.reopenDiscussion(exercise.id);
+  if (moved.count === 0) return res.status(409).json({ error: 'The discussion is already open', code: 'DISCUSSION_OPEN' });
+  await prisma.auditLog.create({
+    data: { entityType: 'Vacancy', entityId: exercise.vacancyId, action: `Shortlisting committee discussion reopened by ${member.name} (chair)`, payload: {} }
+  });
+  const vacancy = await vacancyModel.findById(exercise.vacancyId);
+  for (const m of othersThanChair(exercise)) await emailMember(m, vacancy, exercise, 'discussionReopened', { note: `${member.name} (chair) reopened it` });
+  broadcastDashboardEvent('ShortlistCommitteeUpdated', { vacancyId: exercise.vacancyId });
+  res.json({ message: 'The discussion is open again - members can change their votes on the items still split.' });
+}
+
+// POST decisions/withdraw { applicationId, criterionId, reason } - whoever
+// may rule on that applicant withdraws a ruling (16 Dec 2026), giving a
+// reason (10+ characters). The ruling is kept in withdrawnRulings (and the
+// report), the item is split again and the discussion reopens for everyone.
+async function withdrawRuling(req, res) {
+  const member = await loadMember(req, res);
+  if (!member) return;
+  const { exercise } = member;
+  if (exercise.status !== 'Moderation') return res.status(422).json({ error: 'Rulings can be withdrawn only during the joint review' });
+  const applicationId = Number(req.body.applicationId);
+  const reason = typeof req.body.reason === 'string' ? req.body.reason.trim().slice(0, 2000) : '';
+  if (reason.length < 10) return res.status(400).json({ error: 'Say why you are withdrawing the ruling (10 characters or more)', code: 'REASON_REQUIRED' });
+  const entry = (await disputesFor(exercise, member)).find((d) => d.applicationId === applicationId);
+  const item = entry?.items.find((i) => i.criterionId === req.body.criterionId);
+  if (!item || !item.decision) return res.status(404).json({ error: 'There is no ruling on that item' });
+  if (!entry.canRule) return res.status(403).json({ error: 'Only whoever rules on this applicant can withdraw its ruling' });
+  const decision = (exercise.decisions || []).find((d) => d.applicationId === applicationId && d.criterionId === item.criterionId);
+  const done = await model.withdrawDecision(exercise, decision, { withdrawnReason: reason, withdrawnBy: member.name, withdrawnAt: new Date() });
+  if (!done) return res.status(409).json({ error: 'That ruling has already been withdrawn' });
+  await prisma.auditLog.create({
+    data: {
+      entityType: 'Vacancy', entityId: exercise.vacancyId, action: `Shortlisting committee ruling withdrawn by ${member.name}`,
+      payload: { applicationId, criterionId: item.criterionId, outcome: decision.outcome, reason }
+    }
+  });
+  const vacancy = await vacancyModel.findById(exercise.vacancyId);
+  const note = `${member.name} withdrew the ruling on "${item.label}" for ${entry.candidateName} - ${reason}`;
+  for (const m of exercise.members.filter((x) => x.id !== member.id)) await emailMember(m, vacancy, exercise, 'discussionReopened', { note });
+  broadcastDashboardEvent('ShortlistCommitteeUpdated', { vacancyId: exercise.vacancyId });
+  res.json({ message: 'Ruling withdrawn. The item is split again and the discussion is open - members can change their votes on it.' });
 }
 
 // Whether the member may open this document - one of their own applicants'
@@ -487,6 +696,9 @@ async function revise(req, res) {
   if (value !== committee.MET && value !== committee.NOT_MET) return res.status(400).json({ error: 'Choose Met or Not met' });
   const reason = typeof req.body.reason === 'string' ? req.body.reason.trim().slice(0, 2000) : '';
   if (reason.length < 10) return res.status(400).json({ error: 'Say why you are changing your vote (10 characters or more)' });
+  if (reviewPhase(exercise) === 'rulings') {
+    return res.status(409).json({ error: 'The chair has ended the discussion - votes can no longer be changed', code: 'DISCUSSION_ENDED' });
+  }
 
   const disputes = await disputesFor(exercise, member);
   const item = disputes.find((d) => d.applicationId === applicationId)?.items.find((i) => i.criterionId === criterion.id);
@@ -612,7 +824,21 @@ async function startModeration(req, res) {
   return view(req, res);
 }
 
+
+// Once closed (17 Dec 2026) the link opens the report for the member to sign.
+// POST /:token/report/sign - they sign it (reportSigningService).
+async function signReport(req, res) {
+  const member = await loadMember(req, res, { forSigning: true });
+  if (!member) return;
+  if (!req.signingReport) return res.status(409).json({ error: 'The report is ready to sign once the exercise has closed' });
+  return signing.signOnLink(req, res, { report: req.signingReport, key: `committee:${member.id}`, name: member.name, method: verification.methodFor(member) });
+}
+
+// Handing over their place (17 Dec 2026, services/seatHandoverService.js).
+const { handover, requestHandover, withdrawHandover } = require('../services/seatHandoverService').linkHandlers('Shortlisting', (req, res) => loadMember(req, res));
+
 module.exports = {
-  sendCode, verify, signInWithMicrosoft, signOut, view, applicant, advert, scores, revise, saveRatings, declareConflict, submit, decide, close, file, filePreview,
-  updateSheet, lockSheet, openRating, startModeration
+  handover, requestHandover, withdrawHandover,
+  signReport, sendCode, verify, signInWithMicrosoft, signOut, view, applicant, advert, scores, revise, saveRatings, declareConflict, submit, decide, close, file, filePreview,
+  updateSheet, lockSheet, openRating, startModeration, endDiscussion, reopenDiscussion, withdrawRuling, reviewPhase, pendingFor, disputesFor
 };

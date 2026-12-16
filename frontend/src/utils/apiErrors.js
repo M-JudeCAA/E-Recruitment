@@ -6,6 +6,22 @@
 
 // code -> { title, next }: next is the "what now" line under the message.
 export const BLOCKING_ERRORS = {
+  HANDOVER_DECIDED: {
+    title: 'Already dealt with',
+    next: 'Someone else has approved, refused or withdrawn this handover. The page now shows where it stands.'
+  },
+  HANDOVER_PENDING: {
+    title: 'A handover is already waiting',
+    next: 'A Principal HR Officer approves or refuses the one waiting first - or whoever asked for it withdraws it.'
+  },
+  HANDOVER_NEEDS_PHRO: {
+    title: 'A Principal HR Officer approves handovers',
+    next: 'Send it for approval instead - a Principal HR Officer, Manager or Director approves it.'
+  },
+  SEAT_HANDED_OVER: {
+    title: 'That place has been handed over',
+    next: 'Someone has already taken over this place. Refresh the page to see who.'
+  },
   EXCO_ORDER: {
     title: 'EXCO set the order of appointment',
     next: 'EXCO changed the order on the interview report. Keep the candidates it placed in its order on the merit list.'
@@ -52,6 +68,8 @@ export const BLOCKING_ERRORS = {
   CHECK_CHANGED: { title: 'This check changed', next: 'The candidate or someone in HR changed it meanwhile. Reload and look again.' },
   NOMINATION_NOT_APPROVED: { title: 'The committee isn\'t approved yet', next: 'The DHRA approves the committee before rating can open.' },
   EXCO_APPROVAL_REQUIRED: { title: 'EXCO hasn\'t approved the shortlist', next: 'Record EXCO\'s decision on the Interviews step first.' },
+  EXCO_MINUTE_MISSING: { title: 'EXCO\'s minute is missing', next: 'Attach EXCO\'s minute to each decision listed - in EXCO\'s decisions on the Interviews tab - then close the vacancy.' },
+  MINUTE_REQUIRED: { title: 'EXCO\'s minute is needed', next: 'Ending the recruitment closes the vacancy, so attach EXCO\'s minute with the decision.' },
   EXCO_SHORTLIST_DECISION_REQUIRED: { title: 'EXCO hasn\'t decided on the shortlist yet', next: 'Record EXCO\'s decision on the shortlisting report first; the interview panel follows it.' },
   PANEL_NOT_APPROVED: { title: 'The interview panel isn\'t approved yet', next: 'Set up the interview panel and have the DHRA approve it; then book the interviews.' },
   STAGES_NOT_DECIDED: { title: 'A cut-off stage is still open', next: 'Interviews follow the cut-off stages: finish each stage and record EXCO\'s decision on its report first.' },

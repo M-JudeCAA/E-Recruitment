@@ -47,7 +47,7 @@ test('everyone who passed is the proposed shortlist; a Principal HR Officer send
   expect(await screen.findByText(/everyone the committee passed: 2 applicant\(s\), in its order/)).toBeInTheDocument();
   expect(screen.queryByLabelText('How many to interview')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: /Send to the DHRA/ })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: /Print the shortlisting report/ })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Open the shortlisting report/ })).toBeInTheDocument();
 });
 
 test('a Senior HR Officer sees who sends it, with no button', async () => {

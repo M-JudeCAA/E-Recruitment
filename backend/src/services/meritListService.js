@@ -210,7 +210,7 @@ async function getBoard(vacancyId) {
 // waiting for, or null.
 const PANEL_GATES = {
   panel: { code: 'PANEL_NOT_CLOSED', message: 'The interview panel is still scoring - close it, then record EXCO’s decision on its report: that sets the merit list' },
-  exco: { code: 'EXCO_REPORT_APPROVAL_REQUIRED', message: 'The merit list is set by EXCO’s decision on the interview report - record it with the signed minute' },
+  exco: { code: 'EXCO_REPORT_APPROVAL_REQUIRED', message: 'The merit list is set by EXCO’s decision on the interview report - record that decision first' },
   fromExco: { code: 'MERIT_FROM_EXCO', message: 'This merit list was set by EXCO’s decision on the interview report and is not proposed or approved here' }
 };
 async function panelGate(vacancyId) {
