@@ -33,6 +33,7 @@ const KIND_LABELS = {
   approveCommittee: 'Committee approval',
   reviseCommittee: 'Returned committee',
   committeeSetup: 'Committee setup',
+  committeeSheet: 'Committee assessment sheet',
   openRating: 'Open rating',
   proposeShortlist: 'Propose shortlist',
   sendShortlist: 'Send shortlist to the DHRA',
