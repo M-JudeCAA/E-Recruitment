@@ -1,6 +1,8 @@
 jest.mock('../src/config/db', () => require('./__mocks__/db'));
 jest.mock('../src/utils/mailer', () => ({ sendMail: jest.fn().mockResolvedValue({}) }));
 jest.mock('../src/services/inboxService', () => ({ forStaff: jest.fn() }));
+jest.mock('../src/services/conflictOfInterestService', () => ({ vacancyIdsAppliedForByStaff: jest.fn().mockResolvedValue([]) }));
+const conflict = require('../src/services/conflictOfInterestService');
 const prisma = require('../src/config/db');
 const { sendMail } = require('../src/utils/mailer');
 const inbox = require('../src/services/inboxService');
@@ -23,6 +25,9 @@ beforeEach(() => {
   prisma.notification.findMany.mockResolvedValue([]);
   prisma.notification.findFirst.mockResolvedValue(null);
   prisma.notification.create.mockResolvedValue({});
+  prisma.application.findMany.mockResolvedValue([]);
+  prisma.vacancy.findMany.mockResolvedValue([]);
+  conflict.vacancyIdsAppliedForByStaff.mockResolvedValue([]);
 });
 
 const inAppRows = () => prisma.notification.create.mock.calls.map((c) => c[0].data).filter((d) => d.channel === 'InApp');
@@ -78,4 +83,71 @@ test("one person's failure doesn't stop the rest", async () => {
   await run(NOW);
   expect(inAppRows()).toEqual([expect.objectContaining({ recipientId: 8 })]);
   console.error.mockRestore();
+});
+
+describe('the applications summary in the morning email', () => {
+  const fresh = [{ vacancyId: 3 }, { vacancyId: 3 }, { vacancyId: 4 }];
+  const all = [...fresh, { vacancyId: 3 }, { vacancyId: 4 }, { vacancyId: 4 }];
+  beforeEach(() => {
+    inbox.forStaff.mockResolvedValue({ items: [] });
+    prisma.application.findMany.mockImplementation(({ where }) => Promise.resolve(where.submittedDate ? fresh : all));
+    prisma.vacancy.findMany.mockResolvedValue([
+      { id: 3, jobRef: 'UCAA/ADV/INT/003/2026', title: 'Accountant', deadline: new Date('2026-10-30T14:00:00Z'), status: 'Open' },
+      { id: 4, jobRef: 'UCAA/ADV/EXT/004/2026', title: 'Driver', deadline: new Date('2026-10-01T14:00:00Z'), status: 'Open' }
+    ]);
+  });
+
+  test("counts yesterday's applications per vacancy, in one email with no in-app notice", async () => {
+    await run(NOW);
+    // Tuesday 13 Oct, 00:00 to 24:00 in Kampala.
+    expect(prisma.application.findMany.mock.calls[0][0].where.submittedDate).toEqual({
+      gte: new Date('2026-10-12T21:00:00.000Z'), lt: new Date('2026-10-13T21:00:00.000Z')
+    });
+    expect(sendMail).toHaveBeenCalledTimes(1);
+    const mail = sendMail.mock.calls[0][0];
+    expect(mail.subject).toBe('e-Recruitment: 3 new applications');
+    expect(mail.html).toContain('3 new applications yesterday');
+    expect(mail.html).toContain('UCAA/ADV/INT/003/2026 Accountant');
+    expect(mail.html).toContain('applications closed');
+    expect(inAppRows()).toEqual([]);
+    expect(prisma.notification.create).toHaveBeenCalledWith({ data: expect.objectContaining({ channel: 'Email', taskType: 'PendingApprovalsDigest' }) });
+  });
+
+  test('Monday covers Friday to Sunday', async () => {
+    await run(new Date('2026-10-19T07:00:00.000Z'));
+    expect(prisma.application.findMany.mock.calls[0][0].where.submittedDate.gte).toEqual(new Date('2026-10-15T21:00:00.000Z'));
+    expect(sendMail.mock.calls[0][0].html).toContain('since Fri, 16 Oct 2026');
+  });
+
+  test('approvals and applications go in the same email', async () => {
+    prisma.notification.findMany.mockResolvedValue([{ taskType: 'VacancyApproval', taskId: 1 }]);
+    inbox.forStaff.mockResolvedValue({ items: [vacancyItem(1, 3)] });
+    await run(NOW);
+    expect(sendMail).toHaveBeenCalledTimes(1);
+    expect(sendMail.mock.calls[0][0].subject).toBe('e-Recruitment: 1 approval waiting, 3 new applications');
+    expect(sendMail.mock.calls[0][0].html).toContain('Vacancy approval: Vacancy 1');
+    expect(sendMail.mock.calls[0][0].html).toContain('Accountant');
+  });
+
+  test('leaves out vacancies they applied for, and sends nothing when that is all', async () => {
+    conflict.vacancyIdsAppliedForByStaff.mockResolvedValue([3, 4]);
+    await run(NOW);
+    expect(sendMail).not.toHaveBeenCalled();
+
+    conflict.vacancyIdsAppliedForByStaff.mockResolvedValue([3]);
+    await run(NOW);
+    expect(sendMail.mock.calls[0][0].html).not.toContain('Accountant');
+    expect(sendMail.mock.calls[0][0].subject).toBe('e-Recruitment: 1 new application');
+  });
+
+  test('not twice in a day, and nothing with no new applications', async () => {
+    prisma.notification.findFirst.mockResolvedValue({ id: 5 });
+    await run(NOW);
+    expect(sendMail).not.toHaveBeenCalled();
+
+    prisma.notification.findFirst.mockResolvedValue(null);
+    prisma.application.findMany.mockResolvedValue([]);
+    await run(NOW);
+    expect(sendMail).not.toHaveBeenCalled();
+  });
 });

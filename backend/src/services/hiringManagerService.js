@@ -104,6 +104,10 @@ const MESSAGES = {
     subject: 'offer not taken up',
     body: `<p>The offer to <strong>${escapeHtml(d.candidateName)}</strong> was ${escapeHtml(d.outcome)}.${d.promotedName ? ` <strong>${escapeHtml(d.promotedName)}</strong>, next on the merit list, moves up.` : ''}</p>`
   }),
+  excoDecision: (v, d) => ({
+    subject: `EXCO ${d.outcome}`,
+    body: `<p>EXCO's decision on the ${escapeHtml(d.report)}: <strong>${escapeHtml(d.outcome)}</strong>.${d.next ? ` ${escapeHtml(d.next)}` : ''}</p>`
+  }),
   closed: (v, d) => ({
     subject: 'closed',
     body: `<p>The vacancy has been closed${d.reason ? `: ${escapeHtml(d.reason)}` : '.'}</p>`

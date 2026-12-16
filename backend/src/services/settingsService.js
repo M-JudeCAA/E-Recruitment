@@ -20,6 +20,11 @@ const DEFINITIONS = {
       return Number.isInteger(env) && env >= 90 ? env : 730;
     },
     min: 90, max: 3650
+  },
+  reservePoolMonths: {
+    label: 'Keep the reserve list after the merit list is approved for (months)',
+    help: 'Reserves can be moved up and offered the job only within this time after the merit list is approved. Then the reserve list lapses: the remaining reserves are told their application was not successful (services/reservePoolService.js).',
+    default: () => 6, min: 1, max: 24
   }
 };
 

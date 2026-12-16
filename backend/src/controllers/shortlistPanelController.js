@@ -1,9 +1,20 @@
 const model = require('../models/shortlistCommitteeModel');
 const committee = require('../services/shortlistCommitteeService');
-const { computeRanking } = require('./shortlistCommitteeController');
+const {
+  computeRanking, closeExercise, sheetChanges, sheetEditor, setSheetLock, setupAccess, openRatingFor, startModerationFor
+} = require('./shortlistCommitteeController');
+const prisma = require('../config/db');
+const { sendError } = require('../utils/errorResponse');
 const { sendUploadedFile, sendPreview, downloadOptions } = require('./fileController');
 const accessLog = require('../services/accessLogService');
 const { broadcastDashboardEvent } = require('../realtime/dashboardSocket');
+const vacancyModel = require('../models/vacancyModel');
+const { toPublicVacancy } = require('../utils/publicVacancy');
+const verification = require('../services/committeeVerificationService');
+const { sendMail } = require('../utils/mailer');
+const { escapeHtml } = require('../utils/interviewFormat');
+const { verifyIdToken, EntraAuthError } = require('../services/entraAuthService');
+const { internalFrontendUrl } = require('../config/frontendUrl');
 
 // Public - a shortlisting committee member's private link (no account, no
 // JWT; committee members are never HR staff). A member sees only the
@@ -13,6 +24,16 @@ const { broadcastDashboardEvent } = require('../realtime/dashboardSocket');
 // rater's view, to rule on - except for an applicant the chair stood down
 // from, whose items go to the acting chair HR names for them. Documents open through this link only for the
 // member's own applicants.
+//
+// The secretary rates nobody (UAT, 14 Dec 2026): their link shows how
+// rating stands and, at moderation, the disputed items and scores. The chair
+// or the secretary closes the exercise from their link once every dispute is
+// settled (close).
+//
+// Before rating (UAT, 14 Dec 2026): once the DHRA approves the committee the
+// chair's and secretary's links work. The secretary - the chair when there
+// is none - edits the assessment sheet and locks it; the chair opens rating
+// and, after it, starts the joint review. HR can do each of these too.
 
 function parseJsonList(text) {
   try {
@@ -23,23 +44,132 @@ function parseJsonList(text) {
   }
 }
 
-async function loadMember(req, res) {
+// verified: false for the sign-in calls themselves (request a code, check it).
+async function loadMember(req, res, { verified = true } = {}) {
   const member = await model.findMemberByToken(req.params.token);
   if (!member) { res.status(410).json({ error: 'This link is no longer valid - ask HR for the current one' }); return null; }
   // Who is acting through the link, for the audit and activity logs.
   req.committeeMember = { id: member.id, name: member.name, email: member.email };
   const { status } = member.exercise;
-  if (status === 'Setup') { res.status(410).json({ error: 'Rating has not opened yet - HR will let you know' }); return null; }
+  if (status === 'Setup' && !setupAccess(member.exercise, member)) { res.status(410).json({ error: 'Rating has not opened yet - HR will let you know' }); return null; }
   if (status === 'Closed') { res.status(410).json({ error: 'This shortlisting exercise has closed. Thank you.' }); return null; }
   if (member.exercise.accessExpiresAt && new Date(member.exercise.accessExpiresAt) <= new Date()) {
     res.status(410).json({ error: 'Access to this shortlisting exercise has ended. Please contact HR if you still need it.' }); return null;
   }
+  // The second step: the link opens nothing until the member has entered a
+  // code emailed to them, in this browser (committeeVerificationService).
+  if (verified && !verification.isVerified(req, member)) {
+    const method = verification.methodFor(member);
+    res.status(401).json({
+      error: method === 'microsoft' ? 'Sign in with your UCAA Microsoft account to open this page' : 'Enter the code we email you to open this page',
+      code: 'VERIFICATION_REQUIRED',
+      method,
+      // Microsoft sign-in works on Internal Careers (its redirect address is
+      // registered there) - the page moves there if opened elsewhere.
+      signInUrl: method === 'microsoft' ? `${internalFrontendUrl}/shortlist-panel/${member.token}` : null,
+      name: member.name,
+      email: verification.maskEmail(member.email),
+      vacancy: { jobRef: member.exercise.vacancy?.jobRef, title: member.exercise.vacancy?.title },
+      codeSent: Boolean(member.codeSentAt && member.codeExpiresAt && new Date(member.codeExpiresAt) > new Date())
+    });
+    return null;
+  }
   return member;
 }
 
-function completeFor(criteria, assignment) {
-  return Boolean(assignment.conflictAt) || criteria.every((c) => assignment.ratings.some((r) => r.criterionId === c.id));
+// POST code - emails the member a one-time code (at most one a minute).
+async function sendCode(req, res) {
+  const member = await loadMember(req, res, { verified: false });
+  if (!member) return;
+  if (verification.methodFor(member) === 'microsoft') {
+    return res.status(400).json({ error: 'Sign in with your UCAA Microsoft account instead', code: 'USE_MICROSOFT' });
+  }
+  const wait = verification.resendWait(member);
+  if (wait > 0) return res.status(429).json({ error: `A code was sent a moment ago - you can ask for another in ${wait} seconds`, code: 'CODE_RECENTLY_SENT', retryAfter: wait });
+  const { code, data } = verification.issueCode(member);
+  await model.updateMember(member.id, data);
+  const vacancy = member.exercise.vacancy || {};
+  const sent = await sendMail({
+    from: 'public',
+    to: member.email,
+    subject: 'Your sign-in code for the shortlisting committee',
+    html: `<p>Dear ${escapeHtml(member.name)},</p>
+<p>Your code to open the shortlisting committee page for <strong>${escapeHtml(vacancy.jobRef || '')} ${escapeHtml(vacancy.title || '')}</strong> is:</p>
+<p style="font-size:28px;font-weight:700;letter-spacing:6px;margin:12px 0">${code}</p>
+<p>It works for ${verification.CODE_MINUTES === 1 ? '1 minute' : `${verification.CODE_MINUTES} minutes`}, so enter it straight away. If you didn't ask for it, ignore this email - nobody can open the page without it - and let HR know.</p>
+<p>UCAA Human Resources</p>`
+  }).catch(() => null);
+  if (!sent) return res.status(502).json({ error: 'We could not send the code just now - please try again in a minute, or contact HR', code: 'CODE_NOT_SENT' });
+  res.json({ message: `We have emailed a code to ${verification.maskEmail(member.email)}.`, email: verification.maskEmail(member.email), minutes: verification.CODE_MINUTES });
 }
+
+// POST entra { idToken } - a member with a UCAA address signs in with their
+// Microsoft account (the candidate app registration, as on Internal
+// Careers). It must be the account of the address HR invited.
+async function signInWithMicrosoft(req, res) {
+  const member = await loadMember(req, res, { verified: false });
+  if (!member) return;
+  if (verification.methodFor(member) !== 'microsoft') {
+    return res.status(400).json({ error: 'This link signs in with an emailed code', code: 'USE_CODE' });
+  }
+  let identity;
+  try {
+    identity = await verifyIdToken(req.body?.idToken, 'candidate');
+  } catch (err) {
+    if (err instanceof EntraAuthError) return res.status(err.status).json({ error: err.message });
+    throw err;
+  }
+  if (identity.email !== String(member.email).trim().toLowerCase()) {
+    return res.status(403).json({
+      error: `This link is for ${verification.maskEmail(member.email)} - sign in with that Microsoft account (you signed in as ${identity.email})`,
+      code: 'WRONG_ACCOUNT'
+    });
+  }
+  await model.updateMember(member.id, { verifiedAt: new Date() });
+  verification.setSession(req, res, member);
+  res.json({ message: 'Signed in.' });
+}
+
+// POST verify { code } - a correct code opens the link in this browser.
+async function verify(req, res) {
+  const member = await loadMember(req, res, { verified: false });
+  if (!member) return;
+  if (verification.methodFor(member) === 'microsoft') {
+    return res.status(400).json({ error: 'Sign in with your UCAA Microsoft account instead', code: 'USE_MICROSOFT' });
+  }
+  const result = verification.checkCode(member, req.body?.code);
+  if (!result.ok) {
+    if (result.reason === 'wrong') {
+      await model.updateMember(member.id, { codeAttempts: { increment: 1 } });
+      return res.status(400).json({
+        error: result.attemptsLeft > 0 ? `That code is not right - ${result.attemptsLeft} attempt${result.attemptsLeft === 1 ? '' : 's'} left` : 'That code is not right. Ask for a new code.',
+        code: 'CODE_WRONG', attemptsLeft: result.attemptsLeft
+      });
+    }
+    const message = { none: 'Ask for a code first', expired: 'That code has expired - ask for a new one', locked: 'Too many wrong attempts - ask for a new code' }[result.reason];
+    return res.status(400).json({ error: message, code: `CODE_${result.reason.toUpperCase()}` });
+  }
+  await model.updateMember(member.id, { codeHash: null, codeExpiresAt: null, codeAttempts: 0, verifiedAt: new Date() });
+  verification.setSession(req, res, member);
+  res.json({ message: 'Signed in.' });
+}
+
+// DELETE session - signs this browser out of the link.
+async function signOut(req, res) {
+  const member = await loadMember(req, res, { verified: false });
+  if (!member) return;
+  verification.clearSession(req, res, member);
+  res.json({ message: 'Signed out.' });
+}
+
+// Every criterion rated on the exercise's scale - a "Partly met" left from
+// before scoring 2 is not a rating, so the member is asked to choose again.
+function completeFor(criteria, assignment, scoring = committee.SCORING) {
+  return Boolean(assignment.conflictAt)
+    || criteria.every((c) => assignment.ratings.some((r) => r.criterionId === c.id && committee.validRating(c, r.value, scoring)));
+}
+
+const scoringOf = (exercise) => exercise.scoring || committee.SCORING;
 
 // GET - the member's list and where they stand.
 async function view(req, res) {
@@ -50,51 +180,110 @@ async function view(req, res) {
   const body = {
     name: member.name,
     isChair: member.isChair,
+    isSecretary: member.isSecretary,
     stage: exercise.status,
     vacancy: exercise.vacancy,
     ratingDeadline: exercise.ratingDeadline,
+    moderationDeadline: exercise.moderationDeadline,
     submittedAt: member.submittedAt,
     criteria: exercise.criteria,
+    scoring: scoringOf(exercise),
+    // What each criterion is worth (scoring 2), shown beside it.
+    points: scoringOf(exercise) >= 2 ? committee.sheetPoints(exercise.criteria).points : null,
+    passMark: scoringOf(exercise) >= 2 ? committee.PASS_MARK : null,
     applicants: assignments.map((a) => ({
       applicationId: a.applicationId,
       candidateName: a.application.candidate.fullName,
       calibration: a.calibration,
       conflict: Boolean(a.conflictAt),
       rated: a.ratings.length,
-      complete: completeFor(exercise.criteria, a)
+      complete: completeFor(exercise.criteria, a, scoringOf(exercise))
     }))
   };
-  if (exercise.status === 'Moderation') {
-    const disputes = await disputesFor(exercise, member);
-    if (member.isChair || disputes.length) body.disputes = disputes;
+  // Every member follows the moderation (UAT, 3 Dec 2026: their link
+  // stays useful after they submit); only the chair or an acting chair rules.
+  // Before rating: the sheet, for the secretary to lock and the chair to open.
+  if (exercise.status === 'Setup') {
+    const vacancy = await vacancyModel.findById(exercise.vacancyId);
+    const deadlineAhead = Boolean(vacancy?.deadline && new Date(vacancy.deadline) > new Date());
+    body.rates = !member.isSecretary;
+    body.setup = {
+      sheetLockedAt: exercise.sheetLockedAt, sheetLockedBy: exercise.sheetLockedBy,
+      ratersPerApplicant: exercise.ratersPerApplicant, calibrationCount: exercise.calibrationCount,
+      applicationDeadline: vacancy?.deadline || null,
+      canEditSheet: sheetEditor(member, exercise),
+      canOpen: member.isChair,
+      openProblems: [
+        !exercise.sheetLockedAt && (sheetEditor(member, exercise) ? 'Lock the assessment sheet first.' : 'The secretary has not locked the assessment sheet yet.'),
+        deadlineAhead && 'Rating opens once the application deadline has passed.'
+      ].filter(Boolean)
+    };
+    return res.json(body);
+  }
+  const ranking = exercise.status === 'Moderation' || member.isSecretary || member.isChair ? await computeRanking(exercise) : null;
+  if (exercise.status === 'Moderation') body.disputes = await disputesFor(exercise, member, ranking);
+  // The secretary rates nobody: how the committee's rating stands instead.
+  body.rates = !member.isSecretary || assignments.length > 0;
+  if (member.isSecretary || member.isChair) {
+    const given = new Set(ranking.assignments.map((a) => a.memberId));
+    body.progress = exercise.members.filter((m) => given.has(m.id)).map((m) => ({
+      name: m.name, isChair: m.isChair, submitted: Boolean(m.submittedAt),
+      assigned: ranking.assignments.filter((a) => a.memberId === m.id).length
+    }));
+  }
+  // The chair closes rating and starts the joint review.
+  if (member.isChair && exercise.status === 'Rating') {
+    body.moderation = { allowed: true, pending: (body.progress || []).filter((p) => p.assigned > 0 && !p.submitted).map((p) => p.name) };
+  }
+  // Who may close it from here, and what still stands in the way.
+  if ((member.isSecretary || member.isChair) && exercise.status === 'Moderation') {
+    const disputed = ranking.rows.filter((r) => r.band === 'Disputed').map((r) => r.candidateName);
+    body.close = { allowed: true, disputed };
   }
   res.json(body);
 }
 
 // The moderation list for this member: every applicant with an essential
-// criterion the committee couldn't settle (and the rulings so far). The
-// chair sees them all; an acting chair sees the applicants they were named
-// for. canRule says whether this member may rule on that applicant.
-async function disputesFor(exercise, member) {
-  const { rows } = await computeRanking(exercise);
+// criterion the committee couldn't settle (and the rulings so far), with
+// each member's rating on it. Every member sees them, except applicants a
+// member (not the chair) stood down from. canRule says whether this member
+// rules on that applicant: the chair, or the acting chair HR named;
+// `role` says which ('chair' | 'acting' | 'member').
+async function disputesFor(exercise, member, ranking) {
+  const { rows } = ranking || await computeRanking(exercise);
+  const changes = scoringOf(exercise) >= 2 ? (await model.findRatingChanges(exercise.id)) || [] : [];
   const essential = exercise.criteria.filter((c) => c.kind === 'Essential');
+  const changed = (r, criterionId) => changes.some((h) => h.assignment.applicationId === r.applicationId && h.criterionId === criterionId);
+  // An item stays on the list once settled - by the chair, or by members
+  // changing their votes at the review - so its history stays in view.
+  const onList = (r, c) => r.disputed.includes(c.id) || r.criteria.find((x) => x.id === c.id)?.decidedByChair || changed(r, c.id);
   return rows
-    .filter((r) => r.band === 'Disputed' || r.criteria.some((c) => c.decidedByChair))
-    .filter((r) => member.isChair || r.actingChair?.memberId === member.id)
+    .filter((r) => essential.some((c) => onList(r, c)))
+    .filter((r) => member.isChair || !r.raters.some((x) => x.memberId === member.id && x.conflict))
     .map((r) => ({
       applicationId: r.applicationId,
+      role: r.actingChair?.memberId === member.id ? 'acting' : member.isChair ? 'chair' : 'member',
       candidateName: r.candidateName,
       chairConflicted: r.chairConflicted,
       actingChair: r.actingChair ? r.actingChair.name : null,
       canRule: r.actingChair?.memberId === member.id || (member.isChair && !r.chairConflicted),
       items: essential
-        .filter((c) => r.disputed.includes(c.id) || r.criteria.find((x) => x.id === c.id).decidedByChair)
+        .filter((c) => onList(r, c))
         .map((c) => {
           const decision = (exercise.decisions || []).find((d) => d.applicationId === r.applicationId && d.criterionId === c.id);
+          const mine = r.raters.find((x) => x.memberId === member.id && x.submitted && !x.conflict);
           return {
             criterionId: c.id,
             label: c.label,
+            // Scoring 2: the member's own counted vote, which they may change
+            // (with a reason) until the item is settled.
+            myVote: mine ? mine.ratings[c.id]?.value ?? null : null,
+            canRevise: scoringOf(exercise) >= 2 && Boolean(mine) && !decision && r.disputed.includes(c.id),
+            history: changes.filter((h) => h.assignment.applicationId === r.applicationId && h.criterionId === c.id)
+              .map((h) => ({ name: h.memberName, from: h.fromValue, to: h.toValue, reason: h.reason, at: h.changedAt })),
             decision: decision ? { outcome: decision.outcome, reason: decision.reason, by: decision.decidedByName } : null,
+            // Agreed by the members at the review (their votes now all the same).
+            agreed: !decision && !r.disputed.includes(c.id) ? r.criteria.find((x) => x.id === c.id)?.outcome || null : null,
             ratings: r.raters.filter((x) => x.submitted && !x.conflict).map((x) => ({
               name: x.name, value: x.ratings[c.id]?.value ?? null, comment: x.ratings[c.id]?.comment || null
             }))
@@ -142,7 +331,11 @@ async function applicant(req, res) {
           : null
     })),
     conflict: assignment.conflictAt ? { reason: assignment.conflictReason } : null,
-    ratings: Object.fromEntries(assignment.ratings.map((r) => [r.criterionId, { value: r.value, comment: r.comment }])),
+    // A leftover "Partly met" (scoring 1) is shown as not rated yet.
+    ratings: Object.fromEntries(assignment.ratings
+      .filter((r) => { const c = member.exercise.criteria.find((x) => x.id === r.criterionId); return !c || committee.validRating(c, r.value, scoringOf(member.exercise)); })
+      .map((r) => [r.criterionId, { value: r.value, comment: r.comment }])),
+    scoring: scoringOf(member.exercise),
     editable: member.exercise.status === 'Rating' && !member.submittedAt && !assignment.conflictAt
   });
 }
@@ -168,8 +361,12 @@ async function saveRatings(req, res) {
     const criterion = byId.get(r?.criterionId);
     if (!criterion) return res.status(400).json({ error: 'Unknown criterion' });
     const value = Number(r.value);
-    if (!committee.validRating(criterion, value)) {
-      return res.status(400).json({ error: `"${criterion.label}": ${criterion.kind === 'Essential' ? 'choose Met, Partly met or Not met' : 'rate it 1 to 5'}` });
+    const scoring = scoringOf(member.exercise);
+    if (!committee.validRating(criterion, value, scoring)) {
+      const scale = criterion.kind === 'Essential'
+        ? (scoring === 1 ? 'choose Met, Partly met or Not met' : 'choose Met or Not met')
+        : (scoring === 1 ? 'rate it 1 to 5' : 'rate it 0 (not held) to 5');
+      return res.status(400).json({ error: `"${criterion.label}": ${scale}` });
     }
     const comment = typeof r.comment === 'string' ? r.comment.trim().slice(0, 2000) || null : null;
     if (criterion.kind === 'Essential' && value === committee.NOT_MET && !comment) {
@@ -202,7 +399,8 @@ async function submit(req, res) {
   const member = await loadMember(req, res);
   if (!member || !assertRatingOpen(member, res)) return;
   const assignments = await model.findMemberAssignments(member.id);
-  const incomplete = assignments.filter((a) => !completeFor(member.exercise.criteria, a));
+  if (member.isSecretary && assignments.length === 0) return res.status(403).json({ error: 'The secretary doesn\'t rate applicants', code: 'SECRETARY_DOES_NOT_RATE' });
+  const incomplete = assignments.filter((a) => !completeFor(member.exercise.criteria, a, scoringOf(member.exercise)));
   if (incomplete.length) {
     return res.status(422).json({ error: `${incomplete.length} applicant(s) still need every criterion rated`, incomplete: incomplete.map((a) => a.applicationId) });
   }
@@ -272,4 +470,149 @@ async function filePreview(req, res) {
   await sendPreview(res, req.params.filename);
 }
 
-module.exports = { view, applicant, saveRatings, declareConflict, submit, decide, file, filePreview };
+// PUT revise - scoring 2, at the joint review: a member changes their own
+// vote on a disputed essential criterion, with the reason; the change is
+// kept. Only their counted vote (submitted, not stood down), only while the
+// item is disputed and the chair hasn't ruled.
+async function revise(req, res) {
+  const member = await loadMember(req, res);
+  if (!member) return;
+  const { exercise } = member;
+  if (exercise.status !== 'Moderation') return res.status(422).json({ error: 'Votes are changed at the joint review, once rating has closed' });
+  if (scoringOf(exercise) < 2) return res.status(422).json({ error: 'This exercise is settled by the chair alone' });
+  const applicationId = Number(req.params.applicationId);
+  const criterion = exercise.criteria.find((c) => c.id === req.body.criterionId);
+  if (!criterion || criterion.kind !== 'Essential') return res.status(400).json({ error: 'Choose an essential criterion' });
+  const value = Number(req.body.value);
+  if (value !== committee.MET && value !== committee.NOT_MET) return res.status(400).json({ error: 'Choose Met or Not met' });
+  const reason = typeof req.body.reason === 'string' ? req.body.reason.trim().slice(0, 2000) : '';
+  if (reason.length < 10) return res.status(400).json({ error: 'Say why you are changing your vote (10 characters or more)' });
+
+  const disputes = await disputesFor(exercise, member);
+  const item = disputes.find((d) => d.applicationId === applicationId)?.items.find((i) => i.criterionId === criterion.id);
+  if (!item) return res.status(422).json({ error: 'That item is not in dispute' });
+  if (!item.canRevise) {
+    return res.status(422).json({ error: item.decision ? 'The chair has already ruled on this item' : 'Only a member whose submitted vote counts on this applicant can change it' });
+  }
+  if (item.myVote === value) return res.status(422).json({ error: 'That is already your vote' });
+  const assignment = await model.findAssignment(member.id, applicationId);
+  if (!assignment) return res.status(404).json({ error: 'That applicant is not on your list' });
+  await model.reviseRating(assignment.id, criterion.id, { fromValue: item.myVote, toValue: value, reason, memberName: member.name });
+  broadcastDashboardEvent('ShortlistCommitteeUpdated', { vacancyId: exercise.vacancyId });
+  res.json({ message: 'Your vote has been changed.' });
+}
+
+// GET scores - scoring 2, from the joint review on: every member sees the
+// committee's scores - each applicant's result and every member's ratings -
+// except for applicants they stood down from (the chair sees all).
+async function scores(req, res) {
+  const member = await loadMember(req, res);
+  if (!member) return;
+  const { exercise } = member;
+  if (exercise.status !== 'Moderation') return res.status(422).json({ error: 'The committee\'s scores are shown once rating has closed' });
+  const { rows } = await computeRanking(exercise);
+  res.json({
+    criteria: exercise.criteria,
+    points: scoringOf(exercise) >= 2 ? committee.sheetPoints(exercise.criteria).points : null,
+    passMark: scoringOf(exercise) >= 2 ? committee.PASS_MARK : null,
+    applicants: rows
+      .filter((r) => member.isChair || !r.raters.some((x) => x.memberId === member.id && x.conflict))
+      .map((r) => ({
+        applicationId: r.applicationId, candidateName: r.candidateName, rank: r.rank, band: r.band, consensus: r.consensus || null,
+        score: r.score, essentialPoints: r.essentialPoints ?? null, desirablePoints: r.desirablePoints ?? null, disputed: r.disputed,
+        raters: r.raters.filter((x) => x.submitted && !x.conflict).map((x) => ({
+          name: x.name, ratings: Object.fromEntries(Object.entries(x.ratings).map(([k, v]) => [k, v.value]))
+        }))
+      }))
+  });
+}
+
+// GET advert - the vacancy as advertised, shown beside the applicant while
+// rating (UAT, 3 Dec 2026). The public advert only: toPublicVacancy strips
+// the requisition and every HR-only column.
+async function advert(req, res) {
+  const member = await loadMember(req, res);
+  if (!member) return;
+  const vacancy = await vacancyModel.findByIdWithDetails(member.exercise.vacancyId);
+  if (!vacancy) return res.status(404).json({ error: 'Vacancy not found' });
+  const { position, ...advertised } = vacancy; // the position row carries headcount - not for the committee
+  res.json(toPublicVacancy(advertised));
+}
+
+// POST close - the chair or the secretary closes the exercise once every
+// disputed item is settled (UAT, 14 Dec 2026): the same close as HR's
+// (shortlistCommitteeController.closeExercise). HR then proposes the
+// interview shortlist from the committee's ranking, as before.
+async function close(req, res) {
+  const member = await loadMember(req, res);
+  if (!member) return;
+  if (!member.isChair && !member.isSecretary) return res.status(403).json({ error: 'The chair or the secretary closes the exercise' });
+  if (member.exercise.status !== 'Moderation') return res.status(422).json({ error: 'The exercise can be closed once rating has closed and the joint review is under way' });
+  const result = await closeExercise(req, member.exercise, { staffId: null, byName: `${member.name} (${member.isChair ? 'chair' : 'secretary'})` });
+  if (result.status !== 200) return res.status(result.status).json(result.body);
+  res.json({ message: 'The shortlisting exercise is closed. Thank you - HR will print the shortlisting report for signature.' });
+}
+
+const memberLabel = (member) => `${member.name} (${member.isChair ? 'chair' : 'secretary'})`;
+
+// PATCH sheet - the secretary (the chair when there is none) edits the
+// assessment sheet before it is locked (UAT, 14 Dec 2026).
+async function updateSheet(req, res) {
+  const member = await loadMember(req, res);
+  if (!member) return;
+  if (!sheetEditor(member, member.exercise)) return res.status(403).json({ error: 'The secretary prepares the assessment sheet' });
+  let sheet;
+  try {
+    sheet = sheetChanges(member.exercise, req.body || {});
+  } catch (err) {
+    return sendError(res, err, 400);
+  }
+  if (sheet.error) return res.status(sheet.status).json({ error: sheet.error, ...(sheet.code ? { code: sheet.code } : {}) });
+  await prisma.shortlistExercise.update({ where: { id: member.exercise.id }, data: sheet.data });
+  await prisma.auditLog.create({ data: { entityType: 'Vacancy', entityId: member.exercise.vacancyId, action: `Assessment sheet edited by ${memberLabel(member)}`, performedById: null, payload: { fields: Object.keys(sheet.data) } } });
+  broadcastDashboardEvent('ShortlistCommitteeUpdated', { vacancyId: member.exercise.vacancyId });
+  return view(req, res);
+}
+
+// POST / DELETE sheet/lock - the secretary (the chair when there is none) locks or unlocks it.
+async function lockSheet(req, res) {
+  const member = await loadMember(req, res);
+  if (!member) return;
+  if (!sheetEditor(member, member.exercise)) return res.status(403).json({ error: 'The secretary locks the assessment sheet' });
+  const result = await setSheetLock(member.exercise, req.method !== 'DELETE', { byName: memberLabel(member) });
+  if (result.status !== 200) return res.status(result.status).json(result.body);
+  return view(req, res);
+}
+
+// POST open - the chair opens rating (the same as HR's).
+async function openRating(req, res) {
+  const member = await loadMember(req, res);
+  if (!member) return;
+  if (!member.isChair) return res.status(403).json({ error: 'The chair opens rating' });
+  if (member.exercise.status !== 'Setup') return res.status(409).json({ error: 'Rating has already been opened' });
+  const result = await openRatingFor(req, member.exercise, { byName: memberLabel(member) });
+  if (result.status !== 200) return res.status(result.status).json(result.body);
+  res.json({ message: `Rating is open: ${result.body.applicants} applicant(s) were given out, and every member has been emailed their link.` });
+}
+
+// POST moderation - the chair closes rating and starts the joint review on
+// the disputed items. Never over members who haven't submitted - HR can.
+async function startModeration(req, res) {
+  const member = await loadMember(req, res);
+  if (!member) return;
+  if (!member.isChair) return res.status(403).json({ error: 'The chair starts the joint review' });
+  if (member.exercise.status !== 'Rating') return res.status(409).json({ error: 'Rating has already closed' });
+  const result = await startModerationFor(req, member.exercise, { byName: memberLabel(member) });
+  if (result.status !== 200) {
+    if (result.body?.code === 'MEMBERS_NOT_SUBMITTED') {
+      return res.status(409).json({ ...result.body, error: `${result.body.error}. Ask them to submit, or ask HR to close rating.` });
+    }
+    return res.status(result.status).json(result.body);
+  }
+  return view(req, res);
+}
+
+module.exports = {
+  sendCode, verify, signInWithMicrosoft, signOut, view, applicant, advert, scores, revise, saveRatings, declareConflict, submit, decide, close, file, filePreview,
+  updateSheet, lockSheet, openRating, startModeration
+};

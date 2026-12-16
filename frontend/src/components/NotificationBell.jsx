@@ -7,6 +7,7 @@ import { useDashboardEvents } from '../models/dashboardSocket';
 import { debounce } from '../utils/debounce';
 import Spinner from './Spinner';
 import Skeleton from './Skeleton';
+import { showDateTime } from '../utils/dates';
 
 // A fallback only: a new notice, or one someone else dealt with, arrives
 // over the live channel at once (models/dashboardSocket.js).
@@ -159,7 +160,7 @@ export default function NotificationBell() {
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontSize: 13, overflowWrap: 'anywhere' }}>{n.message}</div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 6, gap: 8 }}>
-                    <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>{new Date(n.sentAt).toLocaleString()}</span>
+                    <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>{showDateTime(n.sentAt)}</span>
                     <button onClick={(e) => dismiss(e, n.id)} disabled={busyId === n.id}
                       style={{ background: 'none', border: 'none', color: 'var(--color-text-muted)', fontSize: 12, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                       {busyId === n.id && <Spinner size={10} color="currentColor" />}

@@ -1,5 +1,6 @@
 const prisma = require('../config/db');
 const { employmentCheckRequired } = require('../utils/employmentCheck');
+const reservePool = require('./reservePoolService');
 
 // Mirrors applicationController.NOT_SHORTLISTABLE - kept here too (not
 // imported from a controller, which services never depend on) since this
@@ -257,11 +258,14 @@ async function closeOffer(offerId, fromStatuses, data, where = {}) {
 // The next reserve comes from the approved post-interview merit list
 // (meritListService), in merit order. A vacancy whose offers predate the
 // merit list falls back to the old pre-interview rank/listStatus.
+// Only while the reserve list is within its retention period
+// (reservePoolService - six months after the merit list was approved).
 async function promoteNextReserve(tx, vacancyId) {
   const hasMeritList = (await tx.application.count({ where: { vacancyId, meritStatus: 'Approved' } })) > 0;
+  const openSince = hasMeritList ? reservePool.cutoff(await reservePool.months()) : null;
   const nextReserve = hasMeritList
     ? await tx.application.findFirst({
-      where: { vacancyId, meritStatus: 'Approved', meritListStatus: 'Reserve', status: 'Interviewed', offer: null },
+      where: { vacancyId, meritStatus: 'Approved', meritListStatus: 'Reserve', status: 'Interviewed', offer: null, meritApprovedAt: { gt: openSince } },
       orderBy: { meritRank: 'asc' }
     })
     : await tx.application.findFirst({

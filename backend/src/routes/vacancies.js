@@ -25,6 +25,11 @@ router.post('/', authenticate, requireStaffRole('HR_Officer'), controller.create
 router.patch('/:id', authenticate, requireStaffRole('HR_Officer'), guardVacancy(vacancyFrom.param('id')), controller.update);
 // Multipart: evidence of the advert (`evidence`, up to 5 files) with the reason.
 router.patch('/:id/close', authenticate, requireStaffRole('Principal_HR_Officer'), guardVacancy(vacancyFrom.param('id')), uploadAdvertEvidence.array('evidence', 5), controller.close);
+// Thank-yous held until the job is closed (heldRegretService): how many,
+// and a Principal HR Officer sending them - for a vacancy left closed with
+// no one appointed, or when HR decides the candidates should hear now.
+router.get('/:id/held-regrets', authenticate, requireStaffRole('HR_Officer'), guardVacancy(vacancyFrom.param('id')), controller.heldRegrets);
+router.post('/:id/held-regrets', authenticate, requireStaffRole('Principal_HR_Officer'), guardVacancy(vacancyFrom.param('id')), controller.sendHeldRegrets);
 router.post('/:id/advert-evidence', authenticate, requireStaffRole('Senior_HR_Officer'), guardVacancy(vacancyFrom.param('id')), uploadAdvertEvidence.array('evidence', 5), controller.addAdvertEvidence);
 // REMOVED: the /:id/review route (and its Senior HR Officer check-by
 // gate) - the vacancy workflow simplified from 5-tier to 2-tier, and the

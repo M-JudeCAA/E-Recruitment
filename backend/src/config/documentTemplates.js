@@ -8,7 +8,10 @@
 // or list) and is inserted as it is. Every placeholder a template can use is
 // listed with it, and only those are filled.
 
-const LETTERHEAD = '<p style="text-align: center"><strong>UGANDA CIVIL AVIATION AUTHORITY</strong><br>'
+// The one-line letterhead the templates began with, before the printed
+// letterhead (config/letterhead.js) was put round every document - taken out
+// of templates HR saved with it, so it is not printed twice.
+const LEGACY_LETTERHEAD = '<p style="text-align: center"><strong>UGANDA CIVIL AVIATION AUTHORITY</strong><br>'
   + 'Passenger Terminal Building, Entebbe International Airport<br>P.O. Box 5536, Kampala, Uganda</p>';
 
 const SIGNATURE = '<p>Yours sincerely,</p><p><br><br>______________________________<br>'
@@ -51,8 +54,7 @@ const DEFAULTS = {
     name: 'Offer of employment',
     description: 'The letter offering the job, printed or saved as PDF once the offer is approved. The candidate can download it too.',
     placeholders: OFFER,
-    body: `${LETTERHEAD}
-<p>{{date}}</p>
+    body: `<p>{{date}}</p>
 <p>{{candidateName}}<br>{{candidateAddress}}</p>
 <p><strong>RE: OFFER OF EMPLOYMENT AS {{jobTitle}} ({{jobRef}})</strong></p>
 <p>Dear {{candidateName}},</p>
@@ -77,8 +79,7 @@ ${SIGNATURE}`
     name: 'Appointing instrument',
     description: 'The letter of appointment, once the candidate has accepted the offer.',
     placeholders: [...OFFER, { key: 'acceptedDate', label: 'Date the offer was accepted' }],
-    body: `${LETTERHEAD}
-<p>{{date}}</p>
+    body: `<p>{{date}}</p>
 <p>{{candidateName}}<br>{{candidateAddress}}</p>
 <p><strong>RE: APPOINTMENT AS {{jobTitle}} ({{jobRef}})</strong></p>
 <p>Dear {{candidateName}},</p>
@@ -104,8 +105,7 @@ ${SIGNATURE}
       { key: 'venue', label: 'Venue, meeting link or phone' },
       { key: 'instructions', label: 'Instructions for the candidate' }
     ],
-    body: `${LETTERHEAD}
-<p>{{date}}</p>
+    body: `<p>{{date}}</p>
 <p>{{candidateName}}<br>{{candidateAddress}}</p>
 <p><strong>RE: INVITATION TO INTERVIEW FOR THE POSITION OF {{jobTitle}} ({{jobRef}})</strong></p>
 <p>Dear {{candidateName}},</p>
@@ -120,8 +120,7 @@ ${SIGNATURE}`
     name: 'Regret letter',
     description: 'The letter telling a candidate their application was not successful.',
     placeholders: CANDIDATE,
-    body: `${LETTERHEAD}
-<p>{{date}}</p>
+    body: `<p>{{date}}</p>
 <p>{{candidateName}}<br>{{candidateAddress}}</p>
 <p><strong>RE: YOUR APPLICATION FOR THE POSITION OF {{jobTitle}} ({{jobRef}})</strong></p>
 <p>Dear {{candidateName}},</p>
@@ -144,8 +143,7 @@ ${SIGNATURE}`
       { key: 'salaryScale', label: 'Salary scale' },
       { key: 'shortlistTable', label: 'The shortlist (a table)', block: true }
     ],
-    body: `${LETTERHEAD}
-<p style="text-align: center"><strong>INTERVIEW SHORTLIST SUBMITTED FOR EXCO APPROVAL</strong></p>
+    body: `<p style="text-align: center"><strong>INTERVIEW SHORTLIST SUBMITTED FOR EXCO APPROVAL</strong></p>
 <p><strong>{{jobTitle}}</strong> ({{jobRef}}) - {{department}}<br>Positions: {{positionsRequired}} &middot; Duty station: {{dutyStation}} &middot; Salary scale: {{salaryScale}}</p>
 {{shortlistTable}}
 <p>EXCO minute: ______________________ &nbsp; Date: ______________</p>
@@ -154,6 +152,165 @@ ${SIGNATURE}`
 <tr><td>Prepared by (HR)<br><br><br></td><td>Director Human Resource &amp; Administration<br><br><br></td><td>Chairperson, EXCO<br><br><br></td></tr>
 </tbody>
 </table>
+<p>{{date}}</p>`
+  },
+
+  // The shortlisting report (UAT, 8 Dec 2026 - "follow the current
+  // shortlisting and interview reporting templates"), generated from the
+  // closed shortlisting committee's ratings (documentService.shortlistingReport),
+  // printed for the committee to sign. UCAA's default wording until HR's
+  // official template replaces it here or on the Templates page.
+  shortlistingReport: {
+    name: 'Shortlisting report',
+    description: 'The shortlisting committee’s report, from its ratings in the system, for the committee to sign.',
+    placeholders: [
+      { key: "date", label: "Today’s date" },
+      { key: "jobTitle", label: "Job title" },
+      { key: "jobRef", label: "Job reference" },
+      { key: "department", label: "Department" },
+      { key: "directorate", label: "Directorate" },
+      { key: "postingType", label: "Advertised internally or externally" },
+      { key: "closingDate", label: "Application closing date" },
+      { key: "positionsRequired", label: "Number of positions" },
+      { key: "received", label: "Applications received" },
+      { key: "assessed", label: "Applicants the committee assessed" },
+      { key: "passed", label: "Applicants who passed" },
+      { key: "committeeApproved", label: "When the DHRA approved the committee" },
+      { key: "ratingDates", label: "When the committee rated the applicants" },
+      { key: "passMark", label: "Pass mark" },
+      { key: "essentialShare", label: "Points for the essential criteria" },
+      { key: "desirableShare", label: "Points for the desirable criteria" },
+      { key: "committeeTable", label: "The committee (a table)", block: true },
+      { key: "criteriaTable", label: "The assessment criteria (a table)", block: true },
+      { key: "resultsTable", label: "The results (a table)", block: true },
+      { key: "criteriaMatrix", label: "Each applicant against each criterion (a table)", block: true },
+      { key: "analysis", label: "Analysis (paragraphs)", block: true },
+      { key: "reviewNotes", label: "The joint review (a list)", block: true },
+      { key: "recommendations", label: "Recommendations (a list)", block: true },
+      { key: "signatureTable", label: "Signatures (a table)", block: true }
+    ],
+    body: `<p style="text-align: center"><strong>SHORTLISTING REPORT FOR THE POSITION OF {{jobTitle}} ({{jobRef}})</strong></p>
+<p><strong>1. Background</strong></p>
+<p>The position of {{jobTitle}} in {{department}}, {{directorate}}, was advertised {{postingType}} under reference {{jobRef}}, with applications closing on {{closingDate}}, to fill {{positionsRequired}} position(s). {{received}} application(s) were received. Each was checked against the minimum requirements of the advert when it was submitted, and {{assessed}} applicant(s) were assessed by the shortlisting committee.</p>
+<p><strong>2. The shortlisting committee</strong></p>
+<p>The Directorate of Human Resource &amp; Administration constituted the following shortlisting committee, approved by the Director Human Resource &amp; Administration {{committeeApproved}}:</p>
+{{committeeTable}}
+<p><strong>3. Method of assessment</strong></p>
+<p>The committee rated the applicants {{ratingDates}}. Each member rated the applicants independently, without seeing the other members' ratings, against the criteria below, drawn from the person specification of the job. Each essential criterion was rated Met or Not met, and the essential criteria share {{essentialShare}} points by their weight; each desirable criterion was rated from 0 (not held) to 5, and the desirable criteria share {{desirableShare}} points. Every applicant was rated by at least two members. Where the members did not agree on an essential criterion, it was settled at the committee's joint review, the chairperson ruling where the members still disagreed. A total of {{passMark}} points or more is a pass.</p>
+{{criteriaTable}}
+<p><strong>4. Results</strong></p>
+{{resultsTable}}
+<p><strong>5. Assessment against each criterion</strong></p>
+{{criteriaMatrix}}
+<p><strong>6. Analysis</strong></p>
+{{analysis}}
+<p><strong>7. The joint review</strong></p>
+{{reviewNotes}}
+<p><strong>8. Recommendations</strong></p>
+{{recommendations}}
+<p><strong>9. Signatures of the committee</strong></p>
+{{signatureTable}}
+<p><strong>10. Approval</strong></p>
+<p>Director Human Resource &amp; Administration: ______________________________ &nbsp; Date: ______________</p>
+<p>{{date}}</p>`
+  },
+
+  // The oral interview report (UAT, 8 Dec 2026, following UCAA's report
+  // template), generated from the interview panel's scores once the panel
+  // has closed, printed for the panel to sign and EXCO to approve.
+  interviewReport: {
+    name: 'Oral interview report',
+    description: "The interview panel’s report, from its scores in the system, for the panel to sign and EXCO to approve.",
+    placeholders: [
+      { key: "date", label: "Today’s date" },
+      { key: 'jobTitle', label: 'Job title' },
+      { key: 'jobRef', label: 'Job reference' },
+      { key: 'department', label: 'Department' },
+      { key: 'directorate', label: 'Directorate' },
+      { key: 'postingType', label: 'Advertised internally or externally' },
+      { key: 'closingDate', label: 'Application closing date' },
+      { key: 'positionsRequired', label: 'Number of positions' },
+      { key: 'shortlistingDates', label: 'When the shortlisting committee sat' },
+      { key: "excoShortlistApproval", label: "EXCO’s approval of the interview shortlist" },
+      { key: 'interviewDates', label: 'Interview date(s)' },
+      { key: 'venue', label: 'Interview venue(s)' },
+      { key: 'invited', label: 'Candidates invited' },
+      { key: 'attended', label: 'Candidates who attended' },
+      { key: 'attendanceRate', label: 'Attendance (%)' },
+      { key: 'oralWeight', label: 'Weight of the oral interview (%)' },
+      { key: 'competencyWeight', label: 'Weight of the other assessments together (%)' },
+      { key: 'finalScoreParts', label: 'What makes up the final score, with each share' },
+      { key: 'passMark', label: 'Pass mark' },
+      { key: 'panelTable', label: 'The panel (a table)', block: true },
+      { key: 'criteriaTable', label: 'The score sheet (a table)', block: true },
+      { key: 'scoresTable', label: 'The results (a table)', block: true },
+      { key: 'analysis', label: 'Performance analysis (paragraphs)', block: true },
+      { key: 'reviewNotes', label: 'Changes panelists made to their marks (a list)', block: true },
+      { key: 'recommendations', label: 'Recommendations (a list)', block: true },
+      { key: 'signatureTable', label: 'Signatures (a table)', block: true }
+    ],
+    body: `<p style="text-align: center"><strong>ORAL INTERVIEW REPORT FOR THE POSITION OF {{jobTitle}} ({{jobRef}})</strong></p>
+<p><strong>1. Background</strong></p>
+<p>The position of {{jobTitle}} in {{department}}, {{directorate}}, was advertised {{postingType}} under reference {{jobRef}}, with applications closing on {{closingDate}}, to fill {{positionsRequired}} position(s). The shortlisting committee assessed the applications {{shortlistingDates}}, and EXCO approved the interview shortlist {{excoShortlistApproval}}. The oral interviews were held on {{interviewDates}} at {{venue}}.</p>
+<p><strong>2. The interview panel</strong></p>
+<p>The Directorate of Human Resource &amp; Administration selected the following staff to constitute the interview panel:</p>
+{{panelTable}}
+<p><strong>3. Method of assessment</strong></p>
+<p>Each panelist scored each candidate independently on the score sheet below, out of 100. A candidate's oral interview score is the average of the panelists' scores. The final score is made up of {{finalScoreParts}}. A final score of {{passMark}}% or more is a pass.</p>
+{{criteriaTable}}
+<p><strong>4. Attendance</strong></p>
+<p>{{invited}} candidate(s) were invited for the oral interview and {{attended}} attended ({{attendanceRate}}%).</p>
+<p><strong>5. Results</strong></p>
+{{scoresTable}}
+<p><strong>6. Performance analysis</strong></p>
+{{analysis}}
+<p><strong>7. Observations</strong></p>
+{{reviewNotes}}
+<p>______________________________________________________________________________</p>
+<p><strong>8. Recommendations</strong></p>
+{{recommendations}}
+<p><strong>9. Signatures of the panel</strong></p>
+{{signatureTable}}
+<p><strong>10. Management consideration and approval (EXCO)</strong></p>
+<p>Approved / Not approved &nbsp; EXCO minute: ______________________ &nbsp; Date: ______________</p>
+<p>Signature: ______________________________ &nbsp; Chairperson, EXCO</p>
+<p>{{date}}</p>`
+  },
+
+  // A cut-off stage's results report for EXCO (15 Dec 2026, selectionStageController).
+  stageReport: {
+    name: 'Cut-off stage report',
+    description: 'The results of a cut-off stage (a written test, a practical, a medical) for EXCO to decide who goes on.',
+    placeholders: [
+      { key: 'date', label: 'Today’s date' },
+      { key: 'jobTitle', label: 'Job title' },
+      { key: 'jobRef', label: 'Job reference' },
+      { key: 'department', label: 'Department' },
+      { key: 'stageName', label: 'The stage (e.g. Written test)' },
+      { key: 'stageDate', label: 'When it was held' },
+      { key: 'venue', label: 'Venue' },
+      { key: 'recordedBy', label: 'Who recorded the results' },
+      { key: 'rule', label: 'The cut-off' },
+      { key: 'invited', label: 'Candidates invited' },
+      { key: 'attended', label: 'Candidates who attended' },
+      { key: 'passed', label: 'Candidates who passed' },
+      { key: 'nextStep', label: 'What those who pass go on to' },
+      { key: 'resultsTable', label: 'The results (a table)', block: true },
+      { key: 'recommendations', label: 'Recommendations (a list)', block: true }
+    ],
+    body: `<p style="text-align: center"><strong>{{stageName}} RESULTS FOR THE POSITION OF {{jobTitle}} ({{jobRef}})</strong></p>
+<p><strong>1. Background</strong></p>
+<p>Following EXCO's approval of the interview shortlist for the position of {{jobTitle}} in {{department}}, {{invited}} candidate(s) were invited to the {{stageName}}, held on {{stageDate}} at {{venue}}. {{attended}} attended. The results were recorded by {{recordedBy}}.</p>
+<p><strong>2. The cut-off</strong></p>
+<p>{{rule}}.</p>
+<p><strong>3. Results</strong></p>
+{{resultsTable}}
+<p><strong>4. Recommendations</strong></p>
+{{recommendations}}
+<p>Prepared by: ______________________________ &nbsp; Date: ______________</p>
+<p><strong>5. Management consideration and approval (EXCO)</strong></p>
+<p>Approved / Not approved &nbsp; EXCO minute: ______________________ &nbsp; Date: ______________</p>
+<p>Signature: ______________________________ &nbsp; Chairperson, EXCO</p>
 <p>{{date}}</p>`
   },
 
@@ -196,4 +353,4 @@ ${SIGNATURE}`
   }
 };
 
-module.exports = { DEFAULTS };
+module.exports = { DEFAULTS, LEGACY_LETTERHEAD };

@@ -45,6 +45,7 @@ export const STATUS_COLORS = {
   // (ShortlistExerciseStatus)
   Unanimous: 'var(--color-accent)', Majority: 'var(--color-primary)',
   Disputed: 'var(--color-warning)', NotQualified: 'var(--color-danger)',
+  Passed: 'var(--color-accent)', // committee scoring 2 (Failed shares the red above)
   Setup: 'var(--color-text-muted)', Rating: 'var(--color-warning)', Moderation: 'var(--color-warning)',
   // Not a real enum value - a derived tag shown next to a vacancy's title
   // when it was created via readvertise() (Vacancy.readvertisedFromId is

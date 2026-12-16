@@ -38,7 +38,10 @@ export function AuthProvider({ children }) {
     const isSystemAdmin = localStorage.getItem('staffIsSystemAdmin') === 'true';
     // HR or ICT (an HR Manager manages the HR team's roles - HrTeam.jsx).
     const department = localStorage.getItem('staffDepartment') || null;
-    return localStorage.getItem('staffToken') ? { role, name, email, isSystemAdmin, department } : null;
+    // Audit & QA: read-only access to everything HR sees (backend middleware/auth.js).
+    const isAuditor = localStorage.getItem('staffIsAuditor') === 'true';
+    const auditAccessExpiresAt = localStorage.getItem('staffAuditAccessExpiresAt') || null;
+    return localStorage.getItem('staffToken') ? { role, name, email, isSystemAdmin, department, isAuditor, auditAccessExpiresAt } : null;
   });
 
   function loginCandidate(token, candidateType, fullName, photoUrl, email) {
@@ -70,7 +73,7 @@ export function AuthProvider({ children }) {
     setCandidate((c) => (c ? { ...c, photoUrl } : c));
   }
 
-  function loginStaff(token, role, name, email, isSystemAdmin = false, department = null) {
+  function loginStaff(token, role, name, email, isSystemAdmin = false, department = null, { isAuditor = false, auditAccessExpiresAt = null } = {}) {
     localStorage.setItem('staffToken', token);
     if (role) localStorage.setItem('staffRole', role);
     else localStorage.removeItem('staffRole');
@@ -80,7 +83,13 @@ export function AuthProvider({ children }) {
     localStorage.setItem('staffIsSystemAdmin', String(Boolean(isSystemAdmin)));
     if (department) localStorage.setItem('staffDepartment', department);
     else localStorage.removeItem('staffDepartment');
-    setStaff({ role: role || null, name, email: email || null, isSystemAdmin: Boolean(isSystemAdmin), department: department || null });
+    localStorage.setItem('staffIsAuditor', String(Boolean(isAuditor)));
+    if (auditAccessExpiresAt) localStorage.setItem('staffAuditAccessExpiresAt', auditAccessExpiresAt);
+    else localStorage.removeItem('staffAuditAccessExpiresAt');
+    setStaff({
+      role: role || null, name, email: email || null, isSystemAdmin: Boolean(isSystemAdmin), department: department || null,
+      isAuditor: Boolean(isAuditor), auditAccessExpiresAt: auditAccessExpiresAt || null
+    });
   }
   function logoutStaff() {
     localStorage.removeItem('staffToken');
@@ -90,6 +99,8 @@ export function AuthProvider({ children }) {
     localStorage.removeItem('staffEmail');
     localStorage.removeItem('staffIsSystemAdmin');
     localStorage.removeItem('staffDepartment');
+    localStorage.removeItem('staffIsAuditor');
+    localStorage.removeItem('staffAuditAccessExpiresAt');
     clearMicrosoftSession('staff');
     clearInbox();
     setStaff(null);

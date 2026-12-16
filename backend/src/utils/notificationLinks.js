@@ -22,6 +22,7 @@ async function vacancyIdOf(model, id) {
     if (model === 'offer') return (await prisma.offer.findUnique({ where: { id }, select: { application: { select: { vacancyId: true } } } }))?.application?.vacancyId || null;
     if (model === 'application') return (await prisma.application.findUnique({ where: { id }, select: { vacancyId: true } }))?.vacancyId || null;
     if (model === 'exercise') return (await prisma.shortlistExercise.findUnique({ where: { id }, select: { vacancyId: true } }))?.vacancyId || null;
+    if (model === 'interviewPanel') return (await prisma.interviewPanel.findUnique({ where: { id }, select: { vacancyId: true } }))?.vacancyId || null;
   } catch {
     return null;
   }
@@ -35,6 +36,10 @@ async function linkFor(taskType, taskId) {
       return inboxItem(`vacancy-${taskId}-approveVacancy`, vacancyTab(taskId));
     case 'ShortlistProposed':
       return inboxItem(`vacancy-${taskId}-approveShortlist`, vacancyTab(taskId, 'committee'));
+    case 'ShortlistReadyToSend':
+      return inboxItem(`vacancy-${taskId}-sendShortlist`, vacancyTab(taskId, 'committee'));
+    case 'ShortlistSentToDhra':
+      return vacancyTab(taskId, 'interviews');
     case 'MeritListProposed':
       return inboxItem(`vacancy-${taskId}-approveMerit`, vacancyTab(taskId, 'merit'));
     case 'OfferApproval':
@@ -53,6 +58,14 @@ async function linkFor(taskType, taskId) {
       return inboxItem(`data-request-${taskId}`, '/hr/settings');
     case 'CommitteeNominationDecided':
       return vacancyTab(await vacancyIdOf('exercise', taskId), 'committee');
+    case 'InterviewPanelSubmitted':
+      return inboxItem(`interview-panel-${taskId}`, vacancyTab(await vacancyIdOf('interviewPanel', taskId), 'interviews'));
+    case 'ExcoDecisionRecorded':
+      return vacancyTab(taskId, 'interviews');
+    case 'ReserveListLapsed':
+      return vacancyTab(taskId, 'merit');
+    case 'InterviewPanelDecided':
+      return vacancyTab(await vacancyIdOf('interviewPanel', taskId), 'interviews');
     case 'VacancyReturned':
     case 'VacancyRejected':
     case 'StaffApplicantConflict':
@@ -64,6 +77,7 @@ async function linkFor(taskType, taskId) {
       return vacancyTab(await vacancyIdOf('application', taskId), 'applicants');
     case 'OfferReturned':
     case 'OfferDeclined':
+    case 'OfferAccepted':
     case 'OfferExpired':
       return vacancyTab(await vacancyIdOf('offer', taskId), 'merit');
     case 'VacancyFilledWithOpenOffers':

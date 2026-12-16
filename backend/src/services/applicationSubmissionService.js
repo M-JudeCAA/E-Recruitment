@@ -185,13 +185,16 @@ async function finish(application, { vacancy, candidate, answered }, { mode, bod
       : `Your application for "${vacancy.title}" (${vacancy.jobRef}) has been received. We'll notify you of any updates.`
   );
   // To the vacancy's creator - unless they have applied for it themselves,
-  // when it goes to the Principal HR Officers instead.
+  // when it goes to the Principal HR Officers instead. In-app only: HR gets
+  // the new applications in one morning email (scripts/sendApprovalReminders.js),
+  // not an email per application (UAT, 3 Dec 2026).
   const { ids: toldIds, redirected } = await conflictOfInterest.noticeRecipients(vacancy.id, [vacancy.createdById]);
   for (const staffId of toldIds) {
     await notify(
       staffId, 'NewApplicationSubmitted', application.id,
       `${candidate.fullName} applied for "${vacancy.title}" (${vacancy.jobRef}).`
-        + (redirected ? ' (Sent to you because whoever created this vacancy has applied for it.)' : '')
+        + (redirected ? ' (Sent to you because whoever created this vacancy has applied for it.)' : ''),
+      { email: false }
     );
   }
 

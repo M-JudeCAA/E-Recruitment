@@ -9,6 +9,7 @@ import { errorMessage } from '../../utils/interviews';
 import { OPEN_OFFER_STATUSES } from './offerFormat';
 import { printFromApi } from '../../utils/printDocument';
 import HireSection from './HireSection';
+import { useShowIfBlocking } from '../ErrorDialog';
 
 // Whatever the viewer's rank lets them do to an offer next, in one place for
 // every screen that shows one (merit list, review card, Approvals Center,
@@ -27,6 +28,7 @@ export default function OfferActions({ offer, applicationId, staffRole, onChange
   const [modal, setModal] = useState(null); // 'revise' | 'return' | 'withdraw'
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState('');
+  const showIfBlocking = useShowIfBlocking();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   // undefined until HireSection has looked; null when not marked hired.
@@ -54,7 +56,7 @@ export default function OfferActions({ offer, applicationId, staffRole, onChange
       if (done) setNotice(done(res));
       onChanged?.();
     } catch (err) {
-      setError(errorMessage(err, 'Something went wrong'));
+      if (!showIfBlocking(err)) setError(errorMessage(err, 'Something went wrong'));
     } finally {
       setBusy('');
     }

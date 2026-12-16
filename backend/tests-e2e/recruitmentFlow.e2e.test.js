@@ -3,7 +3,7 @@ const {
   prisma, app, resetDatabase, createStaff, createOrg, createCandidate,
   staffToken, candidateToken, api, REFEREES, expectStatus, attachAcademicDocument, createVacancyFromRequisition, recordInterviewResults,
   attachExcoApproval,
-  addAdvertEvidence
+  addAdvertEvidence, bookedBeforePanelRule
 } = require('./helpers');
 
 // The whole recruitment lifecycle through the real API and a real database:
@@ -70,6 +70,8 @@ async function shortlistAndInterview(vacancyId, applicationIds, interviewIds = a
   expectStatus(await api(tokens.shro).post(`/api/vacancies/${vacancyId}/rank`, { applicationIds, applicationRankVersions: versions }), 200);
   expectStatus(await api(tokens.phro).post(`/api/applications/vacancies/${vacancyId}/approve-shortlist`), 200);
   expectStatus(await attachExcoApproval(tokens.shro, vacancyId), 201);
+  // Paper results: a vacancy that booked interviews before the panel rule (helpers).
+  await bookedBeforePanelRule(vacancyId);
 
   for (const applicationId of interviewIds) {
     const round = expectStatus(await api(tokens.shro).post(`/api/interviews/applications/${applicationId}/interviews`, {
@@ -112,7 +114,7 @@ test('carries a vacancy from creation to an accepted hire', async () => {
   await shortlistAndInterview(vacancy.id, [a.applicationId, b.applicationId], [a.applicationId]);
   // The interview shortlist only orders who is interviewed; Primary/Reserve
   // comes from the merit list, built from interview results.
-  const ranked = await prisma.application.findMany({ where: { vacancyId: vacancy.id }, orderBy: { rank: 'asc' } });
+  const ranked = await prisma.application.findMany({ where: { vacancyId: vacancy.id, status: { not: 'Withdrawn' } }, orderBy: { rank: 'asc' } });
   expect(ranked.map((r) => [r.id, r.listStatus, r.meritListStatus])).toEqual([
     [a.applicationId, null, 'Primary'], [b.applicationId, null, null]
   ]);
@@ -163,7 +165,9 @@ test('carries a vacancy from creation to an accepted hire', async () => {
     body: '<p>We appoint {{candidateName}} as {{jobTitle}} from {{startDate}}.</p>'
   }), 200);
   const appointment = expectStatus(await api(tokens.hro).get(`/api/documents/offers/${offer.id}/appointment`), 200).body;
-  expect(appointment.html).toMatch(/^<p>We appoint Alice Nakato as .+ from \d{1,2} \w+ \d{4}\.<\/p>$/);
+  // HR's wording, printed on the letterhead with the job reference as Our Ref.
+  expect(appointment.html).toMatch(/<div class="lh-body"><p>We appoint Alice Nakato as .+ from \d{1,2} \w+ \d{4}\.<\/p><\/div>/);
+  expect(appointment.html).toMatch(/Our Ref: UCAA\/ADV\/EXT\/\d{3}\/\d{4}/);
   expect(await prisma.dataAccessLog.count({ where: { action: 'Printed an appointing instrument' } })).toBe(1);
   expectStatus(await api(tokens.manager).delete('/api/documents/templates/appointmentInstrument'), 200);
   expect(expectStatus(await api(tokens.hro).get(`/api/documents/offers/${offer.id}/appointment`), 200).body.html).toContain('RE: APPOINTMENT AS');
@@ -299,7 +303,8 @@ test('exports the shortlisting report and the merit list as CSV, and records eac
   const report = expectStatus(await api(tokens.hro).get(`/api/vacancies/${vacancy.id}/export/shortlisting-report`), 200);
   expect(report.headers['content-type']).toContain('text/csv');
   expect(report.headers['content-disposition']).toContain(`shortlisting-report-${vacancy.jobRef.replace(/\//g, '-')}.csv`);
-  const lines = report.text.replace('﻿', '').trim().split('\r\n');
+  // (less the earlier, withdrawn applicant bookedBeforePanelRule adds)
+  const lines = report.text.replace('﻿', '').trim().split('\r\n').filter((l) => !l.includes('Earlier Applicant'));
   expect(lines).toHaveLength(3);
   expect(lines[0]).toMatch(/^Committee rank,/);
   expect(lines[1]).toContain('"Amina, Nakato"');

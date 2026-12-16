@@ -6,6 +6,7 @@ import Button from '../components/Button';
 import Skeleton from '../components/Skeleton';
 import ReasonDialog from '../components/ReasonDialog';
 import { PageTop, Panel, Table, Pill } from '../components/workspace/ui';
+import { showDateTime } from '../utils/dates';
 
 // The HR team (/hr/team): an HR Manager (or Director) in the HR department
 // sees the HR department's staff accounts and changes their HR roles - for
@@ -71,7 +72,7 @@ export default function HrTeam() {
         </>
       )
     },
-    { key: 'signin', label: 'Last sign-in', width: 170, render: (a) => <span className="s">{a.lastLoginAt ? new Date(a.lastLoginAt).toLocaleString() : 'Never'}</span> },
+    { key: 'signin', label: 'Last sign-in', width: 170, render: (a) => <span className="s">{a.lastLoginAt ? showDateTime(a.lastLoginAt) : 'Never'}</span> },
     { key: 'note', label: '', render: (a) => (a.lockedReason ? <span className="ws-note">{a.lockedReason}</span> : null) }
   ];
 

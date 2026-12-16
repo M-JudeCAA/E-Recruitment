@@ -7,6 +7,7 @@ import Skeleton from './Skeleton';
 import { candidateNotificationLink } from '../utils/candidateNotificationLinks';
 import { useCandidateEvents } from '../models/candidateSocket';
 import { debounce } from '../utils/debounce';
+import { showDateTime } from '../utils/dates';
 
 // A fallback only: notices arrive over the live channel at once
 // (models/candidateSocket.js).
@@ -119,7 +120,7 @@ export default function CandidateNotificationBell() {
               <div style={{ fontSize: 13 }}>{n.message}</div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 6 }}>
                 <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>
-                  {new Date(n.sentAt).toLocaleString()}
+                  {showDateTime(n.sentAt)}
                 </span>
                 <button
                   onClick={(e) => { e.stopPropagation(); markRead(n.id); }}

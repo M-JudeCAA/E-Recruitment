@@ -10,7 +10,7 @@ import { candidateOfferStatus } from '../../components/offers/offerFormat';
 import { useConfirm } from '../../components/ConfirmDialog';
 import { PageTop, SidePanel, Pill } from '../../components/workspace/ui';
 import { SITE, CareerShell, useCareer, stageOf, employmentCheck, formatDay, daysLeft } from './careers';
-import { ApplicationsTable } from './tables';
+import { ApplicationsTable, stageWhen } from './tables';
 
 // My applications (Internal Careers: /careers/applications; public site:
 // /dashboard/applications): every application with its stage (and, for UCAA
@@ -45,6 +45,14 @@ function trackOf(app, me) {
   if (app.status === 'Withdrawn') return [...t, ['done', 'You withdrew this application', '']];
   if (app.status === 'Rejected' && !reached(app.status)) return [...t, ['done', 'Not taken forward', app.rejectionReason || '']];
   t.push(reached(app.status) ? ['done', 'Shortlisted for interview', ''] : ['now', 'Shortlisting', 'HR and the committee are reviewing applications']);
+  // Cut-off stages before the interviews (a written test, a medical; 15 Dec
+  // 2026): each one they were invited to, with its date and venue.
+  const pastStages = app.status !== 'Shortlisted';
+  for (const s of app.selectionStages || []) {
+    t.push(s.state === 'done' || pastStages ? ['done', s.name, s.scheduledAt ? formatDay(s.scheduledAt) : '']
+      : s.state === 'invited' ? ['now', s.name, `${stageWhen(s)}${s.venue ? ` · ${s.venue}` : ''}${s.instructions ? ` · ${s.instructions}` : ''}`]
+        : ['now', s.name, 'Held - the results are being finalised']);
+  }
   // Every application shows the same steps - Submitted, Shortlisting,
   // Interview, Offer - those not reached yet greyed out (UAT-019); only a
   // withdrawal or "not taken forward" ends the line early.

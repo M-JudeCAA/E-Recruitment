@@ -72,7 +72,8 @@ async function purgeCandidate(candidateId, { reason, requestId = null, performed
       applications: {
         include: {
           documents: true, offer: { select: { status: true } },
-          interviewRounds: { select: { scoreSheetUrl: true } }
+          interviewRounds: { select: { id: true, scoreSheetUrl: true, competencySheetUrl: true, assessmentMarks: true } },
+          stageResults: { select: { sheetUrl: true } }
         }
       }
     }
@@ -89,7 +90,9 @@ async function purgeCandidate(candidateId, { reason, requestId = null, performed
       a.cvUrl, a.coverLetterUrl, ...a.documents.map((d) => d.fileUrl),
       // The panel's signed score sheets name the candidate; the score and
       // verdict on the round stay.
-      ...a.interviewRounds.map((r) => r.scoreSheetUrl)
+      ...a.interviewRounds.flatMap((r) => [r.scoreSheetUrl, r.competencySheetUrl, ...Object.values(r.assessmentMarks || {}).map((m) => m?.sheetUrl)]),
+      // Cut-off stage result sheets (the result stays).
+      ...(a.stageResults || []).map((r) => r.sheetUrl)
     ])
   ].filter(Boolean);
   const now = new Date();
@@ -124,7 +127,27 @@ async function purgeCandidate(candidateId, { reason, requestId = null, performed
       });
       await tx.interviewRound.updateMany({
         where: { applicationId: { in: applicationIds } },
-        data: { resultNotes: null, candidateResponseNote: null, scoreSheetUrl: null, scoreSheetName: null }
+        data: {
+          resultNotes: null, candidateResponseNote: null, scoreSheetUrl: null, scoreSheetName: null,
+          competencySheetUrl: null, competencySheetName: null, panelReviewNote: null
+        }
+      });
+      await tx.selectionStageResult.updateMany({ where: { applicationId: { in: applicationIds } }, data: { sheetUrl: null, sheetName: null } });
+      await tx.selectionStageMark.updateMany({ where: { applicationId: { in: applicationIds } }, data: { comment: null } });
+      // The assessment marks stay; their signed sheets go.
+      for (const r of candidate.applications.flatMap((a) => a.interviewRounds)) {
+        if (!r.assessmentMarks || !Object.keys(r.assessmentMarks).length) continue;
+        const marks = Object.fromEntries(Object.entries(r.assessmentMarks).map(([id, m]) => [id, { mark: m?.mark ?? null, at: m?.at ?? null }]));
+        await tx.interviewRound.update({ where: { id: r.id }, data: { assessmentMarks: marks } });
+      }
+      // What interview panelists wrote about them (their marks stay).
+      await tx.interviewScore.updateMany({
+        where: { interviewRound: { applicationId: { in: applicationIds } } },
+        data: { comments: Prisma.DbNull, comment: null, conflictReason: null }
+      });
+      await tx.interviewScoreChange.updateMany({
+        where: { score: { interviewRound: { applicationId: { in: applicationIds } } } },
+        data: { reason: 'Removed (candidate data erased)' }
       });
       // The education and work history copied into the audit log when they
       // applied (workflowService.captureSnapshot). The row stays, so the

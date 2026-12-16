@@ -20,15 +20,41 @@ const SUBJECTS = {
   VacancyApproval: 'Approval needed: vacancy',
   OfferApproval: 'Approval needed: offer',
   ShortlistProposed: 'Approval needed: interview shortlist',
+  ShortlistReadyToSend: 'Action needed: send the interview shortlist to the DHRA',
+  ShortlistSentToDhra: 'Shortlisting report to present to EXCO',
   MeritListProposed: 'Approval needed: merit list',
   CommitteeNominationSubmitted: 'Approval needed: shortlisting committee',
   DirectorateApproval: 'Approval needed: directorate',
   DepartmentApproval: 'Approval needed: department',
   PositionApproval: 'Approval needed: position',
-  PendingApprovalsDigest: 'Approvals waiting for you'
+  PendingApprovalsDigest: 'Approvals waiting for you',
+  InterviewPanelSubmitted: 'Approval needed: interview panel',
+  // What only informs says what happened - no "Action needed".
+  CommitteeNominationDecided: 'Shortlisting committee: the DHRA has decided',
+  InterviewPanelDecided: 'Interview panel: the DHRA has decided',
+  ApprovalGiven: 'Approved',
+  ExcoDecisionRecorded: 'EXCO decision recorded',
+  ReserveListLapsed: 'Reserve list closed',
+  VacancyDeadlinePassed: 'Applications have closed',
+  NewApplicationSubmitted: 'New application',
+  OfferDeclined: 'Offer declined',
+  OfferAccepted: 'Offer accepted - mark as hired',
+  OfferExpired: 'Offer expired',
+  OfferReturned: 'Action needed: offer returned',
+  VacancyReturned: 'Action needed: vacancy returned',
+  VacancyRejected: 'Vacancy rejected',
+  VacancyFilledWithOpenOffers: 'Action needed: vacancy filled with offers still open',
+  SystemHealthAlert: 'System warning',
+  InterviewRescheduleRequested: 'Action needed: a candidate asked for another interview time',
+  InterviewResultsOverdue: 'Action needed: interview results to record',
+  DataErasureRequested: 'Action needed: a candidate asked for their data to be erased',
+  StaffApplicantConflict: 'A member of staff has applied',
+  ApplicationWithdrawn: 'Application withdrawn',
+  StaffGroupSyncFailed: 'Action needed: staff app access not updated'
 };
 
-const subjectFor = (taskType) => SUBJECTS[taskType] || `Action needed: ${taskType.replace(/([A-Z])/g, ' $1').trim()}`;
+// Any type without its own subject (legacy ones) is named in plain words.
+const subjectFor = (taskType) => SUBJECTS[taskType] || taskType.replace(/([A-Z])/g, ' $1').trim().replace(/^(\w)(.*)$/, (m, a, b) => a + b.toLowerCase());
 
 // The full address of a staff-app path, for emails.
 function absoluteLink(link) {

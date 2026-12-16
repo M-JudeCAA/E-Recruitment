@@ -496,8 +496,9 @@ What `erecruitment.conf` does:
 - **The site stamp.** Every request forwarded to the API carries
   `X-ERecruitment-Site`, set by nginx, never by the visitor.
 - **The public allow-list.** The public site forwards only the API areas the
-  candidate pages and committee links use: `candidates`, `applications`,
-  `vacancies`, `shortlist-panel`, `files` and `site-status`, plus the
+  candidate pages, committee, interview panel and cut-off stage links use: `candidates`,
+  `applications`, `vacancies`, `shortlist-panel`, `interview-panel`, `stage-panel`, `files` and
+  `site-status`, plus the
   candidates' live updates on `/ws/candidate` (Internal Careers has it too).
   Everything else under `/api`, `/ws` and `/health` answers 404 there. If a
   change gives the candidate pages a new API area, add it here too.
@@ -562,21 +563,11 @@ sudo nginx -t && sudo systemctl reload nginx
 
 ### 12.1 Two days before: clean out the test data
 
-First take a database backup, on ERECRUIT-DB01:
-`Start-ScheduledTask 'e-Recruitment DB backup'`, then check the new file in
-`E:\Backups`. Then, on erecruit-app01:
-
-```bash
-cd /srv/erecruitment/backend
-sudo -u erecruit node scripts/resetDemoData.js                       # read what it would delete
-sudo -u erecruit node scripts/resetDemoData.js --yes --production    # every test vacancy, candidate, application and upload; keeps staff accounts
-sudo systemctl restart erecruitment-api erecruitment-jobs
-```
-
-On the production server, `--yes` alone is refused (`NODE_ENV=production`):
-the wipe needs `--production` too, so a command copied from the UAT runbook
-can't empty production. The same goes for `clearRecruitmentData.js`.
-Check that the public job list is empty and HR staff can still sign in.
+This step used `scripts/resetDemoData.js`, which was removed on 15 Dec 2026
+together with `clearRecruitmentData.js` and the demo seeders. If a clean-out is
+ever needed again, take a database backup first (on ERECRUIT-DB01:
+`Start-ScheduledTask 'e-Recruitment DB backup'`) and get the script back from
+git history (any release tag before its removal).
 Conditional Access goes from report-only to On, the WAF goes to blocking, and
 for Let's Encrypt `sudo certbot renew --dry-run` must still succeed.
 

@@ -13,6 +13,7 @@ import DocumentLink from '../components/DocumentLink';
 import AuditTrail from '../components/AuditTrail';
 import { PageTop, Panel, Table, Pill, Chips, SidePanel, KeyValues, formatDay, rankOf, ROLE_RANK } from '../components/workspace/ui';
 import { useEmploymentCheckRequired } from '../models/siteStatus';
+import { useReportError } from '../components/ErrorDialog';
 
 // Employment checks (/hr/verification): internal candidates whose UCAA
 // employment details wait for HR's check. They can't submit applications
@@ -83,6 +84,7 @@ function CheckPanel({ person, canDecide, onClose, onDecided }) {
   const [file, setFile] = useState(null);
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState('');
+  const reportError = useReportError();
   const enough = Boolean(comments.trim()) || Boolean(file);
 
   const decide = async (decision) => {
@@ -98,7 +100,7 @@ function CheckPanel({ person, canDecide, onClose, onDecided }) {
         ? `${person.name}'s employment is verified. They have been told they can now apply.`
         : `A discrepancy is recorded for ${person.name}. They have been asked to check their details or contact HR.`);
     } catch (err) {
-      setError(err.response?.data?.error || 'Could not save the decision');
+      setError(reportError(err, 'Could not save the decision'));
     } finally {
       setBusy(null);
     }

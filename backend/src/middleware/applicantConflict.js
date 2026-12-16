@@ -49,6 +49,13 @@ const vacancyFrom = {
     const row = await prisma.interviewRound.findUnique({ where: { id }, select: { application: { select: { vacancyId: true } } } });
     return row?.application?.vacancyId;
   },
+  // A cut-off stage (selectionStageController, 15 Dec 2026).
+  selectionStage: (name) => async (req) => {
+    const id = toId(req.params[name]);
+    if (!id) return null;
+    const row = await prisma.selectionStage.findUnique({ where: { id }, select: { vacancyId: true } });
+    return row?.vacancyId;
+  },
   panelMember: (name) => async (req) => {
     const id = toId(req.params[name]);
     if (!id) return null;

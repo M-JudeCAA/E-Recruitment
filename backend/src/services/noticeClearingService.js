@@ -34,6 +34,13 @@ const RESOLVERS = {
   // Vacancy ids: waiting while anyone on it is still proposed.
   ShortlistProposed: async (taskIds, now) => doneUnless(taskIds,
     ids(await prisma.application.findMany({ where: { vacancyId: { in: taskIds }, status: 'ShortlistProposed' }, select: { vacancyId: true } }), 'vacancyId'), now),
+  // Vacancy ids: the committee's result not yet sent to the DHRA - someone
+  // who passed is still under review.
+  ShortlistReadyToSend: async (taskIds, now) => doneUnless(taskIds,
+    ids(await prisma.application.findMany({ where: { vacancyId: { in: taskIds }, status: 'UnderReview', committeeBand: 'Passed' }, select: { vacancyId: true } }), 'vacancyId'), now),
+  // Vacancy ids: with the DHRA until EXCO's decision is recorded.
+  ShortlistSentToDhra: async (taskIds, now) => doneUnless(taskIds,
+    ids(await prisma.application.findMany({ where: { vacancyId: { in: taskIds }, status: 'Shortlisted', excoApprovalId: null, interviewRounds: { none: {} } }, select: { vacancyId: true } }), 'vacancyId'), now),
   MeritListProposed: async (taskIds, now) => doneUnless(taskIds,
     ids(await prisma.application.findMany({ where: { vacancyId: { in: taskIds }, meritStatus: 'Proposed' }, select: { vacancyId: true } }), 'vacancyId'), now),
   // One task at two stages: the Managers' check, then the Directors'
@@ -52,6 +59,8 @@ const RESOLVERS = {
   OfferReturned: byStatus('offer', 'Returned'),
   CommitteeNominationSubmitted: async (taskIds, now) => doneUnless(taskIds,
     ids(await prisma.shortlistExercise.findMany({ where: { id: { in: taskIds }, nominationStatus: 'Submitted' }, select: { id: true } })), now),
+  InterviewPanelSubmitted: async (taskIds, now) => doneUnless(taskIds,
+    ids(await prisma.interviewPanel.findMany({ where: { id: { in: taskIds }, nominationStatus: 'Submitted' }, select: { id: true } })), now),
   DirectorateApproval: byStatus('directorate', 'Pending'),
   DepartmentApproval: byStatus('department', 'Pending'),
   PositionApproval: byStatus('position', 'Pending'),

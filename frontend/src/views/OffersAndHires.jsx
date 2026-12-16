@@ -83,6 +83,8 @@ export default function OffersAndHires() {
     return result.counts?.[key] || 0;
   };
   const openOffer = result?.data.find((o) => o.id === open);
+  // An accepted offer marked hired shows as hired, with its onboarding case.
+  const hireOf = new Map((hires || []).map((h) => [h.offerId, h]));
   // The export follows the chip that is selected (access-logged on the server).
   const exportUrl = filter === 'hired' ? '/api/applications/hires/export'
     : filter === 'expiring' ? '/api/applications/offers/export?expiringSoon=true'
@@ -125,8 +127,8 @@ export default function OffersAndHires() {
                   { key: 'name', label: 'Candidate', render: (o) => <><span className="t">{o.application.candidate.fullName}</span><div className="s">{o.application.candidate.candidateType}</div></> },
                   { key: 'vacancy', label: 'Vacancy', render: (o) => <>{o.application.vacancy.title}<div className="s">{o.application.meritRank ? `Merit list #${o.application.meritRank} ${o.application.meritListStatus || ''}` : o.application.vacancy.jobRef}</div></> },
                   { key: 'salary', label: 'Salary', className: 'ws-num', render: (o) => formatSalary(o) || '—' },
-                  { key: 'status', label: 'Status', render: (o) => <Pill tone={TONES[o.status]}>{LABELS[o.status] || o.status}</Pill> },
-                  { key: 'next', label: 'Next', render: (o) => <span className="s">{nextFor(o)}</span> }
+                  { key: 'status', label: 'Status', render: (o) => (hireOf.has(o.id) ? <Pill tone="ok">Hired</Pill> : <Pill tone={TONES[o.status]}>{LABELS[o.status] || o.status}</Pill>) },
+                  { key: 'next', label: 'Next', render: (o) => { const h = hireOf.get(o.id); return <span className="s">{h ? `Hired ${formatDay(h.hiredAt)} · ${h.caseRef}` : nextFor(o)}</span>; } }
                 ]} />
             )}
           </Panel>

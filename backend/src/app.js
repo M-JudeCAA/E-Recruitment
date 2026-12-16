@@ -22,6 +22,10 @@ const candidateRoutes = require('./routes/candidates');
 const fileRoutes = require('./routes/files');
 const shortlistCommitteeRoutes = require('./routes/shortlistCommittee');
 const shortlistPanelRoutes = require('./routes/shortlistPanel');
+const interviewPanelRoutes = require('./routes/interviewPanels');
+const interviewPanelistRoutes = require('./routes/interviewPanelist');
+const selectionStageRoutes = require('./routes/selectionStages');
+const stagePanelRoutes = require('./routes/stagePanel');
 const departmentRoutes = require('./routes/departments');
 const positionRoutes = require('./routes/positions');
 const orgImportRoutes = require('./routes/orgImport');
@@ -78,7 +82,9 @@ app.use(require('helmet')({
 }));
 // Content-Disposition is exposed so the SPA (another origin) can save a CSV
 // export under the filename the server gave it (CsvDownloadButton.jsx).
-app.use(cors({ origin: allowedOrigins, exposedHeaders: ['Content-Disposition'] }));
+// Credentials: the committee page's sign-in cookie (committeeVerificationService),
+// sent by that page alone, and only to the listed origins.
+app.use(cors({ origin: allowedOrigins, credentials: true, exposedHeaders: ['Content-Disposition'] }));
 app.use(express.json());
 // Who is asking and from where, for every audit row written while a request
 // runs (after express.json, which would lose the context), and the activity
@@ -124,6 +130,12 @@ app.use('/api/files', fileRoutes);
 app.use('/api/shortlist-committee', shortlistCommitteeRoutes);
 // Public - a shortlisting committee member's private link.
 app.use('/api/shortlist-panel', shortlistPanelRoutes);
+app.use('/api/interview-panels', interviewPanelRoutes);
+// Public - an interview panelist's private link.
+app.use('/api/interview-panel', interviewPanelistRoutes);
+app.use('/api/selection-stages', selectionStageRoutes);
+// Public - a cut-off stage assessor's private link.
+app.use('/api/stage-panel', stagePanelRoutes);
 app.use('/api/departments', departmentRoutes);
 app.use('/api/positions', positionRoutes);
 app.use('/api/org-import', orgImportRoutes);

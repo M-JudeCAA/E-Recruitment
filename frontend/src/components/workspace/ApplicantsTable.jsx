@@ -18,8 +18,10 @@ import { Panel, Table, Chips, Pill, rankOf, ROLE_RANK } from './ui';
 // opens the full application in a side panel (onOpen).
 
 const STAGE_TONES = { applied: 'neutral', system: 'info', committee: 'info', exco: 'warn', interviews: 'info', offer: 'brand', onboarding: 'ok', closed: 'bad' };
-const BAND_LABELS = { Unanimous: 'Qualified · unanimous', Majority: 'Qualified · majority', Disputed: 'Disputed', NotQualified: 'Not qualified' };
-const BAND_TONES = { Unanimous: 'ok', Majority: 'info', Disputed: 'warn', NotQualified: 'bad' };
+// The committee's result - Passed / Failed (scoring 2), or the bands of
+// exercises closed before 3 Dec 2026.
+const BAND_LABELS = { Passed: 'Passed', Failed: 'Below the pass mark', Unanimous: 'Qualified · unanimous', Majority: 'Qualified · majority', Disputed: 'Disputed', NotQualified: 'Not qualified' };
+const BAND_TONES = { Passed: 'ok', Failed: 'bad', Unanimous: 'ok', Majority: 'info', Disputed: 'warn', NotQualified: 'bad' };
 const OFFER_TONES = { Recommended: 'warn', Returned: 'warn', Approved: 'brand', Extended: 'brand', Accepted: 'ok', Declined: 'bad', Expired: 'neutral', Withdrawn: 'neutral' };
 const OFFER_LABELS = { Recommended: 'Awaiting approval', Returned: 'Returned', Approved: 'With candidate', Extended: 'With candidate', Accepted: 'Accepted', Declined: 'Declined', Expired: 'Expired', Withdrawn: 'Withdrawn' };
 
@@ -33,6 +35,7 @@ const rejectable = (a) => !['Draft', 'Offered', 'Rejected', 'Withdrawn'].include
 export default function ApplicantsTable({ vacancy, applications, staffRole, onOpen, onUpdated }) {
   const canAct = rankOf(staffRole) >= ROLE_RANK.Senior_HR_Officer;
   const [committeeActive, setCommitteeActive] = useState(false);
+  const [stagesOpen, setStagesOpen] = useState(false);
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState([]);
@@ -45,9 +48,12 @@ export default function ApplicantsTable({ vacancy, applications, staffRole, onOp
     staffClient.get(`/api/shortlist-committee/vacancies/${vacancy.id}`)
       .then((res) => setCommitteeActive(['Rating', 'Moderation', 'Closed'].includes(res.data.exercise?.status)))
       .catch(() => {});
+    staffClient.get(`/api/selection-stages/vacancies/${vacancy.id}`)
+      .then((res) => setStagesOpen((res.data.stages || []).some((s) => s.status !== 'Decided')))
+      .catch(() => {});
   }, [vacancy.id, applications]);
 
-  const column = (a) => pipelineColumn(a, committeeActive);
+  const column = (a) => pipelineColumn(a, committeeActive, stagesOpen);
   const searched = useMemo(() => {
     const words = search.trim().toLowerCase();
     if (!words) return applications;

@@ -77,6 +77,8 @@ export default function InterviewScheduler({ onClose, onScheduled, presetVacancy
   const [internalNotes, setInternalNotes] = useState('');
 
   const [panel, setPanel] = useState([emptyPanelist()]);
+  // The vacancy has an interview panel that scores in the system.
+  const [panelScores, setPanelScores] = useState(false);
 
   const [plan, setPlan] = useState(null);
   const [planning, setPlanning] = useState(false);
@@ -118,6 +120,18 @@ export default function InterviewScheduler({ onClose, onScheduled, presetVacancy
       })
       .catch((err) => setError(errorMessage(err, 'Could not load this vacancy\'s candidates')))
       .finally(() => setLoadingContext(false));
+    // The vacancy's interview panel (UAT, 8 Dec 2026), when it has one: its
+    // panelists are who the calendar invitations go to, unless HR changes them.
+    staffClient.get(`/api/interview-panels/vacancies/${vacancyId}`)
+      .then((res) => {
+        const panelists = res.data?.panel?.panelists || [];
+        setPanelScores(Boolean(res.data?.panel) && res.data.panel.status !== 'Closed');
+        if (panelists.length && res.data.panel.status !== 'Closed') {
+          setPanel((current) => (cleanPanel(current).length ? current
+            : panelists.map((x) => ({ name: x.name, trade: x.title || '', email: x.email, isChair: x.isChair, isSecretary: x.isSecretary }))));
+        }
+      })
+      .catch(() => {});
   }, [vacancyId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const appsById = useMemo(() => new Map((context?.applications || []).map((a) => [a.id, a])), [context]);
@@ -228,7 +242,7 @@ export default function InterviewScheduler({ onClose, onScheduled, presetVacancy
               {done.panelEmailed > 0
                 ? `${done.panelEmailed} calendar invitation${done.panelEmailed === 1 ? '' : 's'} sent to the panel - one per panelist per day, covering all their interviews.`
                 : 'No panelist was emailed (none had an email, or you chose not to) - give them the times yourself.'}
-              {' '}After each interview, record the panel's results from the signed score sheet in the Interview Hub.
+              {' '}Where the vacancy has an interview panel, its panelists score each candidate in the system; otherwise record the results from the signed score sheet in the Interview Hub.
             </p>
           </div>
         </div>
@@ -359,7 +373,7 @@ export default function InterviewScheduler({ onClose, onScheduled, presetVacancy
 
       {step === 2 && (
         <div style={{ display: 'grid', gap: 24 }}>
-          <PanelEditor value={panel} onChange={setPanel} suggestions={context?.previousPanelists} />
+          <PanelEditor value={panel} onChange={setPanel} suggestions={context?.previousPanelists} scoredInSystem={panelScores} />
         </div>
       )}
 

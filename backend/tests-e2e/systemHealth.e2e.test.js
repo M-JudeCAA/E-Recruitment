@@ -27,6 +27,7 @@ const JOBS = {
   sendInterviewReminders: () => require('../scripts/sendInterviewReminders').run(),
   sendDiscrepancyReminders: () => require('../scripts/sendDiscrepancyReminders').run(),
   expireOffers: () => require('../scripts/expireOffers').run(),
+  expireReservePool: () => require('../scripts/expireReservePool').run(),
   cleanupPendingRegistrations: () => require('../scripts/cleanupPendingRegistrations').run(),
   cleanupVerificationTokens: () => require('../scripts/cleanupVerificationTokens').run(),
   cleanupRequisitionUploads: () => require('../scripts/cleanupRequisitionUploads').run(),

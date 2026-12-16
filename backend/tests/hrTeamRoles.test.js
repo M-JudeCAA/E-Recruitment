@@ -116,7 +116,7 @@ describe('changing an HR staff member\'s role', () => {
 describe('the system administrator sets the department', () => {
   const ADMIN = { type: 'staff', id: 5, isSystemAdmin: true };
 
-  test('HR or ICT, in any case; anything else is refused', async () => {
+  test('HR, ICT or Audit, in any case; anything else is refused', async () => {
     prisma.department.findFirst.mockResolvedValue(null);
     let res = mockRes();
     await staffUserController.update({ user: ADMIN, params: { id: '2' }, body: { department: 'ict' } }, res);
@@ -125,6 +125,6 @@ describe('the system administrator sets the department', () => {
     res = mockRes();
     await staffUserController.update({ user: ADMIN, params: { id: '2' }, body: { department: 'Finance' } }, res);
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Department must be one of: HR, ICT' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'Department must be one of: HR, ICT, Audit' });
   });
 });

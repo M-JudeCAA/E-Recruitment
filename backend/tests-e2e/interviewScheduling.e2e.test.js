@@ -2,7 +2,7 @@ const {
   prisma, resetDatabase, createStaff, createOrg, createCandidate,
   staffToken, candidateToken, api, REFEREES, expectStatus, attachAcademicDocument, createVacancyFromRequisition,
   recordInterviewResults, attachExcoApproval,
-  addAdvertEvidence
+  addAdvertEvidence, bookedBeforePanelRule
 } = require('./helpers');
 
 // The Interview Hub against a real database: a bulk-scheduled session with
@@ -57,6 +57,8 @@ async function shortlistedVacancy(names, { exco = true } = {}) {
   expectStatus(await api(tokens.shro).post(`/api/vacancies/${vacancy.id}/rank`, { applicationIds: ids, applicationRankVersions: versions }), 200);
   expectStatus(await api(tokens.phro).post(`/api/applications/vacancies/${vacancy.id}/approve-shortlist`), 200);
   if (exco) expectStatus(await attachExcoApproval(tokens.shro, vacancy.id), 201);
+  // Paper results: a vacancy that booked interviews before the panel rule (helpers).
+  await bookedBeforePanelRule(vacancy.id);
   return { vacancy, applicants };
 }
 
@@ -87,7 +89,7 @@ test('a bulk session is planned, booked, rescheduled, cancelled, and its results
   const plan = expectStatus(await api(tokens.shro).post(`/api/interviews/vacancies/${vacancy.id}/plan`, sessionBody(ids)), 200).body;
   expect(plan.slots.map((s) => s.start)).toEqual(['2031-03-04T06:00:00.000Z', '2031-03-04T06:40:00.000Z', '2031-03-04T07:20:00.000Z']);
   expect(plan.conflicts).toEqual([]);
-  expect(await prisma.interviewRound.count()).toBe(0);
+  expect(await prisma.interviewRound.count({ where: { status: { not: 'Cancelled' } } })).toBe(0);
 
   // Book it - HR Officers can read the Hub but not schedule.
   expect((await api(tokens.hro).post(`/api/interviews/vacancies/${vacancy.id}/sessions`, sessionBody(ids))).status).toBe(403);
@@ -190,17 +192,20 @@ test('a "Reject" verdict rejects the application, and is final; a no-show has no
   expectStatus(await recordInterviewResults(tokens.hro, danRound.id, { score: 38, recommendation: 'Reject' }), 200);
   const rejected = await prisma.application.findUnique({ where: { id: dan.applicationId } });
   expect(rejected).toEqual(expect.objectContaining({ status: 'Rejected', rejectedById: staff.hro.id }));
-  expect(await prisma.candidateNotification.count({ where: { candidateId: dan.candidateId, type: 'ApplicationRejected', channel: 'InApp' } })).toBe(1);
+  // Not told yet: thanked once the vacancy is filled or closed (UAT, 14 Dec 2026).
+  expect(rejected.regretHeldAt).not.toBeNull();
+  expect(await prisma.candidateNotification.count({ where: { candidateId: dan.candidateId, type: 'ApplicationRejected' } })).toBe(0);
   expect((await api(tokens.hro).patch(`/api/interviews/${danRound.id}/results`, { score: 60, recommendation: 'Hold' })).status).toBe(409);
 
   // The verdict was entered by mistake: a Principal HR Officer reinstates the
-  // application (the candidate is told), and only then is the verdict corrected.
+  // application (the candidate never heard of the rejection, so isn't told), and only then is the verdict corrected.
   const reinstate = (token, reason) => api(token).patch(`/api/applications/${dan.applicationId}/reinstate`, { reason });
   expect((await reinstate(tokens.shro, 'Verdict entered against the wrong score sheet')).status).toBe(403);
   expect((await reinstate(tokens.phro, 'oops')).status).toBe(400);
   const back = expectStatus(await reinstate(tokens.phro, 'Verdict entered against the wrong score sheet'), 200).body;
   expect(back).toEqual(expect.objectContaining({ status: 'Interviewed', rejectedAt: null, rejectionReason: null, statusBeforeRejection: null }));
-  expect(await prisma.candidateNotification.count({ where: { candidateId: dan.candidateId, type: 'ApplicationReinstated', channel: 'InApp' } })).toBe(1);
+  expect(await prisma.candidateNotification.count({ where: { candidateId: dan.candidateId, type: 'ApplicationReinstated' } })).toBe(0);
+  expect((await prisma.application.findUnique({ where: { id: dan.applicationId } })).regretHeldAt).toBeNull();
   expect((await reinstate(tokens.phro, 'Verdict entered against the wrong score sheet')).status).toBe(422);
   expectStatus(await api(tokens.hro).patch(`/api/interviews/${danRound.id}/results`, { score: 60, recommendation: 'Hold' }), 200);
 
@@ -238,7 +243,7 @@ test('closing a vacancy with people in it: HR says whether selection continues o
 
   const ended = expectStatus(await close({ reason: 'The post was abolished', inFlight: 'end' }), 200).body;
   expect(ended).toEqual(expect.objectContaining({ status: 'Closed', recruitmentEnded: { applicationsClosed: 2, offersWithdrawn: 0 } }));
-  const after = await prisma.application.findMany({ where: { vacancyId: vacancy.id }, orderBy: { id: 'asc' } });
+  const after = await prisma.application.findMany({ where: { vacancyId: vacancy.id, status: { not: 'Withdrawn' } }, orderBy: { id: 'asc' } });
   expect(after.map((a) => [a.status, a.statusBeforeRejection])).toEqual([['Rejected', 'InterviewScheduled'], ['Rejected', 'Shortlisted']]);
   expect((await prisma.interviewRound.findUnique({ where: { id: round.id } })).status).toBe('Cancelled');
   // Told the recruitment stopped - not that they were unsuccessful.
@@ -273,9 +278,24 @@ test('EXCO approves the shortlist outside the system: nobody is told or intervie
   const attached = expectStatus(await attachExcoApproval(tokens.hro, vacancy.id, { struckOff: [hal.applicationId], excoReference: 'EXCO MIN 31/2026' }), 201).body;
   expect(attached).toEqual(expect.objectContaining({ approved: 2, struckOff: 1 }));
 
-  // Hal was struck off: rejected and told. Fay and Gil are told they're shortlisted.
+  // Hal was struck off: rejected, his thank-you held until the job is closed. Fay and Gil are told they're shortlisted.
   const halApp = await prisma.application.findUnique({ where: { id: hal.applicationId } });
-  expect(halApp).toEqual(expect.objectContaining({ status: 'Rejected', rejectionReason: 'Not approved for interview by EXCO.', excoApprovalId: null }));
+  expect(halApp).toEqual(expect.objectContaining({ status: 'Rejected', rejectionReason: 'Your application was not successful on this occasion.', excoApprovalId: null }));
+  expect(halApp.regretHeldAt).not.toBeNull();
+  expect(await prisma.candidateNotification.count({ where: { candidateId: hal.candidateId, type: 'ApplicationRejected' } })).toBe(0);
+
+  // A Principal HR Officer sends the held thank-yous (an HR Officer can only see how many).
+  expect(expectStatus(await api(tokens.hro).get(`/api/vacancies/${vacancy.id}/held-regrets`), 200).body.held).toBe(1);
+  expectStatus(await api(tokens.hro).post(`/api/vacancies/${vacancy.id}/held-regrets`, {}), 403);
+  expect(expectStatus(await api(tokens.phro).post(`/api/vacancies/${vacancy.id}/held-regrets`, {}), 200).body).toEqual({ sent: 1, held: 0 });
+  // He sees only that it was not successful, and is thanked - never that EXCO struck him off.
+  const halNotice = await prisma.candidateNotification.findFirst({ where: { candidateId: hal.candidateId, type: 'ApplicationRejected', channel: 'InApp' } });
+  expect(halNotice.message).toMatch(/^Thank you for your interest/);
+  expect(halNotice.message).not.toMatch(/EXCO|struck/i);
+  // EXCO's decision is kept.
+  expect(await prisma.excoDecision.findFirst({ where: { vacancyId: vacancy.id, report: 'Shortlisting' } })).toEqual(expect.objectContaining({
+    decision: 'ApprovedWithChanges', excoReference: 'EXCO MIN 31/2026', changes: { struckOff: [{ applicationId: hal.applicationId, candidateName: 'Hal Hamza' }] }
+  }));
   const notices = await prisma.candidateNotification.findMany({ where: { channel: 'InApp' }, select: { candidateId: true, type: true } });
   expect(notices).toEqual(expect.arrayContaining([
     { candidateId: fay.candidateId, type: 'ApplicationShortlisted' },
@@ -292,5 +312,5 @@ test('EXCO approves the shortlist outside the system: nobody is told or intervie
   expect(after.approvals[0].approved.map((a) => a.candidateName).sort()).toEqual(['Fay Fiona', 'Gil Gaba']);
   expectStatus(await api(tokens.hro).get(after.approvals[0].documentUrl), 200);
   expect((await attachExcoApproval(tokens.shro, vacancy.id)).status).toBe(422); // nobody left waiting
-  expect(await prisma.auditLog.count({ where: { entityType: 'Vacancy', entityId: vacancy.id, action: 'EXCO shortlist approval attached' } })).toBe(1);
+  expect(await prisma.auditLog.count({ where: { entityType: 'Vacancy', entityId: vacancy.id, action: 'EXCO approved the shortlisting report with changes' } })).toBe(1);
 });

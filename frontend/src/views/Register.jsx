@@ -110,7 +110,7 @@ export default function Register() {
         ...form, returnTo: validReturnTo, ...(notMe ? { confirmNotDuplicate: true } : {}),
       });
       setMessage(
-        `${res.data.message} (Account type: ${res.data.candidateType})`,
+        res.data.message,
       );
       setForm({
         fullName: "",

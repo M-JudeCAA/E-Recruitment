@@ -7,6 +7,7 @@ import Alert from './Alert';
 import Modal from './Modal';
 import TextArea from './TextArea';
 import StatusBadge from './StatusBadge';
+import { showDate } from '../utils/dates';
 
 // The candidate's rights over their data (FR-ATS-079/080): a copy of
 // everything held about them, and a request to erase it, which an HR
@@ -73,7 +74,7 @@ export default function YourDataCard({ bare = false }) {
         <div style={{ marginTop: 12, fontSize: 13 }}>
           {requests.map((r) => (
             <div key={r.id} style={{ padding: '6px 0', borderTop: '1px solid var(--color-border)' }}>
-              Erasure request of {new Date(r.createdAt).toLocaleDateString()}{' '}
+              Erasure request of {showDate(r.createdAt)}{' '}
               <StatusBadge status={r.status === 'Refused' ? 'Rejected' : r.status === 'Completed' ? 'Completed' : 'Pending'} label={r.status === 'Pending' ? 'Waiting' : r.status} />
               {r.decisionReason && <div style={{ color: 'var(--color-text-muted)' }}>Reason: {r.decisionReason}</div>}
             </div>

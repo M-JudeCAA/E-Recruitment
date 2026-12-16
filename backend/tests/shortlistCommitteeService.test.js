@@ -1,5 +1,6 @@
 const {
-  defaultCriteria, normalizeCriteria, planAssignments, computeResults, shortlistFromResults, MET, PARTLY, NOT_MET
+  defaultCriteria, normalizeCriteria, planAssignments, computeResultsV1: computeResults, computeResults: computeCurrent,
+  sheetPoints, validRating, shortlistFromResults, joinAlternatives, MET, PARTLY, NOT_MET
 } = require('../src/services/shortlistCommitteeService');
 
 const E1 = { id: 'e1e1e1', kind: 'Essential', label: 'Degree', weight: 1 };
@@ -20,7 +21,8 @@ function applicant(applicationId, raters, extra = {}) {
   };
 }
 
-describe('computeResults', () => {
+// Scoring 1 - exercises closed before 3 Dec 2026.
+describe('computeResults (scoring 1)', () => {
   test('bands follow the committee\'s agreement on essential criteria', () => {
     const rows = computeResults(CRITERIA, [
       applicant(1, [[MET, MET, 4], [MET, MET, 4], [MET, MET, 2]]), // unanimous
@@ -162,11 +164,182 @@ describe('criteria', () => {
     ]);
   });
 
+  test('the advert\'s wording of a requirement the system checks replaces it, not a second criterion', () => {
+    const list = defaultCriteria({
+      minimumEducationLevel: 'Bachelors', minimumExperienceYears: 3, preferredFieldOfStudy: 'Human Resource Management',
+      essentialRequirements: [
+        'A Bachelor\'s degree in Human Resource Management or a related field',
+        'At least 3 years of experience in an HR role',
+        'Working knowledge of the Employment Act'
+      ],
+      desirableQualifications: ['A postgraduate qualification in Human Resource Management', 'Membership of HRMAU'],
+      specialSkills: ['Experience with an HRIS', 'Membership of HRMAU']
+    });
+    expect(list.map((c) => [c.kind, c.label, c.autoKey || null])).toEqual([
+      ['Essential', 'A Bachelor\'s degree in Human Resource Management or a related field', 'education'],
+      ['Essential', 'At least 3 years of experience in an HR role', 'experience'],
+      ['Essential', 'Working knowledge of the Employment Act', null],
+      ['Desirable', 'A postgraduate qualification in Human Resource Management', null],
+      ['Desirable', 'Membership of HRMAU', null],
+      ['Desirable', 'Experience with an HRIS', null]
+    ]);
+    expect(list.every((c) => !('fromAdvert' in c))).toBe(true);
+  });
+
+  test('no age criterion - submission already checks it - nor the advert\'s age line', () => {
+    const list = defaultCriteria({
+      minimumExperienceYears: 3, maximumAge: 40,
+      essentialRequirements: ['Age: 40 years or below', 'Aged between 25 and 40 years', 'Knowledge of the Pensions Act and its age rules']
+    });
+    expect(list.map((c) => c.label)).toEqual(['At least 3 year(s) of relevant experience', 'Knowledge of the Pensions Act and its age rules']);
+  });
+
+  test('a requirement asking for something else than the system check stays a criterion of its own', () => {
+    const list = defaultCriteria({
+      minimumEducationLevel: 'Bachelors', minimumExperienceYears: 3,
+      essentialRequirements: ['A Master\'s degree in Economics', '5 years of experience in management']
+    });
+    expect(list.map((c) => c.autoKey || null)).toEqual(['education', 'experience', null, null]);
+  });
+
   test('HR edits are validated and keep existing ids', () => {
     const out = normalizeCriteria([{ id: 'abcdef12', kind: 'Essential', label: 'Degree in aviation', weight: 2, autoKey: 'education' }, { kind: 'Desirable', label: 'Masters' }]);
     expect(out[0]).toEqual({ id: 'abcdef12', kind: 'Essential', label: 'Degree in aviation', weight: 2, autoKey: 'education' });
     expect(out[1].id).toMatch(/^[a-f0-9]{12}$/);
     expect(() => normalizeCriteria([{ kind: 'Desirable', label: 'Masters' }])).toThrow(/Essential/);
     expect(() => normalizeCriteria([{ kind: 'Essential', label: 'Degree', weight: 9 }])).toThrow(/weight/);
+  });
+
+  // UAT, 14 Dec 2026: weight 5 is the heaviest and the default; criteria up to 600 characters.
+  test('a criterion starts at weight 5 and may be up to 600 characters', () => {
+    expect(defaultCriteria({ essentialRequirements: ['Knowledge of ICAO Annex 17'] })[0].weight).toBe(5);
+    expect(normalizeCriteria([{ kind: 'Essential', label: 'Degree' }])[0].weight).toBe(5);
+    expect(normalizeCriteria([{ kind: 'Essential', label: 'x'.repeat(600) }])[0].label).toHaveLength(600);
+    expect(() => normalizeCriteria([{ kind: 'Essential', label: 'x'.repeat(601) }])).toThrow(/3 to 600 characters/);
+  });
+
+  test('alternatives the advert joins with OR make one criterion', () => {
+    const list = defaultCriteria({
+      essentialRequirements: [
+        'A Bachelor\'s degree in Secretarial or Business Studies with at least 8 years relevant experience OR',
+        'A Diploma with at least 15 years relevant experience in a reputable organization.',
+        'Must have a certificate in Customer Care and Public Relations.',
+        'A Degree in Law',
+        'or a Degree in Public Administration'
+      ]
+    });
+    expect(list.map((c) => c.label)).toEqual([
+      'A Bachelor\'s degree in Secretarial or Business Studies with at least 8 years relevant experience OR A Diploma with at least 15 years relevant experience in a reputable organization.',
+      'Must have a certificate in Customer Care and Public Relations.',
+      'A Degree in Law or a Degree in Public Administration'
+    ]);
+  });
+
+  test('an "or" inside a line is not a line ending in OR', () => {
+    expect(joinAlternatives(['Secretarial or Business Studies', 'Typing speed 80 w.p.m.'])).toEqual(['Secretarial or Business Studies', 'Typing speed 80 w.p.m.']);
+    expect(joinAlternatives(['A Diploma OR;', '', 'A Certificate'])).toEqual(['A Diploma OR; A Certificate']);
+  });
+});
+
+// Scoring 2 (3 Dec 2026): essential 70 / desirable 30 by weight, pass mark
+// 70, Met / Not met only, desirable 0-5 at rating / 5.
+describe('scoring 2', () => {
+  // The worked example agreed with HR: Senior Accountant.
+  const DEG = { id: 'deg000', kind: 'Essential', label: 'Degree in Accounting', weight: 2 };
+  const EXP = { id: 'exp000', kind: 'Essential', label: '5 years experience', weight: 1 };
+  const CPA = { id: 'cpa000', kind: 'Essential', label: 'CPA', weight: 1 };
+  const MAS = { id: 'mas000', kind: 'Desirable', label: 'Masters', weight: 2 };
+  const PUB = { id: 'pub000', kind: 'Desirable', label: 'Public sector experience', weight: 1 };
+  const SHEET = [DEG, EXP, CPA, MAS, PUB];
+  // Three raters agreeing on everything: essentials [deg, exp, cpa] (true = Met), desirable ratings [mas, pub].
+  const agreed = (applicationId, [deg, exp, cpa], [mas, pub], extra = {}) => ({
+    applicationId,
+    experienceYears: extra.experienceYears || 0,
+    ratings: [0, 1, 2].map(() => ({
+      memberSubmitted: true, conflict: false,
+      values: { deg000: deg ? MET : NOT_MET, exp000: exp ? MET : NOT_MET, cpa000: cpa ? MET : NOT_MET, mas000: mas, pub000: pub }
+    }))
+  });
+
+  test('each criterion is worth its weight\'s share of 70 or 30; one worth more than 30 must be met', () => {
+    const { points, mustMeet, canMiss } = sheetPoints(SHEET);
+    expect(points).toEqual({ deg000: 35, exp000: 17.5, cpa000: 17.5, mas000: 20, pub000: 10 });
+    expect(mustMeet).toEqual(['deg000']);
+    expect(canMiss).toEqual(['exp000', 'cpa000']);
+  });
+
+  test('the worked example: a missed essential is made up by desirable points only when they reach its points', () => {
+    const rows = computeCurrent(SHEET, [
+      agreed(1, [true, true, true], [4, 3]), // Susan
+      agreed(2, [true, true, true], [1, 1]), // Stephen
+      agreed(3, [true, true, false], [5, 5]), // David
+      agreed(4, [true, false, true], [2, 3]), // Peninah
+      agreed(5, [false, true, true], [5, 5]) // Mark
+    ]);
+    const byId = Object.fromEntries(rows.map((r) => [r.applicationId, r]));
+    expect([byId[1].score, byId[2].score, byId[3].score, byId[4].score, byId[5].score]).toEqual([92, 76, 82.5, 66.5, 65]);
+    expect(byId[3]).toMatchObject({ essentialPoints: 52.5, desirablePoints: 30, band: 'Passed', consensus: 'Unanimous' });
+    expect(byId[4].band).toBe('Failed');
+    expect(byId[5].band).toBe('Failed');
+    expect(rows.map((r) => r.applicationId)).toEqual([1, 3, 2, 4, 5]);
+  });
+
+  test('scores add up the exact points: three equal essentials met make 70, not 3 x 23.3 = 69.9', () => {
+    const three = [
+      { id: 'aaa000', kind: 'Essential', label: 'Degree', weight: 1 },
+      { id: 'bbb000', kind: 'Essential', label: 'Experience', weight: 1 },
+      { id: 'ccc000', kind: 'Essential', label: 'Membership', weight: 1 },
+      { id: 'ddd000', kind: 'Desirable', label: 'Masters', weight: 1 }
+    ];
+    expect(sheetPoints(three).points).toMatchObject({ aaa000: 23.3, bbb000: 23.3, ccc000: 23.3 });
+    const ratings = [0, 1].map(() => ({ memberSubmitted: true, conflict: false, values: { aaa000: MET, bbb000: MET, ccc000: MET, ddd000: 0 } }));
+    const [row] = computeCurrent(three, [{ applicationId: 1, experienceYears: 3, ratings }]);
+    expect(row).toMatchObject({ essentialPoints: 70, score: 70, band: 'Passed' });
+  });
+
+  test('0 means not held - no desirable points at all', () => {
+    const [row] = computeCurrent(SHEET, [agreed(1, [true, true, true], [0, 0])]);
+    expect(row).toMatchObject({ desirablePoints: 0, score: 70, band: 'Passed' });
+  });
+
+  test('any disagreement on an essential criterion is disputed and earns nothing until settled', () => {
+    const split = agreed(1, [true, true, true], [5, 5]);
+    split.ratings[2].values.cpa000 = NOT_MET;
+    let [row] = computeCurrent(SHEET, [split]);
+    expect(row).toMatchObject({ band: 'Disputed', disputed: ['cpa000'], essentialPoints: 52.5, consensus: null });
+
+    [row] = computeCurrent(SHEET, [split], [{ applicationId: 1, criterionId: 'cpa000', outcome: 'Met' }]);
+    expect(row).toMatchObject({ band: 'Passed', score: 100, consensus: 'Ruled' });
+  });
+
+  test('a leftover "Partly met" is no vote, and fewer than two votes goes to the chair', () => {
+    const left = agreed(1, [true, true, true], [3, 3]);
+    left.ratings[0].values.cpa000 = PARTLY;
+    left.ratings[1].values.cpa000 = PARTLY;
+    const [row] = computeCurrent(SHEET, [left]);
+    expect(row.disputed).toEqual(['cpa000']);
+    expect(row.criteria.find((c) => c.id === 'cpa000')).toMatchObject({ raters: 1, tooFewRaters: true });
+  });
+
+  test('ratings of members who stood down or never submitted do not count', () => {
+    const a = agreed(1, [true, true, true], [5, 5]);
+    a.ratings[2] = { memberSubmitted: true, conflict: true, values: { deg000: NOT_MET, exp000: NOT_MET, cpa000: NOT_MET, mas000: 0, pub000: 0 } };
+    const [row] = computeCurrent(SHEET, [a]);
+    expect(row).toMatchObject({ band: 'Passed', score: 100, raterCount: 2 });
+  });
+
+  test('the scales: Met / Not met, and 0 to 5', () => {
+    expect(validRating(DEG, MET)).toBe(true);
+    expect(validRating(DEG, PARTLY)).toBe(false);
+    expect(validRating(MAS, 0)).toBe(true);
+    expect(validRating(MAS, 6)).toBe(false);
+    // Scoring 1 kept its own.
+    expect(validRating(DEG, PARTLY, 1)).toBe(true);
+    expect(validRating(MAS, 0, 1)).toBe(false);
+  });
+
+  test('a passed applicant can be proposed for interview', () => {
+    const rows = computeCurrent(SHEET, [agreed(1, [true, true, true], [4, 3]), agreed(2, [false, true, true], [5, 5])]);
+    expect(shortlistFromResults(rows, 1)).toEqual([1]);
   });
 });

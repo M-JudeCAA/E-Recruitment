@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import staffClient from '../models/staffApiClient';
+import { showDateTime } from '../utils/dates';
 
 // Who has viewed this applicant's data (FR-ATS-081,
 // GET /api/audit/access/applications/:id - Senior HR Officer and above): the
@@ -50,7 +51,7 @@ export default function AccessLog({ applicationId }) {
                   <strong>{row.who}</strong>
                   {row.role && <span style={{ color: 'var(--color-text-muted)' }}> ({row.role.replace(/_/g, ' ')})</span>}
                   {' - '}{row.action}{row.document ? `: ${row.document}` : ''}
-                  <span style={{ color: 'var(--color-text-muted)' }}>, {new Date(row.at).toLocaleString()}</span>
+                  <span style={{ color: 'var(--color-text-muted)' }}>, {showDateTime(row.at)}</span>
                 </li>
               ))}
             </ul>

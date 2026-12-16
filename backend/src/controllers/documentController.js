@@ -85,5 +85,8 @@ module.exports = {
   interviewInvitation: documentHandler('interviewId', documents.interviewInvitation, 'Printed an interview invitation letter'),
   regretLetter: documentHandler('applicationId', documents.regretLetter, 'Printed a regret letter'),
   excoShortlist: documentHandler('id', documents.excoShortlist, 'Printed the interview shortlist for EXCO'),
+  interviewReport: documentHandler('id', documents.interviewReport, 'Printed the oral interview report'),
+  shortlistingReport: documentHandler('id', documents.shortlistingReport, 'Printed the shortlisting report'),
+  stageReport: documentHandler('stageId', documents.stageReport, 'Printed a cut-off stage report'),
   candidateOfferLetter, listTemplates, getTemplate, previewTemplate, saveTemplate, resetTemplate
 };

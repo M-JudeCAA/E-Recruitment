@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Download, ExternalLink, X, FileText } from 'lucide-react';
 import client, { API_URL } from '../models/apiClient';
 import staffClient from '../models/staffApiClient';
+import panelClient from '../models/panelClient';
 import Spinner from './Spinner';
 
 // Every document uploaded to the system opens here, in the page, when its
@@ -13,8 +14,9 @@ import Spinner from './Spinner';
 // .doc can't be shown, so only its download is offered.
 //
 // audience says whose session opens it: 'staff', 'candidate', or
-// 'committee' (a shortlisting committee member's private link, whose file
-// URLs already carry their access).
+// 'committee' (a shortlisting committee member's private link: their file
+// URLs are under the link, and the sign-in cookie on that path goes with
+// them - frames and images included).
 
 const KIND_BY_EXTENSION = { pdf: 'pdf', jpg: 'image', jpeg: 'image', png: 'image', webp: 'image' };
 const extensionOf = (url) => (/\.([a-z0-9]+)$/i.exec(String(url || '').split('?')[0])?.[1] || '').toLowerCase();
@@ -58,7 +60,7 @@ export default function DocumentPreview({ url, name, audience = 'staff', onClose
   useEffect(() => {
     if (shownByBrowser) return undefined;
     let live = true;
-    const get = audience === 'staff' ? staffClient.get : client.get;
+    const get = audience === 'staff' ? staffClient.get : audience === 'committee' ? panelClient.get : client.get;
     get(urls.preview)
       .then((res) => { if (live) setContent(res.data); })
       .catch(() => { if (live) setFailed(true); });

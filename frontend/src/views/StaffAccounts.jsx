@@ -14,29 +14,17 @@ import DataTable from '../components/DataTable';
 import Skeleton from '../components/Skeleton';
 import { useConfirm } from '../components/ConfirmDialog';
 import DirectoryPersonField from '../components/DirectoryPersonField';
-import { isEntraConfigured, searchStaffDirectory } from '../models/entraAuth';
+import { searchDirectory } from '../models/directorySearch';
 import { STAFF_DEPARTMENTS, HR_DEPARTMENT } from '../utils/staffDepartments';
+import { showDate, showDateTime } from '../utils/dates';
 
 // The five HR roles - matches ROLE_RANK in backend/src/middleware/auth.js.
 const ROLES = ['HR_Officer', 'Senior_HR_Officer', 'Principal_HR_Officer', 'Manager', 'Director'];
 const roleLabel = (role) => (role ? role.replace(/_/g, ' ') : 'No HR role');
-const emptyForm = { name: '', email: '', role: 'HR_Officer', department: 'HR', isSystemAdmin: false, entraObjectId: null };
+const emptyForm = { name: '', email: '', role: 'HR_Officer', department: 'HR', isSystemAdmin: false, entraObjectId: null, isAuditor: false, auditAccessExpiresAt: '' };
+const dayOf = (d) => (d ? showDate(d) : '');
 const RECENT_DAYS = 7;
 
-// UCAA staff matching a name or email: Graph in the browser with the
-// administrator's own Microsoft session, else the API's directory
-// connection. Rejects with `unavailable` when neither can search.
-async function searchDirectory(q) {
-  if (isEntraConfigured('staff')) {
-    try { return await searchStaffDirectory(q); } catch { /* try the API */ }
-  }
-  try {
-    return (await staffClient.get('/api/directory/people', { params: { q } })).data;
-  } catch (err) {
-    throw Object.assign(new Error(err.response?.data?.error || 'The UCAA directory could not be searched'),
-      { unavailable: err.response?.data?.code === 'DIRECTORY_NOT_CONFIGURED' });
-  }
-}
 
 const checkboxRow = { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 22, fontSize: 14 };
 const inlineSelect = { padding: 4, border: '1px solid var(--color-border)', borderRadius: 'var(--radius)', fontSize: 12 };
@@ -122,7 +110,11 @@ export default function StaffAccounts() {
   const create = async (e) => {
     e.preventDefault();
     setCreating(true);
-    const ok = await createAccount({ ...form, role: form.role || null },
+    // Audit & QA (read-only): no HR role, not an administrator; an optional end date.
+    const body = form.isAuditor
+      ? { ...form, role: null, isSystemAdmin: false, auditAccessExpiresAt: form.auditAccessExpiresAt ? new Date(`${form.auditAccessExpiresAt}T23:59:59`).toISOString() : null }
+      : { ...form, role: form.role || null, isAuditor: false, auditAccessExpiresAt: null };
+    const ok = await createAccount(body,
       groupManaged
         ? `Account created for ${form.name} and added to the staff app in Microsoft Entra. They have been emailed to sign in with their UCAA Microsoft account.`
         : `Account created for ${form.name}. They have been emailed to sign in with their UCAA Microsoft account.`);
@@ -235,6 +227,16 @@ export default function StaffAccounts() {
     },
     {
       key: 'role', label: 'HR role', render: (a) => {
+        // Audit & QA never has an HR role (separation of duties).
+        if (a.isAuditor) {
+          return (
+            <span>Audit &amp; QA (read-only){a.auditAccessExpiresAt && (
+              <span style={{ display: 'block', fontSize: 12, color: 'var(--color-text-muted)' }}>
+                {new Date(a.auditAccessExpiresAt) <= new Date() ? 'Access ended' : 'Access until'} {dayOf(a.auditAccessExpiresAt)}
+              </span>
+            )}</span>
+          );
+        }
         if (isMe(a)) return roleLabel(a.role);
         const value = roleEdits[a.id] ?? (a.role || '');
         return (
@@ -277,16 +279,18 @@ export default function StaffAccounts() {
     {
       key: 'signin', label: 'Last sign-in', render: (a) => (
         <span title={a.linked ? 'Linked to a Microsoft account' : 'Not signed in yet'}>
-          {a.lastLoginAt ? new Date(a.lastLoginAt).toLocaleString() : 'Never'}
+          {a.lastLoginAt ? showDateTime(a.lastLoginAt) : 'Never'}
         </span>
       )
     },
     {
       key: 'actions', label: '', align: 'right', render: (a) => (isMe(a) ? null : (
         <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-          <Button variant="ghost" style={{ padding: '2px 8px', fontSize: 12 }} disabled={!!busy[a.id]} onClick={() => toggleAdmin(a)}>
-            {a.isSystemAdmin ? 'Remove admin' : 'Make admin'}
-          </Button>
+          {!a.isAuditor && (
+            <Button variant="ghost" style={{ padding: '2px 8px', fontSize: 12 }} disabled={!!busy[a.id]} onClick={() => toggleAdmin(a)}>
+              {a.isSystemAdmin ? 'Remove admin' : 'Make admin'}
+            </Button>
+          )}
           <Button variant={a.active ? 'danger' : 'secondary'} style={{ padding: '2px 8px', fontSize: 12 }} disabled={!!busy[a.id]} onClick={() => toggleActive(a)}>
             {a.active ? 'Deactivate' : 'Reactivate'}
           </Button>
@@ -334,7 +338,7 @@ export default function StaffAccounts() {
                     {
                       key: 'assigned', label: 'Added in Entra', render: (p) => (
                         <span>
-                          {new Date(p.assignedAt).toLocaleDateString()}
+                          {showDate(p.assignedAt)}
                           {recent(p.assignedAt) && <> <StatusBadge status="New" /></>}
                           {p.via && <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>through {p.via}</div>}
                         </span>
@@ -388,21 +392,34 @@ export default function StaffAccounts() {
               disabled={Boolean(form.entraObjectId)}
               hint={form.entraObjectId ? 'From the UCAA directory. Type a different name to change it.' : undefined}
               onChange={(e) => setForm({ ...form, email: e.target.value })} />
-            <Select label="HR role" value={form.role}
-              onChange={(e) => setForm({ ...form, role: e.target.value })}>
-              {ROLES.map((r) => <option key={r} value={r}>{roleLabel(r)}</option>)}
-              <option value="">No HR role (system administrator only)</option>
-            </Select>
+            <label style={checkboxRow}>
+              <input type="checkbox" checked={form.isAuditor}
+                onChange={(e) => setForm({ ...form, isAuditor: e.target.checked, ...(e.target.checked ? { isSystemAdmin: false, department: 'Audit' } : {}) })} />
+              Audit &amp; QA - sees everything HR can, the audit log included, but can&apos;t change anything
+            </label>
+            {form.isAuditor ? (
+              <TextField label="Access ends (optional)" type="date" value={form.auditAccessExpiresAt}
+                hint="For an outside reviewer: the account stops working after this day. Leave empty for no end date."
+                onChange={(e) => setForm({ ...form, auditAccessExpiresAt: e.target.value })} />
+            ) : (
+              <Select label="HR role" value={form.role}
+                onChange={(e) => setForm({ ...form, role: e.target.value })}>
+                {ROLES.map((r) => <option key={r} value={r}>{roleLabel(r)}</option>)}
+                <option value="">No HR role (system administrator only)</option>
+              </Select>
+            )}
             <Select label="Department" value={form.department}
               hint="HR staff can have their HR role managed by the HR Manager."
               onChange={(e) => setForm({ ...form, department: e.target.value })}>
               {STAFF_DEPARTMENTS.map((d) => <option key={d} value={d}>{d}</option>)}
             </Select>
-            <label style={checkboxRow}>
-              <input type="checkbox" checked={form.isSystemAdmin}
-                onChange={(e) => setForm({ ...form, isSystemAdmin: e.target.checked })} />
-              System administrator - can manage staff accounts
-            </label>
+            {!form.isAuditor && (
+              <label style={checkboxRow}>
+                <input type="checkbox" checked={form.isSystemAdmin}
+                  onChange={(e) => setForm({ ...form, isSystemAdmin: e.target.checked })} />
+                System administrator - can manage staff accounts
+              </label>
+            )}
             <Button type="submit" loading={creating} loadingText="Creating..."
               disabled={groupManaged && !form.entraObjectId}>Create account</Button>
           </form>

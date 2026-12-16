@@ -47,7 +47,9 @@ async function staffAllowed(decoded, site) {
   if (sessionRefusal(site, decoded)) return false;
   const staffModel = require('../models/staffModel');
   const current = await staffModel.findAuthState(decoded.id);
-  return Boolean(current && current.active);
+  // An Audit & QA account whose access has ended gets no updates either.
+  const { auditAccessEnded } = require('../middleware/auth');
+  return Boolean(current && current.active && !auditAccessEnded(current));
 }
 
 async function candidateAllowed(decoded, site) {

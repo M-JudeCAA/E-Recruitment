@@ -54,11 +54,57 @@ function step(kind, role, text, short, tab, extra = {}) {
   return { kind, role, who: role ? WHO[role] : extra.who, text, short, tab, excludeStaffIds: [], ...extra };
 }
 
+// After EXCO's decision on the shortlist (15 Dec 2026): the interview panel
+// is set up and approved by the DHRA, then the interviews are booked. A
+// vacancy that booked interviews before this, with no panel, books as before.
+function panelOrSchedule(panel, shortlisted, legacyBooking, lead) {
+  const toBook = `${plural(shortlisted.length, 'shortlisted candidate')} to book once it is approved.`;
+  if (!panel && !legacyBooking) {
+    return step('panelSetup', 'Senior_HR_Officer', `${lead}Set up the interview panel and submit it to the DHRA. ${toBook}`, 'interview panel', 'interviews');
+  }
+  if (panel && panel.nominationStatus === 'Submitted') {
+    return step('approvePanel', null, `The interview panel is waiting for the DHRA’s approval. ${toBook}`, 'panel approval', 'interviews', { who: 'Director HR & Admin' });
+  }
+  if (panel && panel.nominationStatus === 'Returned') {
+    return step('revisePanel', 'Senior_HR_Officer', 'The DHRA returned the interview panel. Change the panelists and submit it again.', 'revise panel', 'interviews');
+  }
+  if (panel && panel.nominationStatus !== 'Approved') {
+    return step('panelSetup', 'Senior_HR_Officer', `${lead}Finish the interview panel and submit it to the DHRA. ${toBook}`, 'interview panel', 'interviews');
+  }
+  return step('scheduleInterviews', 'Senior_HR_Officer',
+    `${lead}Book ${plural(shortlisted.length, 'interview')}.`, 'schedule interviews', 'interviews');
+}
+
 /** Pure: the progress of one vacancy from its facts. Exported for tests. */
+// Cut-off stages (15 Dec 2026): between EXCO's approval of the interview
+// shortlist and the interviews, the first stage not yet decided by EXCO is
+// the next step.
+function stageStep(stages) {
+  const s = (stages || []).find((x) => x.status !== 'Decided');
+  if (!s) return null;
+  const extra = { stageId: s.id };
+  if (s.status === 'Setup') {
+    const lead = s.recordedBy === 'Panel' && !s.assessorCount ? `Add the assessors for the ${s.name}, then invite` : 'Invite';
+    return step('stageInvite', 'Senior_HR_Officer', `${lead} the candidates to the ${s.name} - its date and venue.`, s.name, 'interviews', extra);
+  }
+  if (s.status === 'Recording') {
+    return s.recordedBy === 'Panel'
+      ? step('stageResults', 'Senior_HR_Officer', `The assessors are recording the ${s.name} results. Close the stage once they are all in.`, `${s.name} results`, 'interviews', extra)
+      : step('stageResults', 'HR_Officer', `Record the ${s.name} results from the signed result sheet, then close the stage.`, `${s.name} results`, 'interviews', extra);
+  }
+  return step('stageExco', 'HR_Officer', `The ${s.name} has closed. Print its report for EXCO and record EXCO’s decision with the signed minute - only those EXCO approves go on.`,
+    `EXCO decision on the ${s.name}`, 'interviews', { ...extra, ...EXCO_STEP });
+}
+
 function computeProgress(vacancy, facts = {}, now = new Date()) {
   const apps = facts.applications || [];
+  const stages = facts.stages || [];
+  const pendingStage = stages.find((x) => x.status !== 'Decided') || null;
   const exercise = facts.exercise || null;
-  const resultsDue = facts.resultsDue || 0;
+  // The vacancy's interview panel, when interviews are scored in the system.
+  const panel = facts.panel || null;
+  // While a panel is open its interviews get their results when it closes.
+  const resultsDue = panel && panel.status !== 'Closed' ? 0 : facts.resultsDue || 0;
   const posts = vacancy.positionsRequired || 1;
   const count = (...statuses) => apps.filter((a) => statuses.includes(a.status)).length;
   const offers = apps.filter((a) => a.offer).map((a) => ({ ...a.offer, app: a }));
@@ -123,6 +169,9 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
     const shortlisted = apps.filter((a) => a.status === 'Shortlisted');
     const awaitingExco = shortlisted.filter((a) => !a.excoApprovalId && !a.hasRounds);
     const proposed = apps.filter((a) => a.status === 'ShortlistProposed');
+    const legacyBooking = apps.some((a) => a.hasRounds);
+    // The committee's passes not yet sent to the DHRA (shortlistCommitteeController.sendToDhra).
+    const passedToSend = apps.filter((a) => a.status === 'UnderReview' && a.committeeBand === 'Passed');
 
     if (offers.length || primaryNoOffer.length || meritApproved) {
       stepIndex = 6;
@@ -162,32 +211,39 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
     } else if (interviewed || scheduled || resultsDue) {
       stepIndex = 4;
       stage = { label: 'Interviews', tone: 'info' };
-      if (resultsDue) {
+      if (panel?.status === 'Scoring' && scheduled) {
+        next = step('closePanel', 'Senior_HR_Officer',
+          `The interview panel is scoring ${plural(scheduled, 'candidate')}. The secretary enters the assessment marks; close the panel once everyone is scored.`, 'interview panel', 'interviews');
+      } else if (resultsDue) {
         next = step('recordResults', 'HR_Officer',
           `${plural(resultsDue, 'interview')} held with no results recorded. Record them from the panel’s signed score sheet.`, 'record results', 'interviews');
       } else if (awaitingExco.length) {
         next = step('attachExco', 'HR_Officer',
-          `${plural(awaitingExco.length, 'candidate')} on the interview shortlist still need EXCO’s approval. Print the shortlist for EXCO and attach the signed copy.`,
+          `${plural(awaitingExco.length, 'candidate')} on the interview shortlist still need EXCO’s approval. Print the shortlist for EXCO and record EXCO’s decision with the signed minute.`,
           'EXCO approval', 'interviews', EXCO_STEP);
       } else if (shortlisted.length) {
-        next = step('scheduleInterviews', 'Senior_HR_Officer',
-          `${plural(shortlisted.length, 'shortlisted candidate')} still to schedule.`, 'schedule interviews', 'interviews');
+        next = stageStep(stages) || panelOrSchedule(panel, shortlisted, legacyBooking, '');
       } else if (scheduled) {
         next = step('interviewsBooked', null, `${plural(scheduled, 'interview')} booked.`, 'interviews', 'interviews', { who: 'Interview panel' });
+      } else if (panel && panel.status === 'Closed' && !panel.excoDocumentUrl) {
+        next = step('attachExcoReport', 'HR_Officer',
+          'The interview panel has closed. Print the interview report, with its proposed merit list, for EXCO and record EXCO’s decision with the signed minute - that decision is the approved merit list.', 'EXCO decision on the report', 'interviews');
+      } else if (panel && panel.excoDocumentUrl) {
+        next = step('noAppointable', 'HR_Officer',
+          'EXCO’s decision on the interview report leaves nobody to appoint. Close the vacancy, and readvertise it if the post is still needed.', 'close or readvertise', 'overview');
       } else {
         next = step('proposeMerit', 'Senior_HR_Officer',
           'Every interview has a verdict. Rank the candidates on the merit list and propose it.', 'propose merit list', 'merit');
       }
     } else if (awaitingExco.length) {
       stepIndex = 3;
-      stage = { label: 'EXCO approval', tone: 'warn' };
+      stage = { label: 'With the DHRA for EXCO', tone: 'warn' };
       next = step('attachExco', 'HR_Officer',
-        `Print the interview shortlist for EXCO and attach the signed copy (${plural(awaitingExco.length, 'candidate')}).`, 'EXCO approval', 'interviews', EXCO_STEP);
+        `The shortlisting report is with the DHRA to present to EXCO (${plural(awaitingExco.length, 'candidate')} proposed for interview). Record EXCO’s decision with the signed minute.`, 'EXCO decision', 'interviews', EXCO_STEP);
     } else if (shortlisted.length) {
       stepIndex = 4;
-      stage = { label: 'Interviews', tone: 'info' };
-      next = step('scheduleInterviews', 'Senior_HR_Officer',
-        `EXCO has approved the interview shortlist. Schedule ${plural(shortlisted.length, 'interview')}.`, 'schedule interviews', 'interviews');
+      stage = pendingStage ? { label: `Cut-off stages · ${pendingStage.name}`, tone: 'info' } : { label: 'Interviews', tone: 'info' };
+      next = stageStep(stages) || panelOrSchedule(panel, shortlisted, legacyBooking, stages.length ? 'Every cut-off stage has EXCO’s decision. ' : 'EXCO approved the interview shortlist. ');
     } else if (proposed.length) {
       stepIndex = 2;
       stage = { label: 'Shortlist for approval', tone: 'warn' };
@@ -204,10 +260,20 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
             { excludeStaffIds: [exercise.nominationSubmittedById].filter(Boolean), since: exercise.nominationSubmittedAt });
         } else if (n === 'Returned') {
           next = step('reviseCommittee', 'Senior_HR_Officer', 'The DHRA returned the committee. Change the members and submit it again.', 'revise committee', 'committee');
+        } else if (n === 'Approved' && !exercise.sheetLockedAt) {
+          // Since 14 Dec 2026 the secretary (the chair when there is none)
+          // prepares the sheet on their link; HR can still do it.
+          next = step('committeeSheet', 'Senior_HR_Officer',
+            'The DHRA approved the committee. The secretary (the chair, if there is no secretary) prepares and locks the assessment sheet on their link - HR can do it here instead. Then the chair opens rating.',
+            'assessment sheet', 'committee', { who: 'Committee secretary' });
         } else if (n === 'Approved') {
-          next = step('openRating', 'Senior_HR_Officer', 'The DHRA approved the committee. Open rating so the members can start.', 'open rating', 'committee');
+          next = step('openRating', 'Senior_HR_Officer',
+            'The assessment sheet is locked. The chair opens rating on their link so the members can start - HR can open it here instead.',
+            'open rating', 'committee', { who: 'Committee chair' });
         } else {
-          next = step('committeeSetup', 'Senior_HR_Officer', 'Finish the assessment sheet and the members, then submit the committee to the DHRA.', 'committee setup', 'committee');
+          next = step('committeeSetup', 'Senior_HR_Officer',
+            'Name the committee - at least three members who rate, a chair and, if wanted, a secretary - and submit it to the DHRA for approval. Once it is approved, the secretary prepares and locks the assessment sheet and the chair opens rating.',
+            'committee setup', 'committee');
         }
       } else if (exercise.status === 'Rating') {
         stage = { label: 'Committee · rating', tone: 'info' };
@@ -217,7 +283,12 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
         next = step('committeeModeration', null, 'The chair is ruling on the disputed criteria before the exercise can close.', 'moderation', 'committee', { who: 'Committee chair' });
       } else {
         stage = { label: 'Committee closed', tone: 'info' };
-        next = step('proposeShortlist', 'Senior_HR_Officer', 'The committee has closed. Propose the interview shortlist from its ranking.', 'propose shortlist', 'committee');
+        next = passedToSend.length
+          ? step('sendShortlist', 'Principal_HR_Officer',
+            `The committee has closed: ${plural(passedToSend.length, 'applicant')} passed. Review the result and send the shortlist to the DHRA to present to EXCO.`,
+            'send to the DHRA', 'committee', { who: 'Principal HR Officer or Manager', since: exercise.closedAt })
+          : step('noneToShortlist', 'HR_Officer',
+            'The committee has closed and nobody it passed is still in the pool. Close the vacancy, and readvertise it if the post is still needed.', 'close or readvertise', 'overview');
       }
     } else if (!apps.length) {
       stepIndex = 1;
@@ -235,7 +306,7 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
     }
   }
 
-  const steps = STEPS.map((s, i) => {
+  let steps = STEPS.map((s, i) => {
     let state = 'todo';
     if (stepIndex != null) state = i < stepIndex ? 'done' : i === stepIndex ? 'now' : 'todo';
     if (vacancy.status === 'Filled' && i < 7) state = 'done';
@@ -245,6 +316,19 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
         : s.key === 'hired' ? `${hired}/${posts}` : null;
     return { ...s, state, detail };
   });
+  // The cut-off stages, between EXCO and the interviews, when the vacancy has any.
+  if (stages.length) {
+    const decided = stages.filter((x) => x.status === 'Decided').length;
+    const interviews = steps.find((s) => s.key === 'interviews');
+    let state = interviews.state === 'todo' ? 'todo' : 'done';
+    if (pendingStage && interviews.state === 'now') {
+      state = 'now';
+      interviews.state = 'todo';
+    }
+    if (vacancy.status === 'Filled') state = 'done';
+    const at = steps.indexOf(interviews);
+    steps = [...steps.slice(0, at), { key: 'stages', label: 'Cut-off stages', tab: 'interviews', state, detail: `${decided}/${stages.length}` }, ...steps.slice(at)];
+  }
 
   return {
     stage,
@@ -258,13 +342,13 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
 
 /** The facts computeProgress needs, for many vacancies at once (three queries). */
 async function loadFacts(vacancyIds, now = new Date()) {
-  const byVacancy = new Map(vacancyIds.map((id) => [id, { applications: [], exercise: null, resultsDue: 0 }]));
+  const byVacancy = new Map(vacancyIds.map((id) => [id, { applications: [], exercise: null, panel: null, resultsDue: 0, stages: [] }]));
   if (!vacancyIds.length) return byVacancy;
-  const [applications, exercises, dueRounds] = await Promise.all([
+  const [applications, exercises, dueRounds, panels, stages] = await Promise.all([
     prisma.application.findMany({
       where: { vacancyId: { in: vacancyIds }, status: { not: 'Draft' } },
       select: {
-        id: true, vacancyId: true, status: true, excoApprovalId: true, shortlistProposedById: true,
+        id: true, vacancyId: true, status: true, excoApprovalId: true, shortlistProposedById: true, committeeBand: true,
         meritStatus: true, meritListStatus: true, meritProposedById: true, meritProposedAt: true,
         candidate: { select: { fullName: true } },
         offer: { select: { id: true, status: true, recommendedById: true, recommendedDate: true, checkedById: true, checkedAt: true, responseDeadline: true } },
@@ -274,13 +358,30 @@ async function loadFacts(vacancyIds, now = new Date()) {
     }),
     prisma.shortlistExercise.findMany({
       where: { vacancyId: { in: vacancyIds } },
-      select: { vacancyId: true, status: true, nominationStatus: true, nominationSubmittedById: true, nominationSubmittedAt: true }
+      select: { vacancyId: true, status: true, closedAt: true, nominationStatus: true, nominationSubmittedById: true, nominationSubmittedAt: true, sheetLockedAt: true }
     }),
     prisma.interviewRound.findMany({
-      where: { status: 'Scheduled', scheduledDate: { lt: now }, application: { vacancyId: { in: vacancyIds } } },
+      // Rounds the interview panel scores aren't recorded by HR.
+      where: { status: 'Scheduled', scheduledDate: { lt: now }, panelId: null, application: { vacancyId: { in: vacancyIds } } },
       select: { application: { select: { vacancyId: true } } }
+    }),
+    prisma.interviewPanel.findMany({
+      where: { vacancyId: { in: vacancyIds } },
+      select: { vacancyId: true, status: true, excoDocumentUrl: true, nominationStatus: true }
+    }),
+    prisma.selectionStage.findMany({
+      where: { vacancyId: { in: vacancyIds } },
+      orderBy: { position: 'asc' },
+      select: { id: true, vacancyId: true, name: true, position: true, status: true, recordedBy: true, _count: { select: { assessors: true } } }
     })
   ]);
+  for (const s of stages || []) {
+    byVacancy.get(s.vacancyId)?.stages.push({ ...s, assessorCount: s._count?.assessors || 0 });
+  }
+  for (const p of panels || []) {
+    const f = byVacancy.get(p.vacancyId);
+    if (f) f.panel = p;
+  }
   for (const a of applications || []) {
     byVacancy.get(a.vacancyId)?.applications.push({ ...a, hasRounds: (a._count?.interviewRounds || 0) > 0 });
   }

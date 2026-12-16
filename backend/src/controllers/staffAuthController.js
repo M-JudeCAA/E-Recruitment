@@ -1,4 +1,5 @@
 const bcrypt = require('bcryptjs');
+const { auditAccessEnded } = require('../middleware/auth');
 const jwt = require('jsonwebtoken');
 const staffModel = require('../models/staffModel');
 const { verifyIdToken, EntraAuthError } = require('../services/entraAuthService');
@@ -13,14 +14,15 @@ function signedIn(res, staff) {
 function sessionFor(staff) {
   const token = jwt.sign(
     {
-      type: 'staff', id: staff.id, role: staff.role, isSystemAdmin: staff.isSystemAdmin,
+      type: 'staff', id: staff.id, role: staff.role, isSystemAdmin: staff.isSystemAdmin, isAuditor: Boolean(staff.isAuditor),
       department: staff.department, departmentId: staff.departmentId, name: staff.name
     },
     process.env.JWT_SECRET,
     { expiresIn: process.env.JWT_EXPIRES_IN }
   );
   return {
-    token, role: staff.role, isSystemAdmin: staff.isSystemAdmin, department: staff.department,
+    token, role: staff.role, isSystemAdmin: staff.isSystemAdmin, isAuditor: Boolean(staff.isAuditor), auditAccessExpiresAt: staff.auditAccessExpiresAt || null,
+    department: staff.department,
     departmentId: staff.departmentId, name: staff.name, email: staff.email
   };
 }
@@ -60,8 +62,11 @@ async function entraLogin(req, res) {
   if (!staff.active) {
     return res.status(403).json({ error: 'Your staff account has been deactivated. Contact the system administrator.' });
   }
-  if (!staff.role && !staff.isSystemAdmin) {
+  if (!staff.role && !staff.isSystemAdmin && !staff.isAuditor) {
     return res.status(403).json({ error: 'Your staff account has no role yet. Contact the system administrator.' });
+  }
+  if (auditAccessEnded(staff)) {
+    return res.status(403).json({ error: 'Your Audit & QA access has ended. Contact the system administrator if you still need it.', code: 'AUDIT_ACCESS_ENDED' });
   }
 
   staff = await staffModel.update(staff.id, { entraObjectId: identity.oid, lastLoginAt: new Date() });

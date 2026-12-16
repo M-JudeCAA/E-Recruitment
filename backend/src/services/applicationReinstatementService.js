@@ -101,6 +101,8 @@ async function reinstate(applicationId, reasonInput) {
     where: { id: applicationId, status: 'Rejected' },
     data: {
       status, rejectedAt: null, rejectedById: null, rejectionReason: null, statusBeforeRejection: null,
+      // A thank-you still held is never sent now.
+      regretHeldAt: null,
       ...(status === 'UnderReview' ? { shortlistProposedAt: null, shortlistProposedById: null } : {}),
       rankVersion: { increment: 1 }
     }

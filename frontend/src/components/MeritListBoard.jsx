@@ -18,6 +18,8 @@ import OfferActions from './offers/OfferActions';
 import { hintText } from './interviews/formStyles';
 import { errorMessage } from '../utils/interviews';
 import DocumentLink from './DocumentLink';
+import { useShowIfBlocking } from './ErrorDialog';
+import { showDate } from '../utils/dates';
 
 // ===========================================================================
 // Step three of selection: the post-interview merit list (backend
@@ -88,9 +90,16 @@ const iconButton = {
 };
 
 function StateBanner({ board }) {
-  const fmt = (at) => (at ? new Date(at).toLocaleDateString() : '');
+  const fmt = (at) => (at ? showDate(at) : '');
   if (board.state === 'NotStarted') {
-    return <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Clock size={14} /> Not proposed yet</span>;
+    return <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Clock size={14} /> {board.fromExco ? 'Waiting for EXCO’s decision on the interview report' : 'Not proposed yet'}</span>;
+  }
+  if (board.fromExco && board.state === 'Approved') {
+    return (
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--color-accent)' }}>
+        <CheckCircle2 size={14} /> Approved by EXCO’s decision on the interview report{board.approvedBy ? ` - recorded by ${board.approvedBy.name} on ${fmt(board.approvedBy.at)}` : ''}
+      </span>
+    );
   }
   if (board.state === 'Proposed') {
     return (
@@ -115,6 +124,7 @@ export default function MeritListBoard({ vacancy, staffRole, reloadKey, onChange
   const canApprove = rank >= ROLE_RANK.Principal_HR_Officer;
 
   const [board, setBoard] = useState(null);
+  const showIfBlocking = useShowIfBlocking();
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [staging, setStaging] = useState([]);
@@ -149,13 +159,19 @@ export default function MeritListBoard({ vacancy, staffRole, reloadKey, onChange
     return error ? <Alert type="error" message={error} /> : <LoadingState />;
   }
 
-  const editable = canRank && !board.locked;
+  // Where the interview panel scored the interviews, EXCO's decision on its
+  // report is the approved merit list (15 Dec 2026) - nothing is proposed,
+  // reordered or approved here.
+  const editable = canRank && !board.locked && !board.fromExco;
   const rows = staging.map((id) => byId[id]).filter(Boolean);
   const { statuses: computed, holdAboveShortlist } = computeListStatus(rows, vacancy.positionsRequired);
   // Before anything is changed, show what the server holds - a declined
   // offer's promotion moves a Reserve to Primary without re-ranking.
   const statusOf = (row, i) => (!dirty && board.state !== 'NotStarted' && row.meritListStatus ? row.meritListStatus : computed[i]);
-  const primaryCount = rows.filter((r, i) => statusOf(r, i) === 'Primary').length;
+  // A Primary whose offer was declined, expired or withdrawn no longer holds a post.
+  const offerClosed = (r) => ['Declined', 'Expired', 'Withdrawn'].includes(r.offer?.status);
+  const primaryCount = rows.filter((r, i) => statusOf(r, i) === 'Primary' && !offerClosed(r)).length;
+  const reserveCount = rows.filter((r, i) => statusOf(r, i) === 'Reserve').length;
   const lastPrimaryIndex = rows.reduce((last, r, i) => (statusOf(r, i) === 'Primary' ? i : last), -1);
   const unranked = board.eligible.filter((r) => !staging.includes(r.applicationId))
     .concat(board.entries.filter((r) => r.status === 'Interviewed' && !staging.includes(r.applicationId)));
@@ -201,7 +217,7 @@ export default function MeritListBoard({ vacancy, staffRole, reloadKey, onChange
       load();
       onChanged?.();
     } catch (err) {
-      setError(errorMessage(err, 'Something went wrong'));
+      if (!showIfBlocking(err)) setError(errorMessage(err, 'Something went wrong'));
       if (err.response?.status === 409) { setDirty(false); load(); }
     } finally {
       setBusy('');
@@ -241,7 +257,7 @@ export default function MeritListBoard({ vacancy, staffRole, reloadKey, onChange
             </div>
             <div style={{ fontSize: 13, marginTop: 4 }}><StateBanner board={board} /></div>
             <div style={{ ...hintText, marginTop: 4 }}>
-              {vacancy.positionsRequired} position{vacancy.positionsRequired === 1 ? '' : 's'} · {primaryCount} Primary · {rows.length - primaryCount} Reserve
+              {vacancy.positionsRequired} position{vacancy.positionsRequired === 1 ? '' : 's'} · {primaryCount} Primary · {reserveCount} Reserve
               {board.awaiting.length > 0 && ` · ${board.awaiting.length} still in interviews`}
               {offerCounts.total > 0 && ` · offers: ${[
                 offerCounts.Accepted && `${offerCounts.Accepted} accepted`,
@@ -261,7 +277,7 @@ export default function MeritListBoard({ vacancy, staffRole, reloadKey, onChange
                   <RotateCcw size={14} /> Order by interview results
                 </Button>
                 {dirty && <Button variant="ghost" onClick={discard} disabled={!!busy} style={{ padding: '6px 12px', fontSize: 13 }}>Discard changes</Button>}
-                {(dirty || board.state === 'NotStarted') && (
+                {(dirty || board.state === 'NotStarted') && !board.waitingFor && (
                   <Button onClick={propose} loading={busy === 'propose'} loadingText="Proposing..."
                     disabled={!!busy || rows.length === 0 || !!holdAboveShortlist}>
                     Propose merit list ({rows.length})
@@ -269,7 +285,7 @@ export default function MeritListBoard({ vacancy, staffRole, reloadKey, onChange
                 )}
               </>
             )}
-            {board.state === 'Proposed' && !dirty && canApprove && (
+            {board.state === 'Proposed' && !dirty && canApprove && !board.fromExco && (
               <Button onClick={approve} loading={busy === 'approve'} loadingText="Approving..." disabled={!!busy}>
                 <CheckCircle2 size={14} /> Approve merit list
               </Button>
@@ -279,6 +295,31 @@ export default function MeritListBoard({ vacancy, staffRole, reloadKey, onChange
         {board.locked && (
           <div style={{ ...hintText, marginTop: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
             <Lock size={12} /> Offers have been made from this list, so it can no longer be re-ranked. A declined offer moves the next reserve up automatically.
+          </div>
+        )}
+        {/* The interview panel's report comes first (backend meritListService.panelGate). */}
+        {board.waitingFor && (
+          <div style={{ ...hintText, marginTop: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Clock size={12} />
+            {board.waitingFor.step === 'panel'
+              ? 'The merit list waits for the interview panel to close and for EXCO\'s decision on its report - the order below is only a preview.'
+              : 'The merit list is EXCO\'s decision on the interview report - record it on the Interviews & EXCO tab. The order below is the panel\'s proposal.'}
+          </div>
+        )}
+        {/* The reserve list's retention (backend reservePoolService): reserves move up only until then. */}
+        {/* EXCO changed the order of appointment on the interview report (backend excoDecisionService). */}
+        {board.excoOrder && (
+          <div style={{ ...hintText, marginTop: 8, display: 'flex', alignItems: 'flex-start', gap: 6 }}>
+            <Award size={12} style={{ marginTop: 2 }} />
+            <span>EXCO set the order of appointment{board.excoOrder.excoReference ? ` (${board.excoOrder.excoReference})` : ''} - the list keeps it.{board.excoOrder.reason ? ` EXCO's reason: ${board.excoOrder.reason}` : ''}</span>
+          </div>
+        )}
+        {board.reserveListExpiresAt && (
+          <div style={{ ...hintText, marginTop: 8, display: 'flex', alignItems: 'center', gap: 6, color: board.reserveListLapsed ? 'var(--color-danger)' : undefined }}>
+            <Clock size={12} />
+            {board.reserveListLapsed
+              ? `The reserve list closed on ${showDate(board.reserveListExpiresAt)} (${board.reservePoolMonths} months after approval) - nobody more is moved up from it, and the remaining reserves have been told their applications ended.`
+              : `Reserves can be moved up until ${showDate(board.reserveListExpiresAt)} (${board.reservePoolMonths} months after approval). Then the reserve list closes and the remaining reserves are told.`}
           </div>
         )}
       </Card>

@@ -22,6 +22,8 @@ import { formatDateTime, venueLabel } from '../utils/interviews';
 import DocumentLink from './DocumentLink';
 import GeneratedCvLink, { uploadedCv } from './GeneratedCvLink';
 import { useEmploymentCheckRequired } from '../models/siteStatus';
+import { experienceTotal } from '../utils/experienceYears';
+import { showDate } from '../utils/dates';
 
 // Matches backend/src/middleware/auth.js's 5-tier ROLE_RANK - used so
 // "Recommend for offer" (Principal HR Officer+), "Approve offer"
@@ -145,7 +147,10 @@ export default function ApplicationReviewCard({
           <strong>{app.candidate.fullName}</strong> ({app.candidate.candidateType}) &mdash; <StatusBadge status={app.status} />
           {app.meritRank
             ? <span> &middot; Merit list #{app.meritRank} ({app.meritListStatus}{app.meritStatus === 'Proposed' ? ', awaiting approval' : ''})</span>
-            : app.rank && <span> &middot; Interview order #{app.rank}</span>}
+            : app.rank && <span> &middot; Shortlist rank #{app.rank}</span>}
+          {experienceTotal(app.candidate.workExperience) && (
+            <span style={{ color: 'var(--color-text-muted)', marginLeft: 8, fontSize: 13 }}>&middot; Experience: {experienceTotal(app.candidate.workExperience)}</span>
+          )}
           {app.shortlistScore != null && (
             <span style={{ color: 'var(--color-text-muted)', marginLeft: 8, fontSize: 13 }}>&middot; Score {app.shortlistScore.toFixed(1)}</span>
           )}
@@ -207,7 +212,7 @@ export default function ApplicationReviewCard({
 
       {app.status === 'Rejected' && (
         <div style={{ fontSize: 13, color: 'var(--color-danger)', margin: '6px 0' }}>
-          Rejected{app.rejectedBy?.name ? ` by ${app.rejectedBy.name}` : ''}{app.rejectedAt ? ` on ${new Date(app.rejectedAt).toLocaleDateString()}` : ''}
+          Rejected{app.rejectedBy?.name ? ` by ${app.rejectedBy.name}` : ''}{app.rejectedAt ? ` on ${showDate(app.rejectedAt)}` : ''}
           {app.rejectionReason ? `: "${app.rejectionReason}"` : ''}
           {' '}
           <button type="button" onClick={async () => { const problem = await printFromApi(staffClient, `/api/documents/applications/${app.id}/regret-letter`); if (problem) setError(problem); }}

@@ -1,5 +1,6 @@
 const prisma = require('../config/db');
-const { DEFAULTS } = require('../config/documentTemplates');
+const { DEFAULTS, LEGACY_LETTERHEAD } = require('../config/documentTemplates');
+const { withLetterhead } = require('../config/letterhead');
 const { sanitizeJobDescription } = require('../utils/htmlSanitizer');
 const { escapeHtml } = require('../utils/interviewFormat');
 const { AppError } = require('../utils/errorResponse');
@@ -77,10 +78,17 @@ function fill(key, body, context) {
   });
 }
 
+// A printed document on UCAA's letterhead (config/letterhead.js), with the
+// job reference as "Our Ref". Emails (kind 'email') go out as they are.
+function onLetterhead(key, html, context = {}) {
+  if (definition(key).kind === 'email') return html;
+  return withLetterhead(html, { ourRef: context.jobRef || '', legacy: [LEGACY_LETTERHEAD] });
+}
+
 /** { title, html } for a template filled with `context`. */
 async function render(key, context, title) {
   const template = await get(key);
-  return { title: title || template.name, html: fill(key, template.body, context) };
+  return { title: title || template.name, html: onLetterhead(key, fill(key, template.body, context), context) };
 }
 
-module.exports = { get, list, save, reset, render, fill, unknownPlaceholders, DEFAULTS };
+module.exports = { get, list, save, reset, render, fill, onLetterhead, unknownPlaceholders, DEFAULTS };

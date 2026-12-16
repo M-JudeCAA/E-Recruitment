@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import TextField from './TextField';
 import Select from './Select';
 import Button from './Button';
+import { ageRequirementText } from '../utils/ageRequirement';
 
 export const EDUCATION_LEVELS = [
   { value: 'OLevel', label: 'O-Level' },
@@ -43,16 +44,12 @@ const TYPES = [
 // Requirements bullet list exactly, so what HR sees while building the
 // form is literally what candidates will see on the advert - not a
 // separate, potentially-drifting description of it.
-function ageRequirementText(minimumAge, maximumAge) {
-  return [minimumAge ? `${minimumAge}+` : null, maximumAge ? `${maximumAge} or under` : null].filter(Boolean).join(', ');
-}
-
 function previewRows(values) {
   const rows = [];
   if (values.minimumEducationLevel) rows.push({ id: 'minimumEducationLevel', text: `Minimum education: ${educationLabel(values.minimumEducationLevel)}`, onRemove: () => ({ minimumEducationLevel: '' }) });
   if (values.minimumExperienceYears) rows.push({ id: 'minimumExperienceYears', text: `Minimum experience: ${values.minimumExperienceYears} year(s)`, onRemove: () => ({ minimumExperienceYears: '' }) });
   const ageText = ageRequirementText(values.minimumAge, values.maximumAge);
-  if (ageText) rows.push({ id: 'age', text: `Age: ${ageText} years`, onRemove: () => ({ minimumAge: '', maximumAge: '' }) });
+  if (ageText) rows.push({ id: 'age', text: ageText, onRemove: () => ({ minimumAge: '', maximumAge: '' }) });
   if (values.minimumFlyingHours) rows.push({ id: 'minimumFlyingHours', text: `Minimum flying hours: ${values.minimumFlyingHours}`, onRemove: () => ({ minimumFlyingHours: '' }) });
   if (values.minimumCGPA) rows.push({ id: 'minimumCGPA', text: `Minimum CGPA: ${values.minimumCGPA}`, onRemove: () => ({ minimumCGPA: '' }) });
   (values.requiredExamGrades || []).forEach((r) => rows.push({

@@ -46,12 +46,15 @@ import ApplicantFeedback from "./views/ApplicantFeedback";
 import VacancyWorkspace from "./views/VacancyWorkspace";
 import CreateVacancyListing from "./views/CreateVacancyListing";
 import ShortlistPanelAccess from "./views/ShortlistPanelAccess";
+import InterviewPanelAccess from "./views/InterviewPanelAccess";
+import StagePanelAccess from "./views/StagePanelAccess";
 import InterviewHub from "./views/InterviewHub";
 import PrivacyNotice from "./views/PrivacyNotice";
 import ExternalSiteClosed from "./views/ExternalSiteClosed";
+import NotFound from "./views/NotFound";
 import EmailPreferences from "./views/EmailPreferences";
 import { useExternalSiteOpen } from "./models/siteStatus";
-import { RequireCandidate, RequireStaff, RequireSystemAdmin, RequireSystemAdminOrRole, RequireStaffPort, GuestPortGate, InternalPortGate, RequireInternalCandidate } from "./components/ProtectedRoute";
+import { RequireCandidate, RequireStaff, RequireSystemAdmin, RequireSystemAdminOrAuditor, RequireSystemAdminOrRole, RequireStaffPort, GuestPortGate, InternalPortGate, RequireInternalCandidate } from "./components/ProtectedRoute";
 
 // Padding lives here, not on the app shell - Navbar/Footer render outside
 // this entirely, full width with no inset. Only routes nested under this
@@ -76,7 +79,7 @@ function PaddedLayout() {
 // Focused flows where a phone shows no tab bar, the way an app hides its
 // tabs inside a multi-step task: the apply wizard, first-time profile
 // completion, and a shortlisting committee member's private link.
-const NO_TABBAR_PATHS = [/^\/apply\//, /^\/shortlist-panel\//];
+const NO_TABBAR_PATHS = [/^\/apply\//, /^\/shortlist-panel\//, /^\/interview-panel\//, /^\/stage-panel\//];
 
 // The public site's signed-in candidate area (views/careers, the same pages
 // as Internal Careers) wears .careers-ui (theme.css): the site's own colours
@@ -87,7 +90,7 @@ const CAREER_PATHS = [/^\/dashboard(\/|$)/, /^\/jobs\//, /^\/apply\//];
 // (backend config/externalSite.js): the privacy notice, committee members'
 // links sent before their links moved to Internal Careers, and the email
 // settings page every notice email links to.
-const OPEN_WHEN_CLOSED = [/^\/privacy$/, /^\/shortlist-panel\//, /^\/email-preferences\//];
+const OPEN_WHEN_CLOSED = [/^\/privacy$/, /^\/shortlist-panel\//, /^\/interview-panel\//, /^\/stage-panel\//, /^\/email-preferences\//];
 
 // A job advert: a signed-in applicant gets it in their own area, with "Your
 // fit" and Apply; a guest gets the public page.
@@ -289,9 +292,9 @@ export default function App() {
           <Route
             path="/hr/audit-log"
             element={
-              <RequireSystemAdmin>
+              <RequireSystemAdminOrAuditor>
                 <AuditLogPage />
-              </RequireSystemAdmin>
+              </RequireSystemAdminOrAuditor>
             }
           />
           <Route
@@ -347,6 +350,10 @@ export default function App() {
               at Internal Careers while the public site is closed (backend
               config/externalSite.js, shortlistCommitteeController linkFor). */}
           <Route path="/shortlist-panel/:token" element={<ShortlistPanelAccess />} />
+          {/* The same for an interview panelist (interviewPanelController linkFor). */}
+          <Route path="/interview-panel/:token" element={<InterviewPanelAccess />} />
+          {/* And for a cut-off stage's assessor (selectionStageController linkFor). */}
+          <Route path="/stage-panel/:token" element={<StagePanelAccess />} />
         </Route>
         {/* Internal Careers - UCAA employees, on its own port only
             (InternalPortGate; internalPort.js). Microsoft sign-in is the
@@ -449,6 +456,8 @@ export default function App() {
 
         {/* Internal Careers: an unknown address goes to its home rather than a blank page. */}
         {isInternalPort() && <Route path="*" element={<Navigate to="/careers" replace />} />}
+        {/* Anywhere else: say so rather than show a blank page. */}
+        {!isInternalPort() && <Route element={<PaddedLayout />}><Route path="*" element={<NotFound />} /></Route>}
       </Routes>
       )}
       </div>

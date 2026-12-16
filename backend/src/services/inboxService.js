@@ -26,17 +26,28 @@ const LEVEL_NAMES = Object.fromEntries(POSITION_LEVELS.map((l) => [l.value, l.la
 
 const KIND_LABELS = {
   approveVacancy: 'Vacancy approval',
+  stageInvite: 'Cut-off stage to invite',
+  stageResults: 'Cut-off stage results',
+  stageExco: 'EXCO decision on a cut-off stage',
   resubmitVacancy: 'Returned vacancy',
   approveCommittee: 'Committee approval',
   reviseCommittee: 'Returned committee',
   committeeSetup: 'Committee setup',
+  committeeSheet: 'Committee assessment sheet',
   openRating: 'Open rating',
   proposeShortlist: 'Propose shortlist',
+  sendShortlist: 'Send shortlist to the DHRA',
+  noneToShortlist: 'Nobody passed',
+  panelSetup: 'Interview panel setup',
+  revisePanel: 'Returned interview panel',
+  noAppointable: 'Nobody to appoint',
   approveShortlist: 'Shortlist approval',
   beginReview: 'Begin review',
   attachExco: 'EXCO approval',
   scheduleInterviews: 'Schedule interviews',
   recordResults: 'Record results',
+  closePanel: 'Interview panel',
+  attachExcoReport: 'EXCO decision on the interview report',
   proposeMerit: 'Propose merit list',
   approveMerit: 'Merit list approval',
   draftOffer: 'Draft offer',
@@ -54,6 +65,7 @@ const REVIEW_KINDS = { approveVacancy: 'vacancy', approveCommittee: 'committee' 
 const APPROVAL_NOTICES = {
   approveVacancy: 'VacancyApproval',
   approveShortlist: 'ShortlistProposed',
+  sendShortlist: 'ShortlistReadyToSend',
   approveMerit: 'MeritListProposed',
   approveCommittee: 'CommitteeNominationSubmitted'
 };
@@ -153,6 +165,34 @@ async function forStaff(req, now = new Date()) {
     };
     if (next.kind === 'approveVacancy') Object.assign(item, await sla('VacancyApproval', v.id, next.since, now));
     items.push(item);
+  }
+
+  // Interview panels waiting for the DHRA (Directors, or anyone acting for
+  // one) - never the one who submitted it, nor on their delegated authority.
+  if (rank >= ROLE_RANK.Director) {
+    const panels = await prisma.interviewPanel.findMany({
+      where: { nominationStatus: 'Submitted', ...(notConflicted ? { vacancyId: notConflicted } : {}) },
+      select: {
+        id: true, vacancyId: true, nominationSubmittedById: true, nominationSubmittedAt: true,
+        vacancy: { select: { title: true, jobRef: true } }, _count: { select: { panelists: true } }
+      }
+    }) || [];
+    for (const p of panels) {
+      if (p.nominationSubmittedById === me || (req.actingAsDelegateFor && p.nominationSubmittedById === req.actingAsDelegateFor)) continue;
+      items.push({
+        key: `interview-panel-${p.id}`,
+        kind: 'Interview panel approval',
+        title: `${p.vacancy.title} · interview panel`,
+        context: `${p._count?.panelists || 0} panelists proposed by HR. Approve the panel, change it, or return it with a reason.`,
+        vacancyId: p.vacancyId,
+        jobRef: p.vacancy.jobRef,
+        tab: 'interviews',
+        link: `/hr/vacancy/${p.vacancyId}?tab=interviews`,
+        waiting: waitingLabel(p.nominationSubmittedAt, now),
+        since: p.nominationSubmittedAt,
+        notice: { taskType: 'InterviewPanelSubmitted', taskId: p.id, vacancyId: p.vacancyId }
+      });
+    }
   }
 
   if (rank >= ROLE_RANK.Manager) {

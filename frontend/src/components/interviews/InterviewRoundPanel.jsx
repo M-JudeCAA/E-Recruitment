@@ -102,7 +102,7 @@ export default function InterviewRoundPanel({ roundId, onClose, onChanged }) {
   const [conflicts, setConflicts] = useState(null);
   const [recommendation, setRecommendation] = useState('Shortlist');
   const [notes, setNotes] = useState('');
-  const [newPanelist, setNewPanelist] = useState({ name: '', trade: '', email: '', isChair: false });
+  const [newPanelist, setNewPanelist] = useState({ name: '', trade: '', email: '', isChair: false, isSecretary: false });
   const [details, setDetails] = useState(null);
 
   const open = (v, t = null) => {
@@ -114,7 +114,7 @@ export default function InterviewRoundPanel({ roundId, onClose, onChanged }) {
     if (v === 'reschedule') {
       setNewDate(toLocalInput(round.scheduledDate)); setNewDuration(round.durationMinutes || 60); setNotifyPanel(true);
     }
-    if (v === 'addPanelist') setNewPanelist({ name: '', trade: '', email: '', isChair: false });
+    if (v === 'addPanelist') setNewPanelist({ name: '', trade: '', email: '', isChair: false, isSecretary: false });
   };
 
   useEffect(() => {
@@ -137,7 +137,10 @@ export default function InterviewRoundPanel({ roundId, onClose, onChanged }) {
   const app = round.application;
   const scheduled = round.status === 'Scheduled';
   const started = round.scheduledDate && new Date(round.scheduledDate) <= new Date();
-  const canRecord = (ROLE_RANK[staff?.role] || 0) >= ROLE_RANK.HR_Officer;
+  // Scored in the system by the vacancy's interview panel (UAT, 8 Dec 2026):
+  // the results come from the panel when HR closes it, never typed in here.
+  const panelScored = Boolean(round.panelId);
+  const canRecord = !panelScored && (ROLE_RANK[staff?.role] || 0) >= ROLE_RANK.HR_Officer;
   const hasResults = round.status === 'Completed';
   // Matches recordResults on the backend: a rejection is final, and nothing
   // changes under a merit list or an offer.
@@ -325,7 +328,10 @@ export default function InterviewRoundPanel({ roundId, onClose, onChanged }) {
         <TextField label="Email (optional)" type="email" value={newPanelist.email} onChange={(e) => setNewPanelist({ ...newPanelist, email: e.target.value })}
           hint="They get the calendar invite straight away" />
         <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 14 }}>
-          <input type="checkbox" checked={newPanelist.isChair} onChange={(e) => setNewPanelist({ ...newPanelist, isChair: e.target.checked })} /> Chair the panel
+          <input type="checkbox" checked={newPanelist.isChair} onChange={(e) => setNewPanelist({ ...newPanelist, isChair: e.target.checked, isSecretary: e.target.checked ? false : newPanelist.isSecretary })} /> Chair the panel
+        </label>
+        <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 14 }}>
+          <input type="checkbox" checked={newPanelist.isSecretary} onChange={(e) => setNewPanelist({ ...newPanelist, isSecretary: e.target.checked, isChair: e.target.checked ? false : newPanelist.isChair })} /> Panel secretary
         </label>
       </>
     );
@@ -371,7 +377,9 @@ export default function InterviewRoundPanel({ roundId, onClose, onChanged }) {
       <div>
         {resultsBlock}
         <p style={{ ...hintText, marginTop: 0 }}>
-          Panelists with an email get a calendar invitation for their interviews that day, updated if anything changes. They score on the paper score sheet.
+          Panelists with an email get a calendar invitation for their interviews that day, updated if anything changes. {panelScored
+            ? 'The vacancy\'s interview panel scores this interview in the system, through their own links.'
+            : 'They score on the paper score sheet.'}
         </p>
         {round.panelMembers.length === 0 && <p style={hintText}>No panel yet. Add who will sit on it.</p>}
         {round.panelMembers.map((m) => (
@@ -380,6 +388,7 @@ export default function InterviewRoundPanel({ roundId, onClose, onChanged }) {
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontWeight: 600, display: 'flex', gap: 6, alignItems: 'center' }}>
                   {m.isChair && <Crown size={14} color="var(--color-gold-dark)" aria-label="Chair" />}
+                  {m.isSecretary && <PenLine size={14} color="var(--color-primary)" aria-label="Secretary" />}
                   {m.name}{m.trade && <span style={{ ...hintText, fontWeight: 400 }}>· {m.trade}</span>}
                 </div>
                 <div style={{ ...hintText, display: 'flex', gap: 4, alignItems: 'center' }}>
@@ -391,6 +400,11 @@ export default function InterviewRoundPanel({ roundId, onClose, onChanged }) {
                   {!m.isChair && (
                     <button type="button" style={chipStyle(false)} onClick={() => act(`chair-${m.id}`, () => staffClient.patch(`/api/interviews/panel-members/${m.id}`, { isChair: true }), `${m.name} now chairs the panel.`)}>
                       <Crown size={12} /> Make chair
+                    </button>
+                  )}
+                  {!m.isChair && (
+                    <button type="button" style={chipStyle(false)} onClick={() => act(`secretary-${m.id}`, () => staffClient.patch(`/api/interviews/panel-members/${m.id}`, { isSecretary: !m.isSecretary }), m.isSecretary ? `${m.name} is no longer the panel secretary.` : `${m.name} is now the panel secretary.`)}>
+                      <PenLine size={12} /> {m.isSecretary ? 'Not secretary' : 'Make secretary'}
                     </button>
                   )}
                   <button type="button" style={{ ...chipStyle(false), color: 'var(--color-danger)' }}
@@ -470,6 +484,9 @@ export default function InterviewRoundPanel({ roundId, onClose, onChanged }) {
             {started && <Button variant="ghost" onClick={() => open('noShow')}>No-show</Button>}
             <Button variant="secondary" onClick={() => open('reschedule')}>Reschedule</Button>
           </>
+        )}
+        {panelScored && scheduled && tab === 'panel' && (
+          <span style={{ ...hintText, alignSelf: 'center' }}>Scored by the interview panel in the system - see the Interviews tab of the vacancy.</span>
         )}
         {canRecord && scheduled && tab === 'panel' && (
           <Button onClick={() => open('results')} disabled={!started} title={started ? undefined : 'Once the interview has taken place'}>

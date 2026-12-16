@@ -135,6 +135,8 @@ async function afterEnded(vacancy, { applications, offers }, reason, actor) {
     await safely(`the notice to candidate ${candidateId}`, () => notifyCandidate(candidateId, 'OfferWithdrawn',
       `Your offer for "${vacancy.title}" has been withdrawn because UCAA is no longer recruiting for this vacancy. Please contact HR if you have any questions.`));
   }
+  // Those rejected earlier in the selection, whose thank-you was held until now.
+  await safely('sending the held regrets', () => require('./heldRegretService').release(vacancy, 'ended', actor));
   for (const a of applications) {
     await safely(`the notice to candidate ${a.candidateId}`, () => notifyCandidate(a.candidateId, 'RecruitmentDiscontinued',
       `UCAA is no longer recruiting for "${vacancy.title}" (${vacancy.jobRef}), so your application will not be taken further. `

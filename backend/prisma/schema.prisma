@@ -149,50 +149,58 @@ enum StaffGroupAccess {
 }
 
 model StaffUser {
-  id                  Int               @id @default(autoincrement())
-  name                String
-  email               String            @unique
+  id                   Int               @id @default(autoincrement())
+  name                 String
+  email                String            @unique
   // Staff sign in with their UCAA Microsoft (Entra ID) account. The object
   // id (the `oid` claim) is linked on their first sign-in, matched by
   // email, and from then on only the oid counts - a renamed or reused
   // mailbox can't take an account over. Entra only proves who someone is;
   // whether they may sign in here, and with what role, is decided by this
   // row (staffAuthController.entraLogin).
-  entraObjectId       String?           @unique
+  entraObjectId        String?           @unique
   // Null for everyone except a system administrator's break-glass account,
   // usable only while BREAK_GLASS_LOGIN=true (staffAuthController.login).
-  passwordHash        String?
+  passwordHash         String?
   // Null for an accounts-only system administrator (isSystemAdmin with no
   // HR role) - with no role, no requireStaffRole gate passes.
-  role                StaffRole?
+  role                 StaffRole?
   // Manages staff accounts (staffUserController) and nothing else unless
   // also given an HR role - account control is kept apart from hiring.
-  isSystemAdmin       Boolean           @default(false)
+  isSystemAdmin        Boolean           @default(false)
+  // Audit & QA (UAT, 8 Dec 2026): reads everything HR staff can, the audit
+  // log included, and changes nothing - every write is refused centrally
+  // (middleware/auth.js). Never with an HR role or system administrator
+  // rights (separation of duties). What they open is access-logged. The
+  // account stops working at auditAccessExpiresAt, when set (an outside
+  // reviewer's access).
+  isAuditor            Boolean           @default(false)
+  auditAccessExpiresAt DateTime?
   // A deactivated account can't sign in, and requireStaffRole refuses the
   // sessions it already has.
-  active              Boolean           @default(true)
-  lastLoginAt         DateTime?
-  department          String
+  active               Boolean           @default(true)
+  lastLoginAt          DateTime?
+  department           String
   // Authoritative department scoping for admin vacancy visibility, replacing
   // the free-text `department` string above for that purpose - matching by
   // name alone would be ambiguous for a department like "CWG" that exists
   // under five different directorates. Nullable because existing staff
   // predate this field; a null value means "not yet assigned" and is
   // treated as seeing nothing in admin listings, never everything.
-  departmentId        Int?
-  departmentRef       Department?       @relation("StaffDepartment", fields: [departmentId], references: [id])
+  departmentId         Int?
+  departmentRef        Department?       @relation("StaffDepartment", fields: [departmentId], references: [id])
   // Membership of the staff app's Entra group (ENTRA_STAFF_GROUP_ID,
   // services/staffGroupService.js): an active account is added to it, a
   // deactivated one removed. Null until the group is first managed for this
   // account; Failed when the last attempt didn't go through (Retry on Staff
   // accounts), with the reason in plain words.
-  entraGroupState     StaffGroupAccess?
-  entraGroupError     String?           @db.VarChar(300)
-  entraGroupCheckedAt DateTime?
-  actingAsId          Int?
-  actingAs            StaffUser?        @relation("Delegation", fields: [actingAsId], references: [id])
-  delegates           StaffUser[]       @relation("Delegation")
-  createdAt           DateTime          @default(now())
+  entraGroupState      StaffGroupAccess?
+  entraGroupError      String?           @db.VarChar(300)
+  entraGroupCheckedAt  DateTime?
+  actingAsId           Int?
+  actingAs             StaffUser?        @relation("Delegation", fields: [actingAsId], references: [id])
+  delegates            StaffUser[]       @relation("Delegation")
+  createdAt            DateTime          @default(now())
 
   vacanciesCreated               Vacancy[]                     @relation("VacancyCreatedBy")
   vacanciesApproved              Vacancy[]                     @relation("VacancyApprovedBy")
@@ -481,7 +489,10 @@ model Vacancy {
   applications           Application[]
   hires                  Hire[]
   shortlistExercise      ShortlistExercise?
+  interviewPanel         InterviewPanel?
   excoShortlistApprovals ExcoShortlistApproval[]
+  excoDecisions          ExcoDecision[]
+  selectionStages        SelectionStage[]
   advertEvidence         VacancyAdvertEvidence[]
   signedCopyChanges      RequisitionSignedCopyChange[]
 
@@ -757,13 +768,13 @@ model Candidate {
   // candidate (who should land on the full /profile/complete page) from a
   // returning one (who gets a closable modal prompt instead), without a
   // separate "is this their first login" flag to keep in sync.
-  lastLoginAt        DateTime?
+  lastLoginAt                 DateTime?
   // Set once, the first time getMissingProfileFields() finds nothing
   // missing - never cleared afterward, even if the profile later becomes
   // incomplete again. Exists purely to fire the "profile completed"
   // notification exactly once; completeness itself is always computed
   // fresh (see backend/src/utils/profileCompleteness.js), never cached.
-  profileCompletedAt DateTime?
+  profileCompletedAt          DateTime?
   // Whether notices (candidateNotificationService) are also emailed. Off,
   // they stay in-app only; account emails (confirming the address, password
   // reset, erasure done) always go. Changed on My profile or from the
@@ -774,10 +785,10 @@ model Candidate {
   // purge or an erasure request (services/candidatePurgeService.js). The
   // row stays, anonymised, so their applications still count in the
   // recruitment history.
-  purgedAt           DateTime?
+  purgedAt                    DateTime?
   // Goes up when the password is reset: every session issued before (its
   // JWT carries the number as `tv`) stops working at once (middleware/auth.js).
-  tokenVersion       Int       @default(0)
+  tokenVersion                Int       @default(0)
 
   workExperience     WorkExperience[]
   education          Education[]
@@ -967,6 +978,12 @@ model Application {
   // clears all four of these again. Null on rows rejected before this
   // column existed; reinstating one of those reads the audit trail instead.
   statusBeforeRejection ApplicationStatus?
+  // Set when the application is rejected but the candidate is not told yet
+  // (UAT, 14 Dec 2026: unsuccessful candidates hear once the vacancy is
+  // filled or its recruitment ends, heldRegretService). Until then the
+  // candidate still sees where it stood. Cleared when the thank-you goes out
+  // or the application is reinstated.
+  regretHeldAt          DateTime?
 
   // Propose/approve shortlist split - see the ShortlistProposed comment on
   // ApplicationStatus above. shortlistProposedById is who ran shortlist()/
@@ -1065,6 +1082,7 @@ model Application {
   submitWhenVerifiedAt DateTime?
 
   interviewRounds InterviewRound[]
+  stageResults    SelectionStageResult[]
   offer           Offer?
   hire            Hire?
   // Academic certificates/transcripts and any other supporting documents
@@ -1125,9 +1143,12 @@ model PanelMember {
   staffUser        StaffUser?     @relation("PanelStaffLink", fields: [staffUserId], references: [id])
   // The panel chair - a label only (who leads the interview, whom HR
   // contacts about the panel's view). At most one per round, enforced in
-  // interviewController. Panelists score on paper, outside the system - see
-  // InterviewRound.score.
+  // interviewController. Where the vacancy has an InterviewPanel, its
+  // panelists score in the system; these rows are who is invited to the
+  // calendar meeting.
   isChair          Boolean        @default(false)
+  // The panel secretary - a label like isChair, at most one per round.
+  isSecretary      Boolean        @default(false)
 }
 
 enum ShortlistExerciseStatus {
@@ -1153,6 +1174,10 @@ enum ShortlistBand {
   Majority // every essential criterion met by majority (or the chair's decision)
   Disputed // an essential criterion with no clear majority - the chair must decide
   NotQualified // an essential criterion a majority (or the chair) found not met
+  // Scoring 2 (3 Dec 2026, shortlistCommitteeService.computeResults): 70
+  // points or more on the 70/30 sheet passes.
+  Passed
+  Failed // below the pass mark
 }
 
 // A vacancy's shortlisting exercise: a committee of people outside HR (HR
@@ -1175,7 +1200,15 @@ model ShortlistExercise {
   // applicant's disputed items in the chair's place, when the chair declared
   // a conflict of interest for that applicant.
   actingChairs            Json?
+  // Two deadlines (UAT, 3 Dec 2026): each member's own ratings, then the
+  // committee's joint review (moderation). Both shown to members; neither
+  // closes anything by itself - HR closes rating and the exercise.
   ratingDeadline          DateTime?
+  moderationDeadline      DateTime?
+  // How the committee's ratings are scored (shortlistCommitteeService): 2
+  // since 3 Dec 2026 (essential 70 / desirable 30, pass mark 70); 1 for
+  // exercises closed before, which keep the results they closed with.
+  scoring                 Int                       @default(2)
   nominationStatus        CommitteeNominationStatus @default(Draft)
   nominationSubmittedAt   DateTime?
   nominationSubmittedById Int?
@@ -1185,6 +1218,11 @@ model ShortlistExercise {
   // Members' links stop working at this time (FR-ATS-048) - as well as when
   // the exercise closes.
   accessExpiresAt         DateTime?
+  // The assessment sheet is locked before rating opens (UAT, 14 Dec 2026) -
+  // by the secretary on their link, or by HR - and rating opens only then.
+  // sheetLockedBy is who locked it, by name (a member has no account).
+  sheetLockedAt           DateTime?
+  sheetLockedBy           String?                   @db.VarChar(191)
   createdById             Int
   createdAt               DateTime                  @default(now())
   ratingOpenedAt          DateTime?
@@ -1208,10 +1246,22 @@ model ShortlistMember {
   name           String
   email          String
   isChair        Boolean               @default(false)
+  // The committee's secretary (UAT, 3 Dec 2026): assigned like the chair, at
+  // most one, rates like every member; named on the reports.
+  isSecretary    Boolean               @default(false)
   // A member from outside UCAA (an email not on INTERNAL_EMAIL_DOMAIN) is a
   // rare special case and needs the reason HR gave when adding them.
   externalReason String?               @db.Text
   token          String                @unique
+  // Two-step sign-in (UAT, 3 Dec 2026): the link alone no longer opens the
+  // page - a one-time code emailed to the member does, for a browser
+  // session (services/committeeVerificationService.js). Only a hash of the
+  // code is kept.
+  codeHash       String?
+  codeExpiresAt  DateTime?
+  codeAttempts   Int                   @default(0)
+  codeSentAt     DateTime?
+  verifiedAt     DateTime?
   submittedAt    DateTime?
   createdAt      DateTime              @default(now())
   assignments    ShortlistAssignment[]
@@ -1222,23 +1272,26 @@ model ShortlistMember {
 // Which applicants a member rates. A member who declares a conflict of
 // interest for an applicant (conflictAt) doesn't rate them.
 model ShortlistAssignment {
-  id             Int               @id @default(autoincrement())
+  id             Int                     @id @default(autoincrement())
   memberId       Int
-  member         ShortlistMember   @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  member         ShortlistMember         @relation(fields: [memberId], references: [id], onDelete: Cascade)
   applicationId  Int
-  application    Application       @relation(fields: [applicationId], references: [id])
-  calibration    Boolean           @default(false)
+  application    Application             @relation(fields: [applicationId], references: [id])
+  calibration    Boolean                 @default(false)
   conflictAt     DateTime?
-  conflictReason String?           @db.Text
+  conflictReason String?                 @db.Text
   ratings        ShortlistRating[]
+  ratingChanges  ShortlistRatingChange[]
 
   @@unique([memberId, applicationId])
   @@index([applicationId])
 }
 
 // One member's rating of one applicant on one criterion. Essential: 0 not
-// met, 1 partly met, 2 met. Desirable: 1-5. Editable until the member
-// submits; no history is kept.
+// met, 2 met (1 partly met, scoring 1 only). Desirable: 0-5 (1-5 in scoring
+// 1). Editable until the member submits; after that only a disputed
+// essential vote changes, at moderation, each change kept in
+// ShortlistRatingChange.
 model ShortlistRating {
   id           Int                 @id @default(autoincrement())
   assignmentId Int
@@ -1249,6 +1302,23 @@ model ShortlistRating {
   updatedAt    DateTime            @updatedAt
 
   @@unique([assignmentId, criterionId])
+}
+
+// A member changing their own vote on a disputed essential criterion at the
+// committee's joint review (3 Dec 2026), with the reason - the history the
+// committee and HR see. memberName is a snapshot.
+model ShortlistRatingChange {
+  id           Int                 @id @default(autoincrement())
+  assignmentId Int
+  assignment   ShortlistAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  criterionId  String
+  fromValue    Int?
+  toValue      Int
+  reason       String              @db.Text
+  memberName   String
+  changedAt    DateTime            @default(now())
+
+  @@index([assignmentId])
 }
 
 // The chair's ruling on a disputed essential criterion for one applicant,
@@ -1286,61 +1356,220 @@ enum InterviewCandidateResponse {
 }
 
 model InterviewRound {
-  id                    Int                        @id @default(autoincrement())
-  applicationId         Int
-  application           Application                @relation(fields: [applicationId], references: [id])
-  roundNumber           Int
+  id                     Int                        @id @default(autoincrement())
+  applicationId          Int
+  application            Application                @relation(fields: [applicationId], references: [id])
+  roundNumber            Int
   // Start date AND time (it used to be a date only). Null means "to be
   // confirmed" - still allowed, but such a round can't be checked for
   // clashes and gets no reminder.
-  scheduledDate         DateTime?
-  durationMinutes       Int? // null is treated as 60 by the clash check
-  mode                  String? // In-person / Virtual / Phone
-  location              String? // room/venue, for In-person
-  meetingLink           String?                    @db.Text
+  scheduledDate          DateTime?
+  durationMinutes        Int? // null is treated as 60 by the clash check
+  mode                   String? // In-person / Virtual / Phone
+  location               String? // room/venue, for In-person
+  meetingLink            String?                    @db.Text
   // Shown to the candidate (what to bring, who to ask for at reception).
-  instructions          String?                    @db.Text
+  instructions           String?                    @db.Text
   // Staff-only - never sent to the candidate (see utils/candidateInterview.js).
-  internalNotes         String?                    @db.Text
+  internalNotes          String?                    @db.Text
   // Rounds created together by one bulk-scheduling run share this key, so
   // the Interview Hub can show them as one session.
-  sessionKey            String?
-  status                InterviewRoundStatus       @default(Scheduled)
-  candidateResponse     InterviewCandidateResponse @default(Pending)
-  candidateResponseNote String?                    @db.Text
-  candidateRespondedAt  DateTime?
-  rescheduleCount       Int                        @default(0)
-  cancelledAt           DateTime?
-  cancelledById         Int?
-  cancelledBy           StaffUser?                 @relation("InterviewCancelledBy", fields: [cancelledById], references: [id])
-  cancellationReason    String?                    @db.Text
-  completedAt           DateTime?
+  sessionKey             String?
+  status                 InterviewRoundStatus       @default(Scheduled)
+  candidateResponse      InterviewCandidateResponse @default(Pending)
+  candidateResponseNote  String?                    @db.Text
+  candidateRespondedAt   DateTime?
+  rescheduleCount        Int                        @default(0)
+  cancelledAt            DateTime?
+  cancelledById          Int?
+  cancelledBy            StaffUser?                 @relation("InterviewCancelledBy", fields: [cancelledById], references: [id])
+  cancellationReason     String?                    @db.Text
+  completedAt            DateTime?
   // One-time-fire guards for scripts/sendInterviewReminders.js (same idiom
   // as Vacancy.deadlineNotifiedAt); reminderSentAt is cleared on reschedule.
-  reminderSentAt        DateTime?
+  reminderSentAt         DateTime?
   // The person who scheduled the round has been reminded that its results
   // are still not recorded (scripts/sendInterviewReminders.js).
-  resultsReminderSentAt DateTime?
+  resultsReminderSentAt  DateTime?
   // The panel scores on paper, outside the system. Afterwards HR records
   // what the panel decided (interviewController.recordResults): its overall
   // score out of 100, its verdict and the signed score sheet as evidence.
   // A reviewer checks them against the sheet at the merit list.
-  score                 Float? // 0-100, the panel's overall score from the signed sheet
-  recommendation        String? // Shortlist / Hold / Reject - the panel's verdict
-  resultNotes           String?                    @db.Text // staff-only
-  scoreSheetUrl         String? // served through /api/files, staff-only
-  scoreSheetName        String?
-  resultsRecordedAt     DateTime?
-  conductedById         Int? // who recorded the results
-  conductedBy           StaffUser?                 @relation("InterviewConductedBy", fields: [conductedById], references: [id])
-  scheduledById         Int?
-  scheduledBy           StaffUser?                 @relation("InterviewScheduledBy", fields: [scheduledById], references: [id])
-  createdAt             DateTime                   @default(now())
-  updatedAt             DateTime                   @default(now()) @updatedAt
-  panelMembers          PanelMember[]
+  score                  Float? // 0-100, the panel's overall score from the signed sheet
+  recommendation         String? // Shortlist / Hold / Reject - the panel's verdict
+  resultNotes            String?                    @db.Text // staff-only
+  scoreSheetUrl          String? // served through /api/files, staff-only
+  scoreSheetName         String?
+  resultsRecordedAt      DateTime?
+  conductedById          Int? // who recorded the results
+  conductedBy            StaffUser?                 @relation("InterviewConductedBy", fields: [conductedById], references: [id])
+  scheduledById          Int?
+  scheduledBy            StaffUser?                 @relation("InterviewScheduledBy", fields: [scheduledById], references: [id])
+  // Scored in the system by the vacancy's interview panel (InterviewPanel,
+  // 8 Dec 2026) instead of on paper: set when the round is booked while the
+  // panel is open, or when scoring opens. Closing the panel writes score
+  // (the final score), recommendation and status from the panelists' marks
+  // - HR no longer records them (interviewController.recordResults refuses).
+  panelId                Int?
+  panel                  InterviewPanel?            @relation(fields: [panelId], references: [id])
+  oralScore              Float? // the panelists' average total, 0-100
+  // The marks of the panel's other assessments (InterviewPanel.assessments,
+  // 15 Dec 2026): { [assessmentId]: { mark (0-100), sheetUrl, sheetName,
+  // by (name), byStaffId, at } } - entered by the panel's secretary on their
+  // link, or HR, each with the signed result sheet.
+  assessmentMarks        Json?
+  // The single competency assessment of before (kept; migrated into
+  // assessmentMarks.competency).
+  competencyScore        Float?
+  competencySheetUrl     String?
+  competencySheetName    String?
+  competencyRecordedAt   DateTime?
+  competencyRecordedById Int?
+  // Panelists' totals more than REVIEW_GAP apart: the chair confirms the
+  // result after the panel has discussed it (interviewPanelService).
+  panelReviewNote        String?                    @db.Text
+  panelReviewedAt        DateTime?
+  panelReviewedBy        String? // name snapshot
+  // When the totals were first found more than REVIEW_GAP apart, with every
+  // panelist done: from then the result needs the chair's confirmation,
+  // even if a change at the review brings the totals closer.
+  panelReviewRequiredAt  DateTime?
+  panelScores            InterviewScore[]
+  createdAt              DateTime                   @default(now())
+  updatedAt              DateTime                   @default(now()) @updatedAt
+  panelMembers           PanelMember[]
 
   @@index([scheduledDate])
   @@index([sessionKey])
+  @@index([panelId])
+}
+
+enum InterviewPanelStatus {
+  Setup // HR builds the score sheet and names the panel; the DHRA approves it
+  Scoring // panelists score each candidate through their own links
+  Closed // results written onto the interview rounds
+}
+
+// A vacancy's interview panel (8 Dec 2026, like the shortlisting committee):
+// the panelists score each interviewed candidate in the system on the
+// score sheet - criteria [{ id, label, maxMarks }] adding up to 100, frozen
+// when scoring opens. A candidate's oral score is the average of the
+// panelists' totals; the final score weighs it with the competency
+// assessment (competencyWeight %, 0 = oral only). 70 passes. See
+// services/interviewPanelService.js. The panel is nominated by HR and
+// approved by the DHRA (nomination*, as for the committee). EXCO approves
+// the interview report outside the system; HR attaches the signed copy
+// (exco*), which the merit list waits for.
+model InterviewPanel {
+  id                      Int                       @id @default(autoincrement())
+  vacancyId               Int                       @unique
+  vacancy                 Vacancy                   @relation(fields: [vacancyId], references: [id])
+  status                  InterviewPanelStatus      @default(Setup)
+  criteria                Json
+  // The final interview's other assessments besides the oral (15 Dec 2026):
+  // [{ id, label, weight }], each a share (%) of the final mark; the oral
+  // has the rest. At most 50% together. Null on panels from before - read
+  // from competencyWeight (interviewPanelService.assessmentsOf).
+  assessments             Json?
+  competencyWeight        Int                       @default(30) // the assessments' shares together
+  nominationStatus        CommitteeNominationStatus @default(Draft)
+  nominationSubmittedAt   DateTime?
+  nominationSubmittedById Int?
+  nominationDecidedAt     DateTime?
+  nominationDecidedById   Int?
+  nominationReturnReason  String?                   @db.Text
+  accessExpiresAt         DateTime?
+  // As the shortlisting committee's: the score sheet is locked before
+  // scoring opens, by the secretary or HR (UAT, 14 Dec 2026).
+  sheetLockedAt           DateTime?
+  sheetLockedBy           String?                   @db.VarChar(191)
+  createdById             Int
+  createdAt               DateTime                  @default(now())
+  scoringOpenedAt         DateTime?
+  scoringOpenedById       Int?
+  closedAt                DateTime?
+  closedById              Int?
+  excoDocumentUrl         String?
+  excoDocumentName        String?
+  excoDocumentHash        String?                   @db.VarChar(64)
+  excoReference           String?                   @db.VarChar(191)
+  excoApprovedOn          DateTime?
+  excoUploadedAt          DateTime?
+  excoUploadedById        Int?
+  // EXCO rejected the report and HR reopened the panel for it to review its
+  // scores (excoDecisionService): panelists may change any submitted marks,
+  // with a reason, until HR closes it again.
+  reopenedAt              DateTime?
+  reopenReason            String?                   @db.Text
+  panelists               InterviewPanelist[]
+  rounds                  InterviewRound[]
+}
+
+// A panelist - anyone at UCAA, or someone from outside with a reason, never
+// an applicant. Works through a private link (token) with the same two-step
+// sign-in as committee members (committeeVerificationService): Microsoft
+// for a UCAA address, an emailed code otherwise. title is their job title,
+// for the report's panel table.
+model InterviewPanelist {
+  id             Int              @id @default(autoincrement())
+  panelId        Int
+  panel          InterviewPanel   @relation(fields: [panelId], references: [id], onDelete: Cascade)
+  name           String
+  email          String
+  title          String?
+  isChair        Boolean          @default(false)
+  isSecretary    Boolean          @default(false)
+  externalReason String?          @db.Text
+  token          String           @unique
+  codeHash       String?
+  codeExpiresAt  DateTime?
+  codeAttempts   Int              @default(0)
+  codeSentAt     DateTime?
+  verifiedAt     DateTime?
+  createdAt      DateTime         @default(now())
+  scores         InterviewScore[]
+
+  @@unique([panelId, email])
+}
+
+// One panelist's marks for one candidate's interview: marks
+// { criterionId: number } (0 to the criterion's maxMarks), comments
+// { criterionId: text }. Editable until submitted; after that only changed
+// at the panel's review of a result whose totals are far apart, each change
+// kept in InterviewScoreChange. A panelist who stands down for a candidate
+// (conflictAt) doesn't score them.
+model InterviewScore {
+  id               Int                    @id @default(autoincrement())
+  panelistId       Int
+  panelist         InterviewPanelist      @relation(fields: [panelistId], references: [id], onDelete: Cascade)
+  interviewRoundId Int
+  interviewRound   InterviewRound         @relation(fields: [interviewRoundId], references: [id])
+  marks            Json
+  comments         Json?
+  comment          String?                @db.Text
+  conflictAt       DateTime?
+  conflictReason   String?                @db.Text
+  submittedAt      DateTime?
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+  changes          InterviewScoreChange[]
+
+  @@unique([panelistId, interviewRoundId])
+  @@index([interviewRoundId])
+}
+
+model InterviewScoreChange {
+  id           Int            @id @default(autoincrement())
+  scoreId      Int
+  score        InterviewScore @relation(fields: [scoreId], references: [id], onDelete: Cascade)
+  criterionId  String
+  fromValue    Float?
+  toValue      Float
+  reason       String         @db.Text
+  panelistName String
+  changedAt    DateTime       @default(now())
+
+  @@index([scoreId])
 }
 
 model Offer {
@@ -1574,6 +1803,15 @@ enum SlaTaskType {
   // and the answer back to whoever submitted it. Not escalated.
   CommitteeNominationSubmitted
   CommitteeNominationDecided
+  // The same for a vacancy's interview panel (interviewPanelController).
+  InterviewPanelSubmitted
+  InterviewPanelDecided
+  // A vacancy's reserve list has lapsed (scripts/expireReservePool.js), to
+  // the Principal HR Officers. In-app only.
+  ReserveListLapsed
+  // EXCO's decision on a shortlisting or interview report was recorded
+  // (excoDecisionService), to the Principal HR Officers. In-app only.
+  ExcoDecisionRecorded
   // Not part of the SLA-escalation machinery in checkSlaEscalations.js
   // (that script's taskType loop is an explicit, separate array, not
   // derived from this enum) - reusing Notification/notify() here just for
@@ -1592,6 +1830,10 @@ enum SlaTaskType {
   // (applicationController.declineOffer), naming the reserve candidate the
   // decline promoted, or saying none is left.
   OfferDeclined
+  // A candidate accepted an offer - to the Principal_HR_Officers and whoever
+  // recommended it (not applicants for the vacancy), so someone marks them
+  // hired (offerController.acceptOffer). taskId is the offer id.
+  OfferAccepted
   // Sent to every Principal_HR_Officer when a vacancy is Filled while other
   // offers on it are still Recommended/Approved, or when a candidate's
   // acceptance is refused because every position is already taken - those
@@ -1646,6 +1888,13 @@ enum SlaTaskType {
   // Principal HR Officers and Managers who didn't propose it
   // (approvalNotificationService). taskId is the vacancy id.
   ShortlistProposed
+  // The committee closed: its result is ready for a Principal HR Officer or
+  // Manager to review and send to the DHRA (shortlistCommitteeController
+  // closeExercise). taskId is the vacancy id.
+  ShortlistReadyToSend
+  // The shortlist was sent to the DHRA to present to EXCO - to the Directors
+  // (shortlistCommitteeController.sendToDhra). taskId is the vacancy id.
+  ShortlistSentToDhra
   // The daily reminder of approvals still waiting for someone, one per
   // person per working day (scripts/sendApprovalReminders.js). taskId is 0.
   PendingApprovalsDigest
@@ -1750,6 +1999,9 @@ enum CandidateNotificationType {
   // HR verified the employment, but an application the candidate had queued
   // to submit then could not be (applicationSubmissionService.submitQueued).
   QueuedApplicationNotSubmitted
+  // Invited to a cut-off stage (a written test, a practical, a medical) with
+  // its date and venue (selectionStageController.invite, 15 Dec 2026).
+  StageInvitation
 }
 
 // A separate model rather than reusing Notification above: recipientId
@@ -2054,4 +2306,171 @@ model ApplicantSurvey {
 
   @@index([submittedAt])
   @@index([candidateId])
+}
+
+enum ExcoReport {
+  Shortlisting // the shortlisting report - EXCO approves the interview shortlist
+  Interview // the oral interview report - EXCO approves the appointments
+  Stage // a cut-off stage's results report (ExcoDecision.stageId) - EXCO approves who goes on
+}
+
+enum ExcoDecisionOutcome {
+  Approved
+  ApprovedWithChanges // candidates struck off and/or (interview report) the order changed
+  Rejected
+}
+
+// EXCO's decision on a report (UAT, 8 Dec 2026), recorded by HR from the
+// signed minute - every decision kept, so a rejected report and its
+// resubmission both show (services/excoDecisionService.js). changes:
+// { struckOff: [{ applicationId, candidateName }], reordered: [{ applicationId,
+// candidateName, panelRank, excoRank }], reorderReason }. nextStep, after a
+// rejection: ReviseShortlist | EndRecruitment (shortlisting), ReopenPanel |
+// EndRecruitment (interview). The signed minute is the evidence.
+model ExcoDecision {
+  id                      Int                 @id @default(autoincrement())
+  vacancyId               Int
+  vacancy                 Vacancy             @relation(fields: [vacancyId], references: [id])
+  report                  ExcoReport
+  decision                ExcoDecisionOutcome
+  excoReference           String?             @db.VarChar(191)
+  decidedOn               DateTime?
+  comments                String?             @db.Text
+  changes                 Json?
+  nextStep                String?             @db.VarChar(40)
+  documentUrl             String
+  documentName            String
+  documentHash            String              @db.VarChar(64)
+  excoShortlistApprovalId Int?
+  stageId                 Int? // report Stage: which cut-off stage
+  recordedById            Int
+  recordedAt              DateTime            @default(now())
+
+  @@index([vacancyId, report])
+}
+
+// Cut-off stages (15 Dec 2026): steps between EXCO's approval of the
+// interview shortlist and the interviews - a written test, a practical, a
+// medical - each of which only those who pass go on from. In order
+// (position); one at a time. HR sets each up (Setup), invites the candidates
+// still in the pool with the date and venue (Recording - the results are
+// recorded), closes it (Closed - outcomes worked out by its rule) and
+// prints its report for EXCO; EXCO's decision (ExcoDecision report Stage)
+// settles it (Decided): those who failed or were struck off are rejected,
+// their thank-you held until the job is closed. Interviews are booked once
+// every stage is Decided. Rules in services/selectionStageService.js.
+enum SelectionStageStatus {
+  Setup
+  Recording
+  Closed
+  Decided
+}
+
+enum SelectionStageKind {
+  Scored // a mark out of 100
+  FitUnfit // fit or unfit - a medical
+}
+
+enum SelectionStageRecorder {
+  Panel // assessors, each on their own link; the mark is their average
+  HR // HR, from the signed result sheet
+}
+
+enum SelectionStageRule {
+  PassMark // the mark or more passes
+  TopN // the N highest marks pass (ties at N all pass)
+}
+
+model SelectionStage {
+  id           Int                     @id @default(autoincrement())
+  vacancyId    Int
+  vacancy      Vacancy                 @relation(fields: [vacancyId], references: [id])
+  position     Int
+  name         String                  @db.VarChar(120)
+  kind         SelectionStageKind      @default(Scored)
+  recordedBy   SelectionStageRecorder  @default(HR)
+  rule         SelectionStageRule?
+  passMark     Int?
+  topN         Int?
+  status       SelectionStageStatus    @default(Setup)
+  // The invitation candidates get.
+  scheduledAt  DateTime?
+  venue        String?                 @db.VarChar(191)
+  instructions String?                 @db.Text
+  invitedAt    DateTime?
+  invitedById  Int?
+  closedAt     DateTime?
+  closedById   Int?
+  decidedAt    DateTime?
+  // EXCO sent the report back for the results to be looked at again.
+  reopenedAt   DateTime?
+  reopenReason String?                 @db.Text
+  createdById  Int
+  createdAt    DateTime                @default(now())
+  updatedAt    DateTime                @default(now()) @updatedAt
+  assessors    SelectionStageAssessor[]
+  results      SelectionStageResult[]
+  marks        SelectionStageMark[]
+
+  @@unique([vacancyId, position])
+}
+
+// An assessor of a stage recorded by a panel: signs in on their own link as
+// interview panelists do (committeeVerificationService, scope 'stage').
+model SelectionStageAssessor {
+  id            Int                  @id @default(autoincrement())
+  stageId       Int
+  stage         SelectionStage       @relation(fields: [stageId], references: [id], onDelete: Cascade)
+  name          String
+  email         String
+  token         String               @unique
+  codeHash      String?
+  codeExpiresAt DateTime?
+  codeAttempts  Int                  @default(0)
+  codeSentAt    DateTime?
+  verifiedAt    DateTime?
+  createdAt     DateTime             @default(now())
+  marks         SelectionStageMark[]
+
+  @@unique([stageId, email])
+}
+
+// One candidate's result at a stage: the mark (Scored) or fit (FitUnfit) -
+// entered by HR with the signed sheet, or the assessors' average written at
+// close - or absent. outcome (Pass/Fail) is worked out at close.
+model SelectionStageResult {
+  id            Int            @id @default(autoincrement())
+  stageId       Int
+  stage         SelectionStage @relation(fields: [stageId], references: [id], onDelete: Cascade)
+  applicationId Int
+  application   Application    @relation(fields: [applicationId], references: [id])
+  mark          Float?
+  fit           Boolean?
+  absent        Boolean        @default(false)
+  sheetUrl      String?
+  sheetName     String?
+  recordedBy    String?        @db.VarChar(191)
+  recordedById  Int?
+  recordedAt    DateTime?
+  outcome       String?        @db.VarChar(10)
+  createdAt     DateTime       @default(now())
+
+  @@unique([stageId, applicationId])
+}
+
+// An assessor's mark (or fit) for a candidate at a panel stage, editable until submitted.
+model SelectionStageMark {
+  id            Int                    @id @default(autoincrement())
+  stageId       Int
+  stage         SelectionStage         @relation(fields: [stageId], references: [id], onDelete: Cascade)
+  assessorId    Int
+  assessor      SelectionStageAssessor @relation(fields: [assessorId], references: [id], onDelete: Cascade)
+  applicationId Int
+  mark          Float?
+  fit           Boolean?
+  comment       String?                @db.Text
+  submittedAt   DateTime?
+  updatedAt     DateTime               @default(now()) @updatedAt
+
+  @@unique([assessorId, applicationId])
 }

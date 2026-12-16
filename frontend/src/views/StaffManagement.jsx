@@ -17,6 +17,7 @@ import ViewSwitcher from '../components/ViewSwitcher';
 import DataTable from '../components/DataTable';
 import BoardView from '../components/BoardView';
 import LoadMoreControl from '../components/LoadMoreControl';
+import { showDate } from '../utils/dates';
 
 const PAGE_SIZE = 10;
 
@@ -35,7 +36,7 @@ function tierBelow(role) {
 }
 
 function fmt(dateStr) {
-  return new Date(dateStr).toLocaleDateString();
+  return showDate(dateStr);
 }
 
 // Active/Upcoming/Expired - a finer-grained read than the plain Open/Closed

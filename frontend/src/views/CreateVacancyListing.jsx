@@ -281,12 +281,14 @@ export default function CreateVacancyListing() {
     // No auto-save may land after the vacancy (and so the draft) is done.
     draft.cancelPending();
     setCreatingPause(true);
+    // An auto-save still on its way may be the one that created the draft.
+    const draftId = await draft.settle();
     try {
       // The day and its closing time go as one local time (utils/deadline.js).
       const { deadlineTime, ...fields } = form;
       const res = await staffClient.post('/api/vacancies', {
         ...fields, deadline: deadlineValue(form.deadline, deadlineTime), requisitionDocument: requisition.document, requisitionSignedCopy: signedCopy, requisitionConfirmed: true,
-        ...(draft.draftId ? { draftId: draft.draftId } : {})
+        ...(draftId ? { draftId } : {})
       });
       navigate('/hr', { state: { vacancyCreatedMessage: `Vacancy created (Ref: ${res.data.jobRef}). It needs approval by a Principal HR Officer, Manager or Director to open.` } });
     } catch (err) {
@@ -300,7 +302,7 @@ export default function CreateVacancyListing() {
   const draftStatusText = {
     unsaved: 'Unsaved changes',
     saving: 'Saving draft...',
-    saved: draft.savedAt ? `Draft saved ${draft.savedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'Draft saved',
+    saved: draft.savedAt ? `Draft saved ${draft.savedAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}` : 'Draft saved',
     error: 'Draft not saved - it will try again when you next make a change',
     conflict: 'Not saved - this draft was saved from another window. Reload it (link at the top) to continue.'
   }[draft.status];

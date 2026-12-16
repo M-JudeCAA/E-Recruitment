@@ -17,6 +17,8 @@ import { EmploymentForm, PersonalForm } from './forms';
 import CvImport from './CvImport';
 import { SITE, CareerShell, useCareer, profileGaps, employmentCheck, HrComment, formatDay } from './careers';
 import { safeHref } from '../../utils/profileValidation';
+import { experienceTotal } from '../../utils/experienceYears';
+import { qualificationText } from '../../utils/qualificationText';
 
 // A link the candidate gave, opened in a new tab - only an http(s) address;
 // anything else (an older entry) is shown as plain text.
@@ -156,14 +158,14 @@ export default function CareerProfile() {
           <>
             <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: '0 0 8px' }}>Qualifications from a school, college, institute or university - certificate courses included.</p>
             {list((me.education || []).map((e) => [e.id,
-              `${e.qualificationLevelText || e.qualificationLevel}${e.fieldOfStudy ? ` in ${e.fieldOfStudy}` : ''}`,
+              qualificationText(e),
               `${e.institution}${e.yearCompleted ? ` · ${e.yearCompleted}` : ''}${e.cgpa ? ` · CGPA ${e.cgpa}` : ''}`]), 'No qualifications yet.', 'education')}
             <h3 className="ws-subhead">O-Level and A-Level results</h3>
             {list((me.examGrades || []).map((g) => [g.id, `${levelName(g.level)} ${g.subject}`, `Grade ${g.grade}`]),
               'None on file. Only needed when a vacancy asks for them.', 'examGrades')}
           </>
         ), '+ Add', () => addEntry('education'))}
-        {section('Work experience', 'workExperience', null, (me.workExperience || []).length
+        {section('Work experience', 'workExperience', experienceTotal(me.workExperience) ? <Pill tone="info">{experienceTotal(me.workExperience)}</Pill> : null, (me.workExperience || []).length
           ? list(me.workExperience.map((w) => {
             // How many duties are on file, so the candidate sees they were captured too.
             const duties = (w.duties || []).filter(Boolean).length;

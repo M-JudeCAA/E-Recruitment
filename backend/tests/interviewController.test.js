@@ -47,6 +47,8 @@ beforeEach(() => {
   jest.clearAllMocks();
   prisma.candidate.findUnique.mockResolvedValue({ id: 5, email: 'jane@example.test' });
   prisma.$transaction.mockImplementation((arg) => (typeof arg === 'function' ? arg(prisma) : Promise.all(arg)));
+  // Interviews are booked once the DHRA has approved the panel (15 Dec 2026).
+  prisma.interviewPanel.findUnique.mockResolvedValue({ nominationStatus: 'Approved', status: 'Closed' });
 });
 
 describe('schedule', () => {
@@ -101,6 +103,31 @@ describe('schedule', () => {
     await interviewController.schedule({ params: { applicationId: '1' }, body: { scheduledDate: '2030-10-01T07:00:00Z' }, user: { id: 9 } }, res);
     expect(res.status).toHaveBeenCalledWith(409);
     expect(res.json.mock.calls[0][0]).toEqual(expect.objectContaining({ code: 'EXCO_APPROVAL_REQUIRED', error: expect.stringMatching(/Jane Doe/) }));
+    expect(prisma.interviewRound.create).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['no panel yet', null],
+    ['a panel still waiting for the DHRA', { nominationStatus: 'Submitted', status: 'Setup' }]
+  ])('booking waits for the DHRA-approved interview panel (%s)', async (_label, panelRow) => {
+    prisma.application.findUnique.mockResolvedValue({ ...schedulable, vacancyId: 3, candidate: { fullName: 'Jane Doe' } });
+    prisma.interviewRound.count.mockResolvedValue(0);
+    prisma.interviewPanel.findUnique.mockResolvedValue(panelRow);
+    const res = mockRes();
+    await interviewController.schedule({ params: { applicationId: '1' }, body: { scheduledDate: '2030-10-01T07:00:00Z' }, user: { id: 9 } }, res);
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json.mock.calls[0][0].code).toBe('PANEL_NOT_APPROVED');
+    expect(prisma.interviewRound.create).not.toHaveBeenCalled();
+  });
+
+  test('booking waits for every cut-off stage to have EXCO’s decision (15 Dec 2026)', async () => {
+    prisma.application.findUnique.mockResolvedValue({ ...schedulable, vacancyId: 3, candidate: { fullName: 'Jane Doe' } });
+    prisma.interviewRound.count.mockResolvedValue(0);
+    prisma.selectionStage.findFirst.mockResolvedValueOnce({ name: 'Medical' });
+    const res = mockRes();
+    await interviewController.schedule({ params: { applicationId: '1' }, body: { scheduledDate: '2030-10-01T07:00:00Z' }, user: { id: 9 } }, res);
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json.mock.calls[0][0]).toEqual(expect.objectContaining({ code: 'STAGES_NOT_DECIDED', error: expect.stringMatching(/Medical/) }));
     expect(prisma.interviewRound.create).not.toHaveBeenCalled();
   });
 
@@ -555,7 +582,7 @@ describe('panel management', () => {
     const res = mockRes();
     await interviewController.updatePanelMember({ params: { panelMemberId: '4' }, body: { isChair: true }, user: { id: 9 } }, res);
     expect(prisma.panelMember.updateMany).toHaveBeenCalledWith({ where: { interviewRoundId: 1, isChair: true }, data: { isChair: false } });
-    expect(prisma.panelMember.update).toHaveBeenCalledWith({ where: { id: 4 }, data: { isChair: true } });
+    expect(prisma.panelMember.update).toHaveBeenCalledWith({ where: { id: 4 }, data: { isChair: true, isSecretary: false } });
   });
 });
 
@@ -606,14 +633,12 @@ describe('recordResults', () => {
     fs.rmSync(file.path, { force: true });
   });
 
-  test('a "Reject" verdict rejects the application and tells the candidate', async () => {
+  test('a "Reject" verdict rejects the application and holds the thank-you until the vacancy is filled or closed', async () => {
     const { file } = await call({ score: '41', recommendation: 'Reject' });
     expect(prisma.application.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ status: 'Rejected', rejectedById: 9, rank: null, meritStatus: null })
+      data: expect.objectContaining({ status: 'Rejected', rejectedById: 9, rank: null, meritStatus: null, regretHeldAt: expect.any(Date) })
     }));
-    expect(prisma.candidateNotification.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ candidateId: 5, type: 'ApplicationRejected', message: expect.stringContaining('Air Traffic Controller') })
-    }));
+    expect(prisma.candidateNotification.create).not.toHaveBeenCalled();
     fs.rmSync(file.path, { force: true });
   });
 

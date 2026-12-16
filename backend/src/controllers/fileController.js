@@ -7,7 +7,7 @@ const staffModel = require('../models/staffModel');
 const accessLog = require('../services/accessLogService');
 const { previewOf } = require('../utils/documentPreview');
 const { allowedOrigins } = require('../config/frontendUrl');
-const { loadCurrentCandidate } = require('../middleware/auth');
+const { loadCurrentCandidate, auditAccessEnded } = require('../middleware/auth');
 const { sessionRefusal } = require('../middleware/siteStamp');
 
 const uploadDir = path.resolve(process.env.UPLOAD_DIR || './uploads');
@@ -37,8 +37,9 @@ async function mayOpen(req, res) {
     // Any file, for an active account holding an HR role - not for an
     // accounts-only system administrator, nor for a deactivated account
     // still holding an unexpired token.
+    // Audit & QA too (their access not ended) - every opening is recorded below.
     const staff = await staffModel.findAuthState(req.user.id);
-    if (!staff || !staff.active || !staff.role) {
+    if (!staff || !staff.active || !(staff.role || staff.isAuditor) || auditAccessEnded(staff)) {
       res.status(403).json({ error: 'You do not have access to this file' });
       return false;
     }

@@ -59,7 +59,7 @@ function RoundRow({ round, onOpen, showDate = false }) {
       }}
     >
       <span style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-        {showDate && round.scheduledDate && <span style={{ display: 'block', ...hintText }}>{new Date(round.scheduledDate).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}</span>}
+        {showDate && round.scheduledDate && <span style={{ display: 'block', ...hintText }}>{new Date(round.scheduledDate).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}</span>}
         {round.scheduledDate ? timeRange(round) : 'Time TBC'}
       </span>
       <span style={{ minWidth: 0 }}>
@@ -160,7 +160,7 @@ function Agenda({ vacancies, onOpen, reloadKey }) {
 
   const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
   const byDay = days.map((d) => ({ day: d, rounds: (rounds || []).filter((r) => r.scheduledDate && sameDay(r.scheduledDate, d)) }));
-  const weekLabel = `${weekStart.toLocaleDateString([], { day: 'numeric', month: 'short' })} – ${addDays(weekStart, 6).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })}`;
+  const weekLabel = `${weekStart.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} – ${addDays(weekStart, 6).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`;
 
   return (
     <div>

@@ -11,6 +11,7 @@ const scheduling = require('../services/interviewSchedulingService');
 const invitations = require('../services/interviewInvitationService');
 const hiringManagers = require('../services/hiringManagerService');
 const { notifyCandidate } = require('../services/candidateNotificationService');
+const heldRegrets = require('../services/heldRegretService');
 const { broadcastDashboardEvent } = require('../realtime/dashboardSocket');
 const { AppError, sendError } = require('../utils/errorResponse');
 const { validateEmail } = require('../utils/validators');
@@ -113,7 +114,9 @@ function parsePanelist(p) {
     trade: formatAs('title', cleanText(p.trade, 191)),
     email,
     staffUserId: parseId(p.staffUserId),
-    isChair: !!p.isChair
+    isChair: !!p.isChair,
+    // The panel secretary (UAT, 3 Dec 2026) - never also the chair.
+    isSecretary: !p.isChair && !!p.isSecretary
   };
 }
 
@@ -123,6 +126,7 @@ function parsePanel(list) {
   const panel = list.filter((p) => cleanText(p?.name)).map(parsePanelist);
   if (panel.length > MAX_PANEL_SIZE) throw new AppError(`A panel can have at most ${MAX_PANEL_SIZE} members`, 400);
   if (panel.filter((p) => p.isChair).length > 1) throw new AppError('Only one panelist can chair the panel', 400);
+  if (panel.filter((p) => p.isSecretary).length > 1) throw new AppError('Only one panelist can be the secretary', 400);
   for (let i = 0; i < panel.length; i += 1) {
     for (let j = i + 1; j < panel.length; j += 1) {
       if (scheduling.samePerson(panel[i], panel[j])) throw new AppError(`${panel[i].name} is on the panel twice`, 400);
@@ -226,6 +230,29 @@ function excoApprovalError(names) {
   return err;
 }
 
+// Interviews are booked once the DHRA has approved the vacancy's interview
+// panel (15 Dec 2026: EXCO's decision on the shortlist, then the panel, then
+// the bookings), so every invitation goes out with the panel that will sit.
+// A vacancy with interviews booked before this rule and no panel keeps
+// booking as before.
+async function panelBookingError(vacancyId) {
+  // Cut-off stages come first (15 Dec 2026): every one decided by EXCO.
+  const pendingStage = await prisma.selectionStage.findFirst({ where: { vacancyId, status: { not: 'Decided' } }, orderBy: { position: 'asc' }, select: { name: true } });
+  if (pendingStage) {
+    const err = new AppError(`Interviews are booked once every cut-off stage has EXCO’s decision - the ${pendingStage.name} is still open`, 409);
+    err.code = 'STAGES_NOT_DECIDED';
+    return err;
+  }
+  const panel = await prisma.interviewPanel.findUnique({ where: { vacancyId }, select: { nominationStatus: true } });
+  if (panel?.nominationStatus === 'Approved') return null;
+  if (!panel && await prisma.interviewRound.count({ where: { application: { vacancyId } } })) return null;
+  const err = new AppError(panel
+    ? 'Interviews are booked once the DHRA has approved the interview panel - submit it to the DHRA and wait for the approval'
+    : 'Set up the interview panel and have the DHRA approve it before booking interviews', 409);
+  err.code = 'PANEL_NOT_APPROVED';
+  return err;
+}
+
 // The vacancy's hiring manager hears that interviews are booked, and when.
 async function notifyHiringManager(vacancyId, rounds) {
   const dates = rounds.map((r) => r.scheduledDate).filter(Boolean).map((d) => new Date(d)).sort((a, b) => a - b);
@@ -254,6 +281,8 @@ async function schedule(req, res) {
     const err = excoApprovalError([application.candidate?.fullName || 'this candidate']);
     return res.status(409).json({ error: err.message, code: err.code });
   }
+  const panelError = await panelBookingError(application.vacancyId);
+  if (panelError) return res.status(409).json({ error: panelError.message, code: panelError.code });
 
   const logistics = parseLogistics(req.body);
   const panel = parsePanel(req.body.panelMembers);
@@ -317,6 +346,8 @@ async function buildSession(req) {
   }
   const unapproved = apps.filter((a) => needsExcoApproval(a, a._count?.interviewRounds ?? 0));
   if (unapproved.length) throw excoApprovalError(unapproved.map((a) => a.candidate.fullName));
+  const panelError = await panelBookingError(vacancyId);
+  if (panelError) throw panelError;
 
   const logistics = parseLogistics({ ...req.body, scheduledDate: undefined });
   delete logistics.scheduledDate;
@@ -431,7 +462,7 @@ async function schedulingContext(req, res) {
 
   const previousPanelists = [];
   for (const p of usedPanelists) {
-    if (!previousPanelists.some((q) => scheduling.samePerson(p, q))) previousPanelists.push({ ...p, isChair: false });
+    if (!previousPanelists.some((q) => scheduling.samePerson(p, q))) previousPanelists.push({ ...p, isChair: false, isSecretary: false });
   }
   const latest = rounds.find((r) => r.status !== 'Cancelled') || null;
 
@@ -765,6 +796,7 @@ async function addPanelMember(req, res) {
   }
 
   if (panelist.isChair) await panelMemberModel.clearChair(round.id);
+  if (panelist.isSecretary) await panelMemberModel.clearSecretary(round.id);
   const panelMember = await panelMemberModel.create({ interviewRoundId: round.id, ...panelist });
   await audit(round.id, 'Panelist added', req.user.id, { name: panelMember.name, email: panelMember.email });
   if (req.body.notify !== false && panelMember.email) {
@@ -791,6 +823,11 @@ async function updatePanelMember(req, res) {
 
   const data = {};
   if ('isChair' in req.body) data.isChair = !!req.body.isChair;
+  if ('isSecretary' in req.body) data.isSecretary = !!req.body.isSecretary;
+  if (data.isChair) data.isSecretary = false;
+  else if (data.isSecretary && panelMember.isChair && !('isChair' in req.body)) {
+    return res.status(422).json({ error: 'The chair cannot also be the secretary - choose another panelist' });
+  }
   const identityFields = ['name', 'trade', 'email'].filter((k) => k in req.body);
   if (identityFields.length) {
     const cleaned = parsePanelist({ ...panelMember, ...req.body });
@@ -803,6 +840,7 @@ async function updatePanelMember(req, res) {
     await assertPanelNotApplicants(before?.application?.vacancy?.id, [{ ...panelMember, ...data }]);
   }
   if (data.isChair) await panelMemberModel.clearChair(panelMember.interviewRoundId);
+  if (data.isSecretary) await panelMemberModel.clearSecretary(panelMember.interviewRoundId);
   const updated = await panelMemberModel.update(panelMember.id, data);
   if ('email' in data && (data.email || '') !== (panelMember.email || '')) {
     const after = await interviewModel.findDetailed(panelMember.interviewRoundId);
@@ -881,6 +919,12 @@ async function recordResults(req, res) {
     if (!correcting && !req.file) throw new AppError('Attach the signed score sheet', 400);
 
     const application = await applicationModel.findById(round.applicationId, { offer: true, vacancy: true });
+    // Interviews the vacancy's interview panel scores in the system (8 Dec
+    // 2026) get their results when the panel closes - never from a paper sheet.
+    const panel = await prisma.interviewPanel.findUnique({ where: { vacancyId: application.vacancyId }, select: { status: true } });
+    if (round.panelId || (panel && panel.status !== 'Closed')) {
+      throw new AppError('This interview is scored by the interview panel in the system - its results are written when HR closes the panel', 409, 'SCORED_BY_PANEL');
+    }
     if (correcting) {
       // A rejection isn't undone or made by a correction: the candidate was
       // told. A verdict entered as "Reject" by mistake is put right by
@@ -890,7 +934,7 @@ async function recordResults(req, res) {
         throw new AppError('A result can\'t be corrected into a rejection - reject the application instead, which tells the candidate', 409);
       }
       if (round.recommendation === 'Reject' && application.status === 'Rejected') {
-        throw new AppError('This application was rejected on this verdict and the candidate has been told - reinstate the application first, then correct the verdict', 409);
+        throw new AppError('This application was rejected on this verdict - reinstate the application first, then correct the verdict', 409);
       }
       if (application.meritStatus || application.offer) {
         throw new AppError('This candidate is already on the merit list - take them off it (re-propose without them) before correcting their results', 409);
@@ -932,6 +976,8 @@ async function recordResults(req, res) {
           status: 'Rejected', rejectedAt: now, rejectedById: req.user.id,
           rejectionReason: 'Not recommended following the interview panel\'s assessment.',
           statusBeforeRejection: application.status,
+          // Told once the job is closed (heldRegretService).
+          regretHeldAt: now,
           rank: null, listStatus: null, ...CLEARED_MERIT, rankVersion: { increment: 1 }
         }
         : { status: 'Interviewed' };
@@ -945,10 +991,8 @@ async function recordResults(req, res) {
     // A corrected sheet replaces the old one, which nothing refers to now.
     if (req.file && round.scoreSheetUrl) await removeUploads(round.scoreSheetUrl);
 
-    if (decides && recommendation === 'Reject') {
-      await notifyCandidateSafely(application.candidateId, 'ApplicationRejected',
-        `We're sorry to let you know your application for "${application.vacancy?.title}" was not successful this time.`);
-    }
+    // A Reject is told once the job is closed - at once if it already is.
+    if (decides && recommendation === 'Reject') await heldRegrets.releaseIfConcluded(application.vacancyId, auditService.actorFrom(req));
 
     const before = { score: round.score, recommendation: round.recommendation, resultNotes: round.resultNotes, scoreSheetName: round.scoreSheetName };
     const after = { score, recommendation, resultNotes: notes, scoreSheetName: data.scoreSheetName ?? round.scoreSheetName };

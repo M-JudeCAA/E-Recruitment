@@ -58,7 +58,8 @@ export function deadlineInfo(deadline, now = new Date()) {
   const ms = new Date(deadline) - now;
   if (ms <= 0) return { label: 'Deadline passed', urgent: true, passed: true };
   const hours = Math.floor(ms / 3600000);
-  const days = Math.floor(hours / 24);
+  // To the nearest day: an offer issued just now with 14 days says 14, not 13.
+  const days = hours >= 24 ? Math.round(ms / 86400000) : 0;
   const label = days >= 1 ? `${days} day${days === 1 ? '' : 's'} left` : `${Math.max(hours, 1)} hour${hours === 1 ? '' : 's'} left`;
-  return { label, urgent: days < 3, passed: false };
+  return { label, urgent: hours < 72, passed: false };
 }

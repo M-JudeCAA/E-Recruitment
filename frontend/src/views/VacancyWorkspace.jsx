@@ -18,6 +18,7 @@ import VacancyInterviewsPanel from '../components/VacancyInterviewsPanel';
 import MeritListBoard from '../components/MeritListBoard';
 import VacancyActions from '../components/workspace/VacancyActions';
 import { AdvertEvidencePanel } from '../components/workspace/AdvertEvidence';
+import HeldRegrets from '../components/workspace/HeldRegrets';
 import ApplicantsTable from '../components/workspace/ApplicantsTable';
 import ShareJobButton from '../components/workspace/ShareJobButton';
 import { PageTop, Meta, Panel, KeyValues, Pill, SidePanel, formatDay, rankOf, ROLE_RANK, currentStaffId } from '../components/workspace/ui';
@@ -57,9 +58,13 @@ function canTakeStep(role, staffRole, upTo) {
 
 const ACTION_LABELS = {
   resubmitVacancy: 'Edit and resubmit', approveCommittee: 'Review committee', reviseCommittee: 'Change the committee',
-  committeeSetup: 'Set up the committee', openRating: 'Open rating', proposeShortlist: 'Propose shortlist',
-  approveShortlist: 'Review the shortlist', beginReview: 'Begin review', attachExco: 'Attach EXCO approval',
+  committeeSetup: 'Set up the committee', committeeSheet: 'Open the assessment sheet', openRating: 'Open rating', proposeShortlist: 'Propose shortlist',
+  sendShortlist: 'Send to the DHRA', noneToShortlist: 'Close or readvertise', panelSetup: 'Set up the interview panel',
+  revisePanel: 'Change the interview panel', approvePanel: 'Open the interview panel', noAppointable: 'Close or readvertise',
+  approveShortlist: 'Review the shortlist', beginReview: 'Begin review', attachExco: 'Record EXCO\'s decision',
   scheduleInterviews: 'Schedule interviews', recordResults: 'Record results', proposeMerit: 'Propose merit list',
+  closePanel: 'Open the interview panel', attachExcoReport: 'Record EXCO\'s decision',
+  stageInvite: 'Open the cut-off stage', stageResults: 'Record the stage results', stageExco: 'Record EXCO\'s decision',
   approveMerit: 'Review the merit list', draftOffer: 'Draft offer', reviseOffer: 'Revise offer',
   checkOffer: 'Check offers', approveOffer: 'Review offers', markHired: 'Mark as hired', noApplicants: 'Readvertise or close'
 };
@@ -138,6 +143,16 @@ export default function VacancyWorkspace() {
     if (key === 'overview') next.delete('tab'); else next.set('tab', key);
     setSearchParams(next, { replace: false });
   };
+  // The header's next-step button: opens the step's tab and brings it into
+  // view - also when that tab is already open, where switching to it alone
+  // did nothing visible. Scheduling opens the scheduler itself.
+  const tabsRef = useRef(null);
+  const [scheduleRequest, setScheduleRequest] = useState(0);
+  const goToStep = (step) => {
+    if (step.kind === 'scheduleInterviews') setScheduleRequest((n) => n + 1);
+    if (step.tab !== tab) setTab(step.tab);
+    requestAnimationFrame(() => tabsRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }));
+  };
 
   const [vacancy, setVacancy] = useState(null);
   const [progress, setProgress] = useState(null);
@@ -213,6 +228,8 @@ export default function VacancyWorkspace() {
   const isApprover = rankOf(staff?.role) >= ROLE_RANK.Principal_HR_Officer;
   const unpublished = v && ['PendingApproval', 'Returned', 'Rejected'].includes(v.status);
   const deadlinePassed = v?.deadline && new Date(v.deadline) < new Date();
+  // Closed or rejected: the hiring manager is shown, not changed (re-opening a closed vacancy unlocks it).
+  const hiringManagerLocked = v && ['Closed', 'Rejected'].includes(v.status);
   const openApp = apps.find((a) => a.id === openAppId);
   const canBeginReview = rankOf(staff?.role) >= ROLE_RANK.Senior_HR_Officer && apps.some((a) => a.status === 'Submitted') && !unpublished;
 
@@ -227,7 +244,7 @@ export default function VacancyWorkspace() {
       }}>Approve</Button>
     );
   } else if (next && canTakeStep(next.role, staff?.role, next.upTo) && !next.excludeStaffIds?.includes(currentStaffId()) && next.kind !== 'approveVacancy') {
-    primary = <Button onClick={() => (next.kind === 'beginReview' ? beginReview() : setTab(next.tab))} loading={beginning}>{ACTION_LABELS[next.kind] || 'Open'}</Button>;
+    primary = <Button onClick={() => (next.kind === 'beginReview' ? beginReview() : goToStep(next))} loading={beginning}>{ACTION_LABELS[next.kind] || 'Open'}</Button>;
   }
 
   const body = !v ? null : {
@@ -253,10 +270,17 @@ export default function VacancyWorkspace() {
         <div className="ws-stack">
           <RequisitionPanel vacancy={v} staffRole={staff?.role} onChanged={changed} />
           <AdvertEvidencePanel vacancy={v} staffRole={staff?.role} onChanged={changed} />
-          <Panel title="Hiring manager" note="Emailed at each step: advertised, shortlist, interviews, merit list, offers.">
-            <HiringManagerPicker
-              value={v.hiringManagerEmail ? { name: v.hiringManagerName, email: v.hiringManagerEmail, jobTitle: v.hiringManagerJobTitle } : null}
-              onChange={saveHiringManager} />
+          <HeldRegrets vacancy={v} staffRole={staff?.role} onChanged={changed} />
+          <Panel title="Hiring manager" note={hiringManagerLocked
+            ? (v.status === 'Closed' ? 'The vacancy is closed. Re-open it to change the hiring manager.' : 'The vacancy was rejected and can no longer be changed.')
+            : 'Emailed at each step: advertised, shortlist, interviews, merit list, offers.'}>
+            {hiringManagerLocked && !v.hiringManagerEmail ? (
+              <p className="ws-note" style={{ margin: 0 }}>No hiring manager was named.</p>
+            ) : (
+              <HiringManagerPicker
+                value={v.hiringManagerEmail ? { name: v.hiringManagerName, email: v.hiringManagerEmail, jobTitle: v.hiringManagerJobTitle } : null}
+                onChange={saveHiringManager} disabled={hiringManagerLocked} />
+            )}
             <Alert type="error" message={hmError} />
           </Panel>
           <HeadcountPanel vacancy={v} />
@@ -277,13 +301,13 @@ export default function VacancyWorkspace() {
         {v.reviewStartedAt && (
           <ShortlistCommittee vacancy={v} staffRole={staff?.role} reloadKey={reloadKey} onChanged={() => changed()} onManagedChange={setCommitteeManaged} />
         )}
-        <Panel title="Interview shortlist" note="Who is interviewed, in what order. A Principal HR Officer approves it, then EXCO." padded>
+        <Panel title="Interview shortlist" note="Who is interviewed. A Principal HR Officer approves it, then EXCO." padded>
           <ShortlistPipelineBoard vacancy={v} applications={apps} staffRole={staff?.role} onUpdated={() => changed()} onGoToStage={(s) => setTab(s === 'shortlist' ? 'committee' : s)} committeeManaged={committeeManaged} />
         </Panel>
       </>
     )),
     interviews: () => (unpublished ? <div className="ws-panel ws-empty">Interviews are booked after EXCO approves the interview shortlist.</div> : (
-      <VacancyInterviewsPanel vacancy={v} applications={apps} staffRole={staff?.role} onUpdated={() => changed()} onGoToMeritList={() => setTab('merit')} />
+      <VacancyInterviewsPanel vacancy={v} applications={apps} staffRole={staff?.role} onUpdated={() => changed()} onGoToMeritList={() => setTab('merit')} scheduleRequest={scheduleRequest} onScheduleRequestHandled={() => setScheduleRequest(0)} />
     )),
     merit: () => (unpublished ? <div className="ws-panel ws-empty">The merit list is drawn up once interview results are recorded.</div> : (
       <MeritListBoard vacancy={v} staffRole={staff?.role} reloadKey={reloadKey} onChanged={() => changed()} />
@@ -345,7 +369,7 @@ export default function VacancyWorkspace() {
               </div>
             ) : null}
 
-            <div className="ws-tabs" role="tablist">
+            <div className="ws-tabs" role="tablist" ref={tabsRef}>
               {TABS.map(([key, label]) => (
                 <button key={key} type="button" role="tab" aria-selected={tab === key} className={`ws-tab${tab === key ? ' on' : ''}`} onClick={() => setTab(key)}>
                   {label}{key === 'applicants' && <span className="n">{apps.length}</span>}
