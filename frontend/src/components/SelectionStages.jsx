@@ -14,6 +14,7 @@ import { useConfirm } from './ConfirmDialog';
 import { useReportError } from './ErrorDialog';
 import { inputStyle, sectionLabel, hintText, chipStyle } from './interviews/formStyles';
 import { ReportButton } from './ReportViewer';
+import SeatHandovers from './SeatHandovers';
 import { showDateTime } from '../utils/dates';
 import { KIND_LABELS, RECORDER_LABELS, STATUS_LABELS, stageProblem, readMark, resultText } from '../utils/selectionStages';
 
@@ -163,7 +164,7 @@ function ResultEntry({ stage, row, onSave, busy }) {
   );
 }
 
-function StageCard({ stage, data, rank, run, base, previousOpen }) {
+function StageCard({ stage, data, rank, run, base, previousOpen, staffRole, reload }) {
   const confirm = useConfirm();
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -223,7 +224,7 @@ function StageCard({ stage, data, rank, run, base, previousOpen }) {
           {stage.assessors.length === 0 && <p style={hintText}>No assessors yet - add at least one before inviting the candidates.</p>}
           {stage.assessors.map((a) => (
             <div key={a.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 14, padding: '4px 0', flexWrap: 'wrap' }}>
-              <span>{a.name} <span style={hintText}>{a.email}{stage.status !== 'Setup' && ` · ${a.submitted} submitted`}</span></span>
+              <span>{a.name} <span style={hintText}>{a.email}{a.tookOverFrom && ` · took over from ${a.tookOverFrom}`}{stage.status !== 'Setup' && ` · ${a.submitted} submitted`}</span></span>
               {canEdit && ['Setup', 'Recording'].includes(stage.status) && (
                 <span style={{ display: 'flex', gap: 4 }}>
                   {stage.status === 'Recording' && <Button variant="ghost" style={{ padding: '2px 8px' }} onClick={() => reissue(a)}><Link2 size={13} /> New link</Button>}
@@ -233,6 +234,8 @@ function StageCard({ stage, data, rank, run, base, previousOpen }) {
               )}
             </div>
           ))}
+          <SeatHandovers kind="Stage" noun="assessor" seats={stage.assessors} former={stage.formerAssessors} handovers={stage.handovers}
+            staffRole={staffRole} internalDomains={data.internalDomains} open={stage.status === 'Recording'} onChanged={reload} />
           {canEdit && ['Setup', 'Recording'].includes(stage.status) && (
             <AssessorForm busy={busy} onAdd={(body) => act(() => staffClient.post(`${url}/assessors`, body), `${body.name} added.`)} />
           )}
@@ -356,7 +359,7 @@ export default function SelectionStages({ vacancy, staffRole, onChanged }) {
         }} />
       )}
       {stages.map((s, i) => (
-        <StageCard key={s.id} stage={s} data={data} rank={rank} run={run} base={base}
+        <StageCard key={s.id} stage={s} data={data} rank={rank} run={run} base={base} staffRole={staffRole} reload={() => { load(); onChanged?.(); }}
           previousOpen={stages.slice(0, i).some((p) => p.status !== 'Decided')} />
       ))}
     </Card>

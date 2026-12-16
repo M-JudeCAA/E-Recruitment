@@ -25,6 +25,7 @@ const shortlistPanelRoutes = require('./routes/shortlistPanel');
 const interviewPanelRoutes = require('./routes/interviewPanels');
 const interviewPanelistRoutes = require('./routes/interviewPanelist');
 const selectionStageRoutes = require('./routes/selectionStages');
+const seatHandoverRoutes = require('./routes/seatHandovers');
 const stagePanelRoutes = require('./routes/stagePanel');
 const departmentRoutes = require('./routes/departments');
 const positionRoutes = require('./routes/positions');
@@ -134,6 +135,8 @@ app.use('/api/interview-panels', interviewPanelRoutes);
 // Public - an interview panelist's private link.
 app.use('/api/interview-panel', interviewPanelistRoutes);
 app.use('/api/selection-stages', selectionStageRoutes);
+// Handing over a place on a committee, interview panel or a stage's assessors.
+app.use('/api/seat-handovers', seatHandoverRoutes);
 // Public - a cut-off stage assessor's private link.
 app.use('/api/stage-panel', stagePanelRoutes);
 app.use('/api/departments', departmentRoutes);

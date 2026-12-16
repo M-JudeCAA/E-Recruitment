@@ -372,7 +372,7 @@ async function loadFacts(vacancyIds, now = new Date()) {
     prisma.selectionStage.findMany({
       where: { vacancyId: { in: vacancyIds } },
       orderBy: { position: 'asc' },
-      select: { id: true, vacancyId: true, name: true, position: true, status: true, recordedBy: true, _count: { select: { assessors: true } } }
+      select: { id: true, vacancyId: true, name: true, position: true, status: true, recordedBy: true, _count: { select: { assessors: { where: { replacedAt: null } } } } }
     })
   ]);
   for (const s of stages || []) {

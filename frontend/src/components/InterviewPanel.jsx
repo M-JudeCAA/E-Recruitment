@@ -16,6 +16,7 @@ import { inputStyle, sectionLabel, hintText, chipStyle } from './interviews/form
 import { ReportButton } from './ReportViewer';
 import SheetLock from './SheetLock';
 import SheetSection from './SheetSection';
+import SeatHandovers from './SeatHandovers';
 import {
   sheetTotal, overTotalAt, formatScore, finalScore, finalScoreLine, assessmentsProblem, TOTAL_MARKS, MAX_COMPETENCY_WEIGHT, MAX_ASSESSMENTS
 } from '../utils/interviewPanel';
@@ -134,6 +135,7 @@ function Panelists({ panel, editable, canManage, busy, onAdd, onRemove, onChair,
             {p.isSecretary && <span style={{ ...hintText, color: 'var(--color-primary)' }}><PenLine size={12} /> secretary</span>}
             <span style={{ display: 'block', ...hintText }}>{[p.title, p.email].filter(Boolean).join(' · ')}</span>
             {p.externalReason && <span style={{ display: 'block', ...hintText }}><strong>From outside UCAA:</strong> {p.externalReason}</span>}
+            {p.tookOverFrom && <span style={{ display: 'block', ...hintText }}>Took over from {p.tookOverFrom}</span>}
           </span>
           {panel.status !== 'Setup' && (!p.isSecretary || p.scored > 0) && <span style={hintText}>{p.scored} scored</span>}
           {canManage && panel.status !== 'Closed' && !p.isChair && (panel.status === 'Setup' || !p.isSecretary) && <button type="button" style={chipStyle(false)} onClick={() => onChair(p)} disabled={busy}><Crown size={12} /> Make chair</button>}
@@ -481,6 +483,9 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged, onPanel 
         onAdd={addPanelist} onRemove={removePanelist} onReissue={reissue}
         onChair={(p) => run(() => staffClient.patch(`${base}/panelists/${p.id}`, { isChair: true }), `${p.name} now chairs the panel.`)}
         onSecretary={(p, on) => run(() => staffClient.patch(`${base}/panelists/${p.id}`, { isSecretary: on }), on ? `${p.name} is now the panel secretary.` : `${p.name} is no longer the secretary.`)} />
+      <SeatHandovers kind="Interview" noun="panelist" seats={panel.panelists} former={panel.formerPanelists} handovers={panel.handovers}
+        staffRole={staffRole} internalDomains={data.internalDomains} open={panel.nominationStatus === 'Approved' && panel.status !== 'Closed'}
+        onChanged={() => { load(); onChanged?.(); }} />
 
       {!setup && sheetSection}
 

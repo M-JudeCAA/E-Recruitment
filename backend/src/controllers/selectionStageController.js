@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const { splitSeats, seatHolders } = require('../utils/seats');
 const fs = require('fs');
 const prisma = require('../config/db');
 const signing = require('../services/reportSigningService');
@@ -46,6 +47,11 @@ const hrName = (req) => `${req.user.name || 'HR'} (HR)`;
 // Candidates still in the running for the stages: EXCO approved them for
 // interview and nobody has rejected them since.
 const poolWhere = (vacancyId) => ({ vacancyId, status: 'Shortlisted', excoApprovalId: { not: null } });
+
+// assessors: who holds a seat now; formerAssessors: who handed theirs over (utils/seats.js).
+const seatHandovers = require('../services/seatHandoverService');
+const { internalDomains } = require('../services/entraAuthService');
+const withSeats = (stage) => splitSeats(stage, 'assessors', 'formerAssessors');
 
 const STAGE_INCLUDE = {
   assessors: { orderBy: { id: 'asc' } },
@@ -116,13 +122,20 @@ function present(stage) {
   const { ranks } = rules.outcomes(stage, results);
   results.forEach((r) => { r.rank = ranks.get(r.applicationId) ?? null; });
   results.sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999) || a.candidateName.localeCompare(b.candidateName));
-  const { marks, ...rest } = stage;
+  const { marks, formerAssessors, ...rest } = stage;
+  // A substitute's count includes what the assessor before them in the seat submitted.
+  const holders = seatHolders(stage.assessors, formerAssessors || []);
   return {
     ...rest,
+    // Assessors who handed over their place (17 Dec 2026) - their submitted marks still count.
+    formerAssessors: seatHandovers.formerSeats(formerAssessors).map((a) => ({
+      ...a, submitted: marks.filter((m) => m.assessorId === a.id && m.submittedAt).length
+    })),
     ruleText: rules.ruleText(stage),
     assessors: stage.assessors.map((a) => ({
       id: a.id, name: a.name, email: a.email, verifiedAt: a.verifiedAt,
-      submitted: marks.filter((m) => m.assessorId === a.id && m.submittedAt).length
+      submitted: marks.filter((m) => (holders.get(m.assessorId) ?? m.assessorId) === a.id && m.submittedAt).length,
+      tookOverFrom: a.replacesId ? (formerAssessors || []).find((f) => f.id === a.replacesId)?.name ?? null : null
     })),
     results,
     passed: results.filter((r) => r.outcome === 'Pass').length
@@ -130,12 +143,12 @@ function present(stage) {
 }
 
 async function loadStages(vacancyId) {
-  return prisma.selectionStage.findMany({ where: { vacancyId }, orderBy: { position: 'asc' }, include: STAGE_INCLUDE });
+  return ((await prisma.selectionStage.findMany({ where: { vacancyId }, orderBy: { position: 'asc' }, include: STAGE_INCLUDE })) || []).map(withSeats);
 }
 
 async function loadStage(req, res, allowed) {
   const id = parseId(req.params.stageId);
-  const stage = id ? await prisma.selectionStage.findUnique({ where: { id }, include: STAGE_INCLUDE }) : null;
+  const stage = id ? withSeats(await prisma.selectionStage.findUnique({ where: { id }, include: STAGE_INCLUDE })) : null;
   if (!stage) { res.status(404).json({ error: 'Stage not found' }); return null; }
   if (allowed && !allowed.includes(stage.status)) {
     res.status(422).json({ error: `Not possible while the stage is ${{ Setup: 'being set up', Recording: 'recording results', Closed: 'closed', Decided: 'decided by EXCO' }[stage.status]}`, code: 'STAGE_STATUS' });
@@ -172,9 +185,12 @@ async function list(req, res) {
     interviewsBooked(vacancyId)
   ]);
   const history = await excoDecisions.history(vacancyId, 'Stage');
+  const handovers = await Promise.all(stages.map((s) => seatHandovers.forSource('Stage', s.id)));
   res.json({
-    stages: stages.map((s) => ({ ...present(s), excoDecisions: history.filter((d) => d.stageId === s.id) })),
+    stages: stages.map((s, i) => ({ ...present(s), excoDecisions: history.filter((d) => d.stageId === s.id), handovers: handovers[i] })),
     poolCount,
+    // UCAA's email domains - a substitute from elsewhere needs a reason (seat handovers).
+    internalDomains: internalDomains(),
     excoShortlistDecided: decided > 0,
     interviewsBooked: booked,
     canAdd: !booked && stages.length < rules.MAX_STAGES,
@@ -385,7 +401,7 @@ async function close(req, res) {
   const stage = await loadStage(req, res, ['Recording']);
   if (!stage) return;
   await attachPool(stage);
-  const fresh = await prisma.selectionStage.findUnique({ where: { id: stage.id }, include: STAGE_INCLUDE });
+  const fresh = withSeats(await prisma.selectionStage.findUnique({ where: { id: stage.id }, include: STAGE_INCLUDE }));
   const view = present(fresh);
   const missing = view.results.filter((r) => !r.absent && (stage.recordedBy === 'Panel' ? !r.done : !rules.hasResult(stage, r)));
   if (missing.length) {
@@ -419,7 +435,7 @@ async function close(req, res) {
     await signing.afterClose({
       kind: 'Stage', sourceId: stage.id, vacancyId: stage.vacancyId,
       make: () => documents.stageReport(stage.id),
-      people: new Map((stage.assessors || []).map((a) => [`stage:${a.id}`, a])),
+      people: new Map([...(stage.assessors || []), ...(stage.formerAssessors || [])].map((a) => [`stage:${a.id}`, a])),
       email: (a) => emailAssessor(a, stage, vacancy, { signReport: true })
     });
   }

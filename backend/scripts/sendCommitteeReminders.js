@@ -34,7 +34,8 @@ async function run(now = new Date()) {
   const today = localDay(now);
   const exercises = await prisma.shortlistExercise.findMany({
     where: { status: { in: ['Rating', 'Moderation'] }, OR: [{ accessExpiresAt: null }, { accessExpiresAt: { gt: now } }] },
-    include: { members: true, decisions: true }
+    // Only who holds a seat now - not a member who handed theirs over.
+    include: { members: { where: { replacedAt: null } }, decisions: true }
   }) || [];
   let sent = 0;
   for (const exercise of exercises) {

@@ -426,3 +426,76 @@ describe('UAT, 14 Dec 2026: the secretary prepares the score sheet, the chair op
     expect(prisma.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'Interview panel scoring opened by Chair Person (chair)' }) });
   });
 });
+
+describe('a place handed over (17 Dec 2026)', () => {
+  // Member Three handed over to Member Five after scoring Candidate 1.
+  const ALL = [
+    ...PANELISTS.filter((p) => p.id !== 3),
+    { ...PANELISTS[2], replacedAt: new Date('2026-12-17T08:00:00Z'), replacedById: 5 },
+    { id: 5, name: 'Member Five', email: 'five@caa.co.ug', isChair: false, isSecretary: false, token: 't5', replacesId: 3 }
+  ];
+  const asLink = (token) => {
+    const row = ALL.find((p) => p.token === token);
+    prisma.interviewPanelist.findUnique.mockResolvedValue({ ...row, panel: panel({ panelists: ALL }) });
+  };
+  beforeEach(() => {
+    prisma.interviewRound.findMany.mockResolvedValue([
+      round(1, [score(1, 50, 30), score(2, 40, 30), score(3, 45, 30)]),
+      round(2, [score(1, 50, 30), score(2, 40, 30)])
+    ]);
+  });
+
+  test('the link of who handed over is closed while scoring runs', async () => {
+    asLink('t3');
+    const res = mockRes();
+    await link.view({ params: { token: 't3' } }, res);
+    expect(res.status).toHaveBeenCalledWith(410);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'SEAT_HANDED_OVER' }));
+  });
+
+  test('marks submitted before the handover count in the seat - the candidate is fully scored', async () => {
+    asLink('t5');
+    const res = mockRes();
+    await link.view({ params: { token: 't5' } }, res);
+    const body = res.json.mock.calls[0][0];
+    expect(body.panelists.map((p) => p.name)).not.toContain('Member Three');
+    const [one, two] = body.candidates;
+    expect(one).toMatchObject({ state: 'submitted', panelDone: true, scored: 3, scorers: 3 });
+    expect(two).toMatchObject({ state: 'notStarted', panelDone: false });
+  });
+
+  test('the substitute sees the predecessor\'s total only once the whole panel has scored', async () => {
+    prisma.interviewRound.findMany.mockResolvedValue([
+      round(1, [score(1, 50, 30), score(2, 40, 30), score(3, 45, 30)]),
+      round(2, [score(3, 45, 25)])
+    ]);
+    asLink('t5');
+    const res = mockRes();
+    await link.view({ params: { token: 't5' } }, res);
+    const [one, two] = res.json.mock.calls[0][0].candidates;
+    expect(one).toMatchObject({ state: 'submitted', panelDone: true, myTotal: 75 });
+    expect(two).toMatchObject({ state: 'submitted', panelDone: false, myTotal: null });
+  });
+
+  test('the substitute can\'t score again what was submitted for the seat', async () => {
+    asLink('t5');
+    const res = mockRes();
+    await link.submit({ params: { token: 't5', roundId: '1' }, body: { marks: { a: 10, b: 10 } } }, res);
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'SEAT_ALREADY_SCORED' }));
+    expect(prisma.interviewScore.upsert).not.toHaveBeenCalled();
+  });
+
+  test('HR sees the panelist who handed over beside the panel, without their link', async () => {
+    prisma.vacancy.findUnique.mockResolvedValue(VACANCY);
+    prisma.interviewPanel.findUnique.mockResolvedValue(panel({ panelists: ALL }));
+    prisma.seatHandover.findMany.mockResolvedValue([]);
+    const res = mockRes();
+    await hr.get({ params, user: hro }, res);
+    const { panel: shown } = res.json.mock.calls[0][0];
+    expect(shown.panelists.map((p) => p.id)).toEqual([1, 2, 4, 5]);
+    expect(shown.formerPanelists).toEqual([expect.objectContaining({ id: 3, name: 'Member Three', replacedById: 5, scored: 1 })]);
+    expect(shown.formerPanelists[0].token).toBeUndefined();
+    expect(shown.handovers).toEqual([]);
+  });
+});
