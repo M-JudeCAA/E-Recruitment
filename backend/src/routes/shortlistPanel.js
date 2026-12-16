@@ -23,6 +23,10 @@ router.put('/:token/applicants/:applicationId/ratings', controller.saveRatings);
 router.post('/:token/applicants/:applicationId/conflict', controller.declareConflict);
 router.post('/:token/submit', controller.submit);
 router.put('/:token/decisions', controller.decide);
+// The joint review in two phases (16 Dec 2026): the chair ends the discussion (or reopens it), then rules; a ruling can be withdrawn.
+router.post('/:token/rulings/start', controller.endDiscussion);
+router.delete('/:token/rulings/start', controller.reopenDiscussion);
+router.post('/:token/decisions/withdraw', controller.withdrawRuling);
 // The chair or the secretary closes the exercise once every dispute is settled (UAT, 14 Dec 2026).
 router.post('/:token/close', controller.close);
 // Before rating (UAT, 14 Dec 2026): the secretary edits and locks the sheet, the chair opens rating and starts the joint review.

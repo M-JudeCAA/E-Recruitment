@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { ChevronLeft, ChevronRight, CheckCircle2, Circle, Crown, Gavel, Search, FileText, LogOut } from 'lucide-react';
+import { ChevronLeft, ChevronRight, CheckCircle2, Circle, Crown, Gavel, Search, FileText, LogOut, BellRing } from 'lucide-react';
 import client, { COMMITTEE_SIGN_IN_EVENT } from '../models/panelClient';
 import PageHeader from '../components/PageHeader';
 import Card from '../components/Card';
@@ -24,8 +24,11 @@ import SheetLock from '../components/SheetLock';
 // 70 points), desirable ones 0-5 (sharing 30) - blind to the rest of the
 // committee, and can change any rating until they submit. At moderation
 // (the joint review) every member sees everyone's scores and the disputed
-// items, may change their own vote on a disputed item with a reason, and the
-// chair rules on what is still split. Exercises closed before 3 Dec 2026
+// items. Since 16 Dec 2026 it runs in two phases: a discussion, in which any
+// member whose vote counts - the chair too - may change it with a reason and
+// nobody rules; then, once the chair ends it, the chair's rulings on what is
+// still split (a ruling can be withdrawn, which reopens the discussion). "What
+// needs you" at the top and amber tab counts say what is waiting for them. Exercises closed before 3 Dec 2026
 // were scored Met / Partly met / Not met and 1-5. A large pool means
 // hundreds of applicants per member, so the list is searched, filtered and
 // paged; prev/next walk the list as it was filtered when the applicant was
@@ -163,7 +166,7 @@ function ReviseVote({ token, d, item, onChanged }) {
     try {
       await client.put(`/api/shortlist-panel/${token}/applicants/${d.applicationId}/revise`, { criterionId: item.criterionId, value, reason });
       setOpen(false); setReason(''); setValue(null);
-      await onChanged();
+      await onChanged('Your vote has been changed.');
     } catch (err) {
       setError(err.response?.data?.error || 'Could not change your vote');
     } finally {
@@ -173,7 +176,7 @@ function ReviseVote({ token, d, item, onChanged }) {
   if (!open) {
     return (
       <p style={{ fontSize: 13, margin: '6px 0' }}>
-        Your vote: <strong>{ESSENTIAL_LABELS[item.myVote] || 'none'}</strong>{' '}
+        Your own vote, as a member: <strong>{ESSENTIAL_LABELS[item.myVote] || 'none'}</strong>{' '}
         <Button variant="ghost" style={{ padding: '2px 10px', fontSize: 13 }} onClick={() => { setOpen(true); setValue(other); }}>Change my vote</Button>
       </p>
     );
@@ -196,39 +199,165 @@ function ReviseVote({ token, d, item, onChanged }) {
   );
 }
 
-function Disputes({ token, disputes, onChanged }) {
-  const [drafts, setDrafts] = useState({});
+// The joint review's phase (16 Dec 2026), at the top of "Disputed items":
+// step 1, the discussion - every member, the chair included, may change their
+// own vote and nobody rules; step 2, the chair's rulings on what is still
+// split, once the chair ends the discussion. The chair ends it (or reopens
+// it) here.
+function ReviewPhase({ token, review, onChanged }) {
+  const confirm = useConfirm();
   const [error, setError] = useState('');
-  const [saving, setSaving] = useState(null);
-  const key = (d, i) => `${d.applicationId}|${i.criterionId}`;
+  const [busy, setBusy] = useState(false);
+  if (!review) return null;
+  const act = async (work, ok) => {
+    setError(''); setBusy(true);
+    try { await work(); await onChanged(ok); } catch (err) { setError(err.response?.data?.error || 'That did not work'); } finally { setBusy(false); }
+  };
+  const end = async () => {
+    const n = review.stillSplit;
+    if (!(await confirm(
+      `${n ? `${n} item${n === 1 ? ' is' : 's are'} still split. ` : ''}Once the discussion ends, nobody - you included - can change their vote, and you rule on whatever is still split. Every member is emailed. You can reopen the discussion later if you need to.`,
+      { title: 'End the discussion', confirmLabel: 'End the discussion' }
+    ))) return;
+    act(() => client.post(`/api/shortlist-panel/${token}/rulings/start`), 'The discussion has ended. Rule on what is still split below.');
+  };
+  const reopen = async () => {
+    if (!(await confirm('Reopen the discussion? Members can change their votes again on the items still split; rulings already made stand. Every member is emailed.', { title: 'Reopen the discussion', confirmLabel: 'Reopen the discussion' }))) return;
+    act(() => client.delete(`/api/shortlist-panel/${token}/rulings/start`), 'The discussion is open again.');
+  };
+  const discussion = review.phase === 'discussion';
+  const step = (n, label, on) => (
+    <span style={{
+      display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 999, fontSize: 13, fontWeight: 600,
+      background: on ? 'var(--color-primary)' : 'var(--color-bg-subtle)', color: on ? '#fff' : 'var(--color-text-muted)'
+    }}>{n}. {label}</span>
+  );
+  return (
+    <Card style={{ marginBottom: 12, borderLeft: `4px solid ${discussion ? 'var(--color-primary)' : 'var(--color-warning)'}` }}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 8 }}>
+        {step(1, 'Discussion - votes can change', discussion)}
+        <ChevronRight size={14} color="var(--color-text-muted)" />
+        {step(2, 'Chair\'s rulings - votes closed', !discussion)}
+      </div>
+      <Alert type="error" message={error} />
+      {discussion ? (
+        <p style={{ margin: 0, fontSize: 14 }}>
+          <strong>The committee is discussing the items below.</strong> Any member whose vote counts - the chair too - can change it, giving a reason.
+          Nobody rules yet. {review.canEndDiscussion
+            ? 'When the discussion is done, end it here and rule on whatever is still split.'
+            : 'The chair ends the discussion and then rules on whatever is still split; after that votes can\'t change.'}
+        </p>
+      ) : (
+        <p style={{ margin: 0, fontSize: 14 }}>
+          <strong>The discussion has ended</strong>{review.rulingStartedBy ? ` (${review.rulingStartedBy}` : ''}{review.rulingStartedAt ? `, ${showDateTime(review.rulingStartedAt)})` : review.rulingStartedBy ? ')' : ''}.
+          Votes can no longer be changed. {review.canReopenDiscussion ? 'Rule on each item still split below, with the committee\'s reason.' : 'The chair is ruling on the items still split.'}
+        </p>
+      )}
+      {review.lastWithdrawal && (
+        <p style={{ ...muted, margin: '8px 0 0' }}>
+          Latest: {review.lastWithdrawal.by} withdrew a ruling{review.lastWithdrawal.at ? ` on ${showDateTime(review.lastWithdrawal.at)}` : ''} - &quot;{review.lastWithdrawal.reason}&quot;.
+        </p>
+      )}
+      {(review.canEndDiscussion || review.canReopenDiscussion) && (
+        <div style={{ marginTop: 10, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          {review.canEndDiscussion && <Button onClick={end} loading={busy}><Gavel size={14} /> End the discussion and rule{review.stillSplit ? ` (${review.stillSplit} still split)` : ''}</Button>}
+          {review.canReopenDiscussion && <Button variant="ghost" onClick={reopen} loading={busy}>Reopen the discussion</Button>}
+        </div>
+      )}
+    </Card>
+  );
+}
 
-  const rule = async (d, item) => {
-    const draft = drafts[key(d, item)] || {};
-    setError(''); setSaving(key(d, item));
+// The chair's ruling on one item still split - only once the discussion has
+// ended. Final for the committee unless the chair withdraws it.
+function RulingForm({ token, d, item, onChanged }) {
+  const [outcome, setOutcome] = useState(null);
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    setError(''); setSaving(true);
     try {
-      await client.put(`/api/shortlist-panel/${token}/decisions`, {
-        applicationId: d.applicationId, criterionId: item.criterionId, outcome: draft.outcome, reason: draft.reason
-      });
-      await onChanged();
+      await client.put(`/api/shortlist-panel/${token}/decisions`, { applicationId: d.applicationId, criterionId: item.criterionId, outcome, reason });
+      await onChanged('Ruling recorded.');
     } catch (err) {
       setError(err.response?.data?.error || 'Could not record the ruling');
     } finally {
-      setSaving(null);
+      setSaving(false);
     }
   };
+  return (
+    <div style={{ margin: '8px 0', padding: '10px 12px', border: '1px solid var(--color-warning)', borderRadius: 'var(--radius-sm)', background: 'var(--color-bg-subtle)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: 14, marginBottom: 6 }}>
+        <Gavel size={15} /> {d.role === 'acting' ? 'Your ruling, as acting chair' : 'Your ruling, as chair'}
+      </div>
+      <p style={{ ...muted, marginTop: 0 }}>This settles the item for the whole committee. It is kept on the record and in the shortlisting report.</p>
+      <Alert type="error" message={error} />
+      <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
+        {[['Met', 'Rule it met'], ['NotMet', 'Rule it not met']].map(([value, label]) => (
+          <button key={value} type="button" aria-pressed={outcome === value} style={choice(outcome === value)} onClick={() => setOutcome(value)}>{label}</button>
+        ))}
+      </div>
+      <TextArea label="The committee's reason" required value={reason} onChange={(e) => setReason(e.target.value)} />
+      <Button onClick={save} disabled={!outcome || reason.trim().length < 3} loading={saving}><Gavel size={14} /> Record ruling</Button>
+    </div>
+  );
+}
 
-  if (disputes.length === 0) return <Alert type="success" message="Nothing is in dispute - HR can close the exercise." />;
-  const canRuleAny = disputes.some((d) => d.canRule);
-  const canReviseAny = disputes.some((d) => d.items.some((i) => i.canRevise));
+// A recorded ruling, with "Withdraw ruling" for whoever made it (or rules on
+// that applicant): the ruling is kept on the record, the item is split again
+// and the discussion reopens for everyone.
+function RecordedRuling({ token, d, item, onChanged }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const withdraw = async () => {
+    setError(''); setSaving(true);
+    try {
+      await client.post(`/api/shortlist-panel/${token}/decisions/withdraw`, { applicationId: d.applicationId, criterionId: item.criterionId, reason });
+      await onChanged('Ruling withdrawn - the item is split again and the discussion is open.');
+    } catch (err) {
+      setError(err.response?.data?.error || 'Could not withdraw the ruling');
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div style={{ fontSize: 13, margin: '6px 0' }}>
+      <StatusBadge status={item.decision.outcome === 'Met' ? 'Passed' : 'NotQualified'} label={item.decision.outcome === 'Met' ? 'Ruled met' : 'Ruled not met'} />
+      {' '}{item.decision.reason} <span style={muted}>- {item.decision.by}{item.decision.at ? `, ${showDateTime(item.decision.at)}` : ''}</span>
+      {d.canRule && !open && (
+        <Button variant="ghost" style={{ padding: '2px 10px', fontSize: 13, marginLeft: 6 }} onClick={() => setOpen(true)}>Withdraw ruling</Button>
+      )}
+      {open && (
+        <div style={{ marginTop: 8, padding: '8px 10px', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)' }}>
+          <p style={{ ...muted, marginTop: 0 }}>Withdrawing keeps this ruling on the record, makes the item split again and reopens the discussion for everyone. Every member is emailed.</p>
+          <Alert type="error" message={error} />
+          <TextArea label="Why you are withdrawing it (kept on the record)" required value={reason} onChange={(e) => setReason(e.target.value)} />
+          <div style={{ display: 'flex', gap: 8 }}>
+            <Button variant="danger" onClick={withdraw} disabled={reason.trim().length < 10} loading={saving}>Withdraw ruling</Button>
+            <Button variant="ghost" onClick={() => setOpen(false)} disabled={saving}>Cancel</Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const itemState = (item) => (item.decision ? 'ruled' : item.agreed ? 'agreed' : 'split');
+const STATE_CHIP = {
+  split: { label: 'Still split', bg: 'var(--color-warning)', fg: '#fff' },
+  agreed: { label: 'Agreed at the review', bg: 'var(--color-bg-subtle)', fg: 'var(--color-text)' },
+  ruled: { label: 'Ruled', bg: 'var(--color-bg-subtle)', fg: 'var(--color-text)' }
+};
+
+function Disputes({ token, disputes, review, onChanged }) {
+  if (disputes.length === 0) return <Alert type="success" message="Nothing is in dispute - the exercise can be closed." />;
+  const phase = review?.phase || 'rulings';
   return (
     <>
-      <p style={muted}>
-        The committee didn't all agree on these essential criteria. Each member's vote is shown.
-        {canReviseAny && ' After discussing them you can change your own vote, giving your reason - every change is kept. An item is settled once every vote is the same.'}
-        {canRuleAny ? ' Record the committee\'s ruling on whatever is still split, with the reason - the ranking updates as you go.' : ' The chair rules on whatever is still split.'}
-        {' '}HR closes the exercise once nothing is left.
-      </p>
-      <Alert type="error" message={error} />
+      <ReviewPhase token={token} review={review} onChanged={onChanged} />
       {disputes.map((d) => (
         <Card key={d.applicationId}>
           <h3 style={{ marginTop: 0 }}>{d.candidateName}</h3>
@@ -239,49 +368,46 @@ function Disputes({ token, disputes, onChanged }) {
           )}
           {d.canRule && d.chairConflicted && <Alert type="info" message="The chair stood down from this applicant - HR has asked you to rule in their place." />}
           {d.items.map((item) => {
-            const draft = drafts[key(d, item)] || {};
             const criterion = { kind: 'Essential' };
-            const settled = item.decision || item.agreed;
+            const state = itemState(item);
+            const chip = STATE_CHIP[state];
             return (
               <div key={item.criterionId} style={{ borderTop: '1px solid var(--color-border)', paddingTop: 10, marginTop: 10 }}>
-                <strong>{item.label}</strong>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <strong style={{ flex: 1 }}>{item.label}</strong>
+                  <span style={{ fontSize: 12, fontWeight: 600, padding: '2px 8px', borderRadius: 999, background: chip.bg, color: chip.fg }}>{chip.label}</span>
+                </div>
                 <ul style={{ fontSize: 13, paddingLeft: 18 }}>
                   {item.ratings.map((r) => <li key={r.name}>{r.name}: {ratingLabel(criterion, r.value)}{r.comment ? ` - "${r.comment}"` : ''}</li>)}
                 </ul>
-                {(item.history || []).length > 0 && (
+                {((item.history || []).length > 0 || (item.withdrawn || []).length > 0) && (
                   <div style={{ ...muted, marginBottom: 6 }}>
-                    {item.history.map((h) => (
+                    {(item.history || []).map((h) => (
                       <div key={`${h.name}-${h.at}`}>
-                        {h.name} changed their vote: {ratingLabel(criterion, h.from)} to {ratingLabel(criterion, h.to)} - "{h.reason}" ({showDateTime(h.at)})
+                        {h.name} changed their vote: {ratingLabel(criterion, h.from)} to {ratingLabel(criterion, h.to)} - &quot;{h.reason}&quot; ({showDateTime(h.at)})
+                      </div>
+                    ))}
+                    {(item.withdrawn || []).map((w) => (
+                      <div key={`${w.withdrawnBy}-${w.withdrawnAt}`}>
+                        {w.by} ruled it {w.outcome === 'Met' ? 'met' : 'not met'} (&quot;{w.reason}&quot;); {w.withdrawnBy} withdrew that ruling - &quot;{w.withdrawnReason}&quot;{w.withdrawnAt ? ` (${showDateTime(w.withdrawnAt)})` : ''}
                       </div>
                     ))}
                   </div>
                 )}
-                {item.decision ? (
-                  <p style={{ fontSize: 13 }}>
-                    <StatusBadge status={item.decision.outcome === 'Met' ? 'Passed' : 'NotQualified'} label={item.decision.outcome === 'Met' ? 'Ruled met' : 'Ruled not met'} />
-                    {' '}{item.decision.reason} <span style={muted}>- {item.decision.by}</span>
-                  </p>
-                ) : item.agreed ? (
+                {state === 'ruled' && <RecordedRuling token={token} d={d} item={item} onChanged={onChanged} />}
+                {state === 'agreed' && (
                   <p style={{ fontSize: 13 }}>
                     <StatusBadge status={item.agreed === 'Met' ? 'Passed' : 'NotQualified'} label={item.agreed === 'Met' ? 'Agreed met at the review' : 'Agreed not met at the review'} />
                   </p>
-                ) : null}
-                {!settled && item.canRevise && <ReviseVote token={token} d={d} item={item} onChanged={onChanged} />}
-                {!settled && d.canRule && (
-                  <>
-                    <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
-                      {[['Met', 'Met'], ['NotMet', 'Not met']].map(([value, label]) => (
-                        <button key={value} type="button" aria-pressed={draft.outcome === value} style={choice(draft.outcome === value)}
-                          onClick={() => setDrafts({ ...drafts, [key(d, item)]: { ...draft, outcome: value } })}>{label}</button>
-                      ))}
-                    </div>
-                    <TextArea label="The committee's reason" required value={draft.reason || ''}
-                      onChange={(e) => setDrafts({ ...drafts, [key(d, item)]: { ...draft, reason: e.target.value } })} />
-                    <Button onClick={() => rule(d, item)} disabled={!draft.outcome || (draft.reason || '').trim().length < 3} loading={saving === key(d, item)}>
-                      <Gavel size={14} /> Record ruling
-                    </Button>
-                  </>
+                )}
+                {state === 'split' && phase === 'discussion' && item.canRevise && <ReviseVote token={token} d={d} item={item} onChanged={onChanged} />}
+                {state === 'split' && phase === 'discussion' && !item.canRevise && item.myVote == null && (
+                  <p style={muted}>Your vote doesn&apos;t count on this applicant, so there is nothing for you to change.</p>
+                )}
+                {state === 'split' && phase === 'rulings' && (
+                  d.canRule
+                    ? <RulingForm token={token} d={d} item={item} onChanged={onChanged} />
+                    : <p style={muted}>Votes are closed. Waiting for the {d.actingChair ? 'acting chair' : 'chair'}&apos;s ruling.</p>
                 )}
               </div>
             );
@@ -289,6 +415,37 @@ function Disputes({ token, disputes, onChanged }) {
         </Card>
       ))}
     </>
+  );
+}
+
+// "What needs you" (16 Dec 2026): what is waiting for this member, at the
+// top of their link - the same list their daily reminder email carries.
+// Each item opens the tab it is done on.
+function NeedsYou({ pending, onOpen }) {
+  if (!pending) return null;
+  if (pending.length === 0) {
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', marginBottom: 16, borderRadius: 'var(--radius-sm)', background: 'var(--color-bg-subtle)', fontSize: 14 }}>
+        <CheckCircle2 size={16} color="var(--color-accent)" /> Nothing is waiting for you right now. We&apos;ll email you if that changes.
+      </div>
+    );
+  }
+  return (
+    <div role="status" style={{ marginBottom: 16, padding: '12px 14px', borderRadius: 'var(--radius-sm)', border: '2px solid var(--color-warning)', background: 'var(--color-bg)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, marginBottom: 6 }}>
+        <BellRing size={17} color="var(--color-warning)" /> What needs you ({pending.length})
+      </div>
+      <ul style={{ margin: 0, paddingLeft: 0, listStyle: 'none' }}>
+        {pending.map((p) => (
+          <li key={p.key} style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', padding: '6px 0', borderTop: '1px solid var(--color-border)' }}>
+            <span style={{ flex: 1, minWidth: 220, fontSize: 14 }}>{p.text}</span>
+            <Button variant="secondary" style={{ padding: '4px 12px', fontSize: 13 }} onClick={() => onOpen(p.tab)}>
+              {p.tab === 'applicants' ? 'Go to my ratings' : p.tab === 'disputes' ? 'Go to disputed items' : 'Show me'} <ChevronRight size={14} />
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -536,6 +693,16 @@ export default function ShortlistPanelAccess() {
       setError(err.response?.data?.error || 'This link is not valid.');
     }), [token]);
   useEffect(() => { load(); }, [load]);
+  // Members have no live connection: while rating or the joint review is
+  // under way the page re-reads every minute, so what others do (a vote
+  // changed, the discussion ended, a ruling) shows up without a reload.
+  const live = ctx && ['Rating', 'Moderation'].includes(ctx.stage);
+  useEffect(() => {
+    if (!live) return undefined;
+    const t = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 60000);
+    return () => clearInterval(t);
+  }, [live, load]);
+  const reviewChanged = useCallback(async (text) => { if (text) setMessage(text); await load(); }, [load]);
   // Any call finding the sign-in over brings the code screen back.
   useEffect(() => {
     const back = (e) => { setCtx(null); setOpenId(null); setSignIn(e.detail); };
@@ -625,25 +792,43 @@ export default function ShortlistPanelAccess() {
         ].filter(Boolean).join(' ')} />
       )}
       {ctx.submittedAt && <Alert type="success" message="You have submitted your ratings. Thank you." />}
-      {ctx.progress && <CommitteeSteps token={token} ctx={ctx} onChanged={load} onClosed={setClosedMessage} />}
-      {ctx.stage === 'Moderation' && !ctx.isChair && (
-        <Alert type="info" message={(ctx.disputes || []).some((d) => d.canRule)
-          ? 'Rating has closed. HR has asked you to rule, in the chair\'s place, on an applicant the chair stood down from - see "Disputed items".'
-          : 'Rating has closed. At the joint review you may change your own vote on a disputed item, giving your reason, under "Disputed items" - the chair then rules on what is still split.'} />
-      )}
+      {ctx.progress && <div id="committee-steps"><CommitteeSteps token={token} ctx={ctx} onChanged={load} onClosed={setClosedMessage} /></div>}
+      <NeedsYou pending={ctx.pending} onOpen={(t) => { if (t) { setTab(t); setOpenId(null); } else document.getElementById('committee-steps')?.scrollIntoView({ behavior: 'smooth' }); }} />
 
-      <div role="tablist" style={{ display: 'flex', gap: 4, borderBottom: '1px solid var(--color-border)', marginBottom: 12 }}>
+      <div role="tablist" style={{ display: 'flex', gap: 4, borderBottom: '1px solid var(--color-border)', marginBottom: 12, flexWrap: 'wrap' }}>
         {[
           ...(ctx.rates === false ? [] : [['applicants', 'My ratings']]),
           ['advert', 'The advert'],
-          ...(ctx.disputes && ctx.stage === 'Moderation' ? [['disputes', `Disputed items (${ctx.disputes.filter((d) => d.items.some((i) => !i.decision && !i.agreed)).length})`]] : []),
+          ...(ctx.disputes && ctx.stage === 'Moderation' ? [['disputes', 'Disputed items']] : []),
           ...(ctx.stage === 'Moderation' && ctx.scoring !== 1 ? [['scores', 'Committee scores']] : [])
-        ].map(([k, label]) => (
-          <button key={k} role="tab" aria-selected={tab === k} type="button" onClick={() => setTab(k)} style={{
-            background: 'none', border: 'none', padding: '8px 12px', cursor: 'pointer', fontFamily: 'inherit', fontSize: 14, fontWeight: 600,
-            borderBottom: `2px solid ${tab === k ? 'var(--color-primary)' : 'transparent'}`, color: tab === k ? 'var(--color-primary-dark)' : 'var(--color-text-muted)'
-          }}>{k === 'disputes' && <Crown size={13} />}{k === 'advert' && <FileText size={13} />} {label}</button>
-        ))}
+        ].map(([k, label]) => {
+          // A tab with something waiting for this member is marked: an amber
+          // count; otherwise a plain count where it helps (items still split).
+          const waiting = (ctx.pending || []).filter((p) => p.tab === k).length > 0;
+          const n = k === 'applicants' ? (readOnly ? 0 : list.filter((a) => !a.complete && !a.conflict).length)
+            : k === 'disputes' ? (ctx.review?.stillSplit ?? (ctx.disputes || []).reduce((x, d) => x + d.items.filter((i) => !i.decision && !i.agreed).length, 0))
+              : 0;
+          return (
+            <button key={k} role="tab" aria-selected={tab === k} type="button" onClick={() => setTab(k)}
+              aria-label={waiting ? `${label} - needs you` : undefined}
+              style={{
+                display: 'inline-flex', alignItems: 'center', gap: 6,
+                background: waiting && tab !== k ? 'var(--color-bg-subtle)' : 'none', border: 'none', padding: '8px 12px', cursor: 'pointer', fontFamily: 'inherit', fontSize: 14, fontWeight: 600,
+                borderRadius: 'var(--radius-sm) var(--radius-sm) 0 0',
+                borderBottom: `2px solid ${tab === k ? 'var(--color-primary)' : waiting ? 'var(--color-warning)' : 'transparent'}`,
+                color: tab === k ? 'var(--color-primary-dark)' : waiting ? 'var(--color-text)' : 'var(--color-text-muted)'
+              }}>
+              {k === 'disputes' && <Crown size={13} />}{k === 'advert' && <FileText size={13} />} {label}
+              {n > 0 && (
+                <span style={{
+                  minWidth: 20, padding: '0 6px', borderRadius: 999, fontSize: 12, lineHeight: '20px', textAlign: 'center',
+                  background: waiting ? 'var(--color-warning)' : 'var(--color-bg-subtle)', color: waiting ? '#fff' : 'var(--color-text-muted)'
+                }}>{n}</span>
+              )}
+              {waiting && n === 0 && <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 999, background: 'var(--color-warning)' }} />}
+            </button>
+          );
+        })}
       </div>
 
       {tab === 'advert' ? (
@@ -651,7 +836,7 @@ export default function ShortlistPanelAccess() {
       ) : tab === 'scores' && ctx.stage === 'Moderation' ? (
         <CommitteeScores token={token} scoring={ctx.scoring} />
       ) : tab === 'disputes' && ctx.disputes && ctx.stage === 'Moderation' ? (
-        <Disputes token={token} disputes={ctx.disputes || []} onChanged={load} />
+        <Disputes token={token} disputes={ctx.disputes || []} review={ctx.review} onChanged={reviewChanged} />
       ) : ctx.rates === false ? (
         <p style={muted}>Open the advert, or - at the joint review - the disputed items and the committee&apos;s scores, from the tabs above.</p>
       ) : openId ? (

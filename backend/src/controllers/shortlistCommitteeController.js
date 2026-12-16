@@ -65,16 +65,33 @@ async function audit(vacancyId, action, performedById, payload) {
 
 // Sends a member their private link. Never throws - HR gets the link back
 // to pass on by hand if the email fails.
-async function emailMember(member, vacancy, exercise, kind, { candidateName } = {}) {
+async function emailMember(member, vacancy, exercise, kind, { candidateName, note, pending } = {}) {
   const role = member.isChair ? 'as chair of the shortlisting committee'
     : member.isSecretary ? 'as secretary of the shortlisting committee' : 'as a member of the shortlisting committee';
   const reviewEnds = exercise.moderationDeadline ? ` The joint review ends by ${escapeHtml(formatWhen(exercise.moderationDeadline))}.` : '';
+  const job = `<strong>${escapeHtml(vacancy.jobRef)} ${escapeHtml(vacancy.title)}</strong>`;
+  // The joint review runs in two phases (16 Dec 2026): a discussion, in which
+  // votes may change, then the chair's rulings on what is still split.
   const lead = kind === 'moderation'
-    ? `<p>Rating has closed. As chair, please use your link to settle the items the committee disagreed on.${reviewEnds}</p>`
+    ? `<p>Rating has closed for ${job}, and the committee's joint review is open. It runs in two steps:</p>
+<p><strong>1. Discussion.</strong> Every member, you included, can see everyone's ratings and change their own vote on a disputed item,
+giving a reason. Nobody rules yet.<br><strong>2. Your rulings.</strong> When the discussion is done, end it from your link - votes then
+can't change - and rule on whatever is still split, with the committee's reason.${reviewEnds}</p>`
     : kind === 'review'
-      ? `<p>Rating has closed for <strong>${escapeHtml(vacancy.jobRef)} ${escapeHtml(vacancy.title)}</strong>, and the committee's joint review is open.
+      ? `<p>Rating has closed for ${job}, and the committee's joint review is open.
 Your link now shows every member's ratings. Where the committee disagreed on an essential criterion you can change your own vote, giving
-your reason - every change is kept. The chair rules on whatever is still split.${reviewEnds}</p>`
+your reason - every change is kept - until the chair ends the discussion. The chair then rules on whatever is still split.${reviewEnds}</p>`
+    : kind === 'discussionEnded'
+      ? `<p>The chair has ended the committee's discussion for ${job}. Votes can no longer be changed; the chair is now ruling on
+${note || 'the items still split'}. Your link shows each ruling as it is made.</p>`
+    : kind === 'discussionReopened'
+      ? `<p>The committee's discussion for ${job} is open again${note ? `: ${escapeHtml(note)}` : ''}. You can change your own vote on any
+item still split, giving your reason, until the chair ends the discussion.</p>`
+    : kind === 'allSettled'
+      ? `<p>Every item the committee disagreed on for ${job} is now settled. The exercise can be closed - by you${member.isChair ? ', the secretary' : ' or the chair'} from the link, or by HR.</p>`
+    : kind === 'reminder'
+      ? `<p>A reminder about the shortlisting committee for ${job}. Waiting for you:</p>
+<ul>${(pending || []).map((p) => `<li>${escapeHtml(p)}</li>`).join('')}</ul>${reviewEnds ? `<p>${reviewEnds.trim()}</p>` : ''}`
     : kind === 'acting'
       ? `<p>The chair of the shortlisting committee for <strong>${escapeHtml(vacancy.jobRef)} ${escapeHtml(vacancy.title)}</strong> has a conflict
 of interest for <strong>${escapeHtml(candidateName || 'one applicant')}</strong>. HR has asked you to rule, in the chair's place, on the items the
@@ -984,5 +1001,5 @@ module.exports = {
   submitNomination, approveNomination, returnNomination, pendingNominations,
   get, create, update, addMember, updateMember, removeMember, reissueLink, openRating, addAssignment,
   lockSheet, setSheetLock, sheetChanges, sheetEditor, setupAccess, openRatingFor, startModerationFor,
-  startModeration, close, closeExercise, sendToDhra, setActingChair, computeRanking, PAST_SHORTLIST, linkFor
+  startModeration, close, closeExercise, sendToDhra, setActingChair, computeRanking, PAST_SHORTLIST, linkFor, emailMember
 };

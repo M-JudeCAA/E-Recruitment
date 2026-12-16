@@ -104,6 +104,37 @@ module.exports = {
     update: { ...data, decidedAt: new Date() }
   }),
 
+  // The joint review's phases (16 Dec 2026): the chair ends the discussion
+  // (conditional - only while it is open), or it is reopened.
+  startRulings: (exerciseId, byName) => prisma.shortlistExercise.updateMany({
+    where: { id: exerciseId, status: 'Moderation', rulingStartedAt: null },
+    data: { rulingStartedAt: new Date(), rulingStartedBy: byName }
+  }),
+  reopenDiscussion: (exerciseId) => prisma.shortlistExercise.updateMany({
+    where: { id: exerciseId, status: 'Moderation', NOT: { rulingStartedAt: null } },
+    data: { rulingStartedAt: null, rulingStartedBy: null }
+  }),
+  // A ruling withdrawn by whoever may rule on it: removed, kept in
+  // withdrawnRulings, and the discussion reopened - in one transaction.
+  // Returns false if the ruling was already gone.
+  withdrawDecision: (exercise, decision, withdrawal) => prisma.$transaction(async (tx) => {
+    const gone = await tx.shortlistDecision.deleteMany({ where: { id: decision.id } });
+    if (gone.count === 0) return false;
+    const before = Array.isArray(exercise.withdrawnRulings) ? exercise.withdrawnRulings : [];
+    await tx.shortlistExercise.update({
+      where: { id: exercise.id },
+      data: {
+        rulingStartedAt: null,
+        rulingStartedBy: null,
+        withdrawnRulings: [...before, {
+          applicationId: decision.applicationId, criterionId: decision.criterionId, outcome: decision.outcome, reason: decision.reason,
+          by: decision.decidedByName, decidedAt: decision.decidedAt, ...withdrawal
+        }]
+      }
+    });
+    return true;
+  }),
+
   // --- applications ---
   // The pool the committee assesses: screened applications still awaiting
   // a shortlisting decision.

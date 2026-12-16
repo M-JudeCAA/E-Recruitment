@@ -379,6 +379,9 @@ async function shortlistingReport(vacancyId) {
   const notes = [
     ...(changes || []).map((h) => `${e(h.memberName)} changed their rating of ${e(nameOf.get(h.assignment.applicationId) || 'an applicant')} on "${e(criterionLabel.get(h.criterionId) || h.criterionId)}" `
       + `from ${h.fromValue === 2 ? 'Met' : 'Not met'} to ${h.toValue === 2 ? 'Met' : 'Not met'}: ${e(h.reason)}`),
+    // Rulings withdrawn at the joint review (16 Dec 2026) stay on the record.
+    ...(Array.isArray(exercise.withdrawnRulings) ? exercise.withdrawnRulings : []).map((w) => `${e(w.by)} ruled "${e(criterionLabel.get(w.criterionId) || w.criterionId)}" `
+      + `${w.outcome === 'Met' ? 'met' : 'not met'} for ${e(nameOf.get(w.applicationId) || 'an applicant')} (${e(w.reason)}); ${e(w.withdrawnBy)} withdrew that ruling: ${e(w.withdrawnReason)}`),
     ...decisions.map((d) => `The chair (${e(d.decidedByName)}) ruled "${e(criterionLabel.get(d.criterionId) || d.criterionId)}" ${d.outcome === 'Met' ? 'met' : 'not met'} for `
       + `${e(nameOf.get(d.applicationId) || 'an applicant')}: ${e(d.reason)}`)
   ];
