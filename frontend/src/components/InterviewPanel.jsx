@@ -15,6 +15,7 @@ import { AddMemberForm } from './ShortlistCommittee';
 import { inputStyle, sectionLabel, hintText, chipStyle } from './interviews/formStyles';
 import { printFromApi } from '../utils/printDocument';
 import SheetLock from './SheetLock';
+import SheetSection from './SheetSection';
 import {
   sheetTotal, overTotalAt, formatScore, finalScore, finalScoreLine, assessmentsProblem, TOTAL_MARKS, MAX_COMPETENCY_WEIGHT, MAX_ASSESSMENTS
 } from '../utils/interviewPanel';
@@ -402,7 +403,7 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged, onPanel 
               </p>
             )}
           </div>
-          {canEdit && data.excoShortlistDecided && <Button onClick={() => run(() => staffClient.post(base), 'Interview panel set up - check the score sheet and add the panelists.')} loading={busy}><ClipboardList size={16} /> Set up interview panel</Button>}
+          {canEdit && data.excoShortlistDecided && <Button onClick={() => run(() => staffClient.post(base), 'Interview panel set up - add the panelists and submit the panel to the DHRA.')} loading={busy}><ClipboardList size={16} /> Set up interview panel</Button>}
         </div>
         <Alert type="error" message={error} />
       </Card>
@@ -444,6 +445,17 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged, onPanel 
       setBusy(false);
     }
   };
+  const sheetSection = (
+    <SheetSection noun="score sheet" who="panel" lockedAt={panel.sheetLockedAt} lockedBy={panel.sheetLockedBy} canTakeOver={canEdit && setup}>
+      <SheetEditor criteria={panel.criteria} assessments={panel.assessments} editable={canEdit && setup && !panel.sheetLockedAt} busy={busy}
+        onSave={(criteria, assessments) => run(() => staffClient.patch(base, { criteria, assessments }), 'Score sheet saved.')} />
+      {setup && (
+        <SheetLock lockedAt={panel.sheetLockedAt} lockedBy={panel.sheetLockedBy} noun="score sheet" busy={busy}
+          onLock={canEdit ? () => run(() => staffClient.post(`${base}/sheet/lock`), 'Score sheet locked.') : null}
+          onUnlock={canEdit ? () => run(() => staffClient.delete(`${base}/sheet/lock`), 'Score sheet unlocked - it can be changed again.') : null} />
+      )}
+    </SheetSection>
+  );
   const b = panel.blockers;
   const blockers = b ? [
     b.notScored.length && `Not scored yet: ${b.notScored.join(', ')} - or mark the interview as a no-show, or cancel it.`,
@@ -467,17 +479,14 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged, onPanel 
         <Alert type="warning" message={<>Couldn&apos;t email {links.map((l) => l.name).join(', ')}. Share {links.length === 1 ? 'this link' : 'these links'} another way:{links.map((l) => <span key={l.name} style={{ display: 'block', wordBreak: 'break-all' }}>{l.name}: {l.url}</span>)}</>} />
       )}
 
-      <SheetEditor criteria={panel.criteria} assessments={panel.assessments} editable={canEdit && setup && !panel.sheetLockedAt} busy={busy}
-        onSave={(criteria, assessments) => run(() => staffClient.patch(base, { criteria, assessments }), 'Score sheet saved.')} />
-      {setup && (
-        <SheetLock lockedAt={panel.sheetLockedAt} lockedBy={panel.sheetLockedBy} noun="score sheet" busy={busy}
-          onLock={canEdit ? () => run(() => staffClient.post(`${base}/sheet/lock`), 'Score sheet locked.') : null}
-          onUnlock={canEdit ? () => run(() => staffClient.delete(`${base}/sheet/lock`), 'Score sheet unlocked - it can be changed again.') : null} />
-      )}
+      {/* 16 Dec 2026: the panelists and the DHRA's approval first; the score
+          sheet is the panel's to prepare, folded below for HR to step in. */}
       <Panelists panel={panel} editable={editable} canManage={setup ? editable : canEdit} busy={busy} internalDomains={data.internalDomains}
         onAdd={addPanelist} onRemove={removePanelist} onReissue={reissue}
         onChair={(p) => run(() => staffClient.patch(`${base}/panelists/${p.id}`, { isChair: true }), `${p.name} now chairs the panel.`)}
         onSecretary={(p, on) => run(() => staffClient.patch(`${base}/panelists/${p.id}`, { isSecretary: on }), on ? `${p.name} is now the panel secretary.` : `${p.name} is no longer the secretary.`)} />
+
+      {!setup && sheetSection}
 
       {setup && (
         <>
@@ -493,6 +502,7 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged, onPanel 
               }
             }}
             onReturn={() => setReturning(true)} />
+          {sheetSection}
           {canEdit && panel.nominationStatus === 'Approved' && (
             <>
               <p style={{ ...hintText, marginTop: 0 }}>The chair opens scoring from their link once the score sheet is locked; you can open it here too.</p>
