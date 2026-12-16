@@ -8,7 +8,7 @@ import Button from '../components/Button';
 import Alert from '../components/Alert';
 import Skeleton from '../components/Skeleton';
 import { useConfirm } from '../components/ConfirmDialog';
-import { CodeSignIn, MicrosoftSignIn } from '../components/panel/PanelShared';
+import { CodeSignIn, MicrosoftSignIn, ReportSigning } from '../components/panel/PanelShared';
 import { readMark } from '../utils/selectionStages';
 import { showDateTime } from '../utils/dates';
 
@@ -122,6 +122,7 @@ export default function StagePanelAccess() {
   if (signIn) return <CodeSignIn apiBase={apiBase} title={title} info={signIn} onSignedIn={load} />;
   if (error && !ctx) return wrap(<><PageHeader title={title} /><Alert type="info" message={error} /></>);
   if (!ctx) return wrap(<><Skeleton width={260} height={22} style={{ marginBottom: 12 }} /><Skeleton width="100%" height={200} radius={6} /></>);
+  if (ctx.signingOnly) return wrap(<ReportSigning apiBase={apiBase} title={title} ctx={ctx} onSigned={setCtx} onSignOut={signOut} />);
 
   const { stage, vacancy, candidates } = ctx;
   const done = candidates.filter((c) => c.submitted || c.absent).length;

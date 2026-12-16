@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Filter, Plus, Trash2, PenLine, Send, Link2, Printer, Upload, Lock, UserPlus } from 'lucide-react';
+import { Filter, Plus, Trash2, PenLine, Send, Link2, Upload, Lock, UserPlus } from 'lucide-react';
 import staffClient from '../models/staffApiClient';
 import { useDashboardEvents } from '../models/dashboardSocket';
 import Card from './Card';
@@ -13,7 +13,7 @@ import ExcoDecisionForm, { ExcoDecisionHistory } from './ExcoDecisionForm';
 import { useConfirm } from './ConfirmDialog';
 import { useReportError } from './ErrorDialog';
 import { inputStyle, sectionLabel, hintText, chipStyle } from './interviews/formStyles';
-import { printFromApi } from '../utils/printDocument';
+import { ReportButton } from './ReportViewer';
 import { showDateTime } from '../utils/dates';
 import { KIND_LABELS, RECORDER_LABELS, STATUS_LABELS, stageProblem, readMark, resultText } from '../utils/selectionStages';
 
@@ -182,12 +182,7 @@ function StageCard({ stage, data, rank, run, base, previousOpen }) {
   };
   const closeStage = async () => {
     if (!(await confirm(`Close the ${stage.name}? The results can't be changed after this; the report goes to EXCO, and nobody is told anything until EXCO decides.`, { title: 'Close the stage', confirmLabel: 'Close stage' }))) return;
-    act(() => staffClient.post(`${url}/close`), `${stage.name} closed - print its report for EXCO.`);
-  };
-  const print = async () => {
-    setError('');
-    const problem = await printFromApi(staffClient, `/api/documents/stages/${stage.id}/report`);
-    if (problem) setError(problem);
+    act(() => staffClient.post(`${url}/close`), `${stage.name} closed - its report has gone to the assessors to sign; open it for EXCO.`);
   };
   const passed = stage.results.filter((r) => r.outcome === 'Pass').map((r) => ({ applicationId: r.applicationId, candidateName: r.candidateName }));
   const missing = stage.results.filter((r) => !r.absent && !r.done).length;
@@ -210,7 +205,7 @@ function StageCard({ stage, data, rank, run, base, previousOpen }) {
               <Button variant="ghost" style={{ padding: '4px 8px' }} onClick={remove}><Trash2 size={13} /> Remove</Button>
             </>
           )}
-          {['Closed', 'Decided'].includes(stage.status) && <Button variant="secondary" style={{ padding: '4px 10px' }} onClick={print}><Printer size={13} /> Print report for EXCO</Button>}
+          {['Closed', 'Decided'].includes(stage.status) && <ReportButton url={`/api/documents/stages/${stage.id}/report`} title={`${stage.name} report`}>Report for EXCO</ReportButton>}
         </div>
       </div>
       <Alert type="error" message={error} />
@@ -285,14 +280,14 @@ function StageCard({ stage, data, rank, run, base, previousOpen }) {
           )}
           {stage.status === 'Closed' && (
             <>
-              <p style={{ ...hintText, marginTop: 8 }}>{stage.passed} of {stage.results.length} go on by the rule. Print the report for EXCO; record EXCO&apos;s decision from its signed minute.</p>
+              <p style={{ ...hintText, marginTop: 8 }}>{stage.passed} of {stage.results.length} go on by the rule. Open the report for EXCO; record EXCO&apos;s decision with the final report and EXCO&apos;s minute.</p>
               {canRecord && (
                 <ExcoDecisionForm report="Stage" reportLabel={`${stage.name} report`} candidates={passed} nextSteps={['ReopenStage', 'EndRecruitment']} busy={busy}
                   onSubmit={(body) => act(() => staffClient.post(`${url}/exco-decision`, body), 'EXCO\'s decision recorded.')} />
               )}
             </>
           )}
-          <ExcoDecisionHistory decisions={stage.excoDecisions} />
+          <ExcoDecisionHistory decisions={stage.excoDecisions} canAttach={canRecord} onChanged={() => run(() => Promise.resolve(null))} />
         </div>
       )}
     </div>

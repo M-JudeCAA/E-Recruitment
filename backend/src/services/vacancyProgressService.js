@@ -92,7 +92,7 @@ function stageStep(stages) {
       ? step('stageResults', 'Senior_HR_Officer', `The assessors are recording the ${s.name} results. Close the stage once they are all in.`, `${s.name} results`, 'interviews', extra)
       : step('stageResults', 'HR_Officer', `Record the ${s.name} results from the signed result sheet, then close the stage.`, `${s.name} results`, 'interviews', extra);
   }
-  return step('stageExco', 'HR_Officer', `The ${s.name} has closed. Print its report for EXCO and record EXCO’s decision with the signed minute - only those EXCO approves go on.`,
+  return step('stageExco', 'HR_Officer', `The ${s.name} has closed. Open its report for EXCO and record EXCO’s decision with the final report and EXCO’s minute - only those EXCO approves go on.`,
     `EXCO decision on the ${s.name}`, 'interviews', { ...extra, ...EXCO_STEP });
 }
 
@@ -219,7 +219,7 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
           `${plural(resultsDue, 'interview')} held with no results recorded. Record them from the panel’s signed score sheet.`, 'record results', 'interviews');
       } else if (awaitingExco.length) {
         next = step('attachExco', 'HR_Officer',
-          `${plural(awaitingExco.length, 'candidate')} on the interview shortlist still need EXCO’s approval. Print the shortlist for EXCO and record EXCO’s decision with the signed minute.`,
+          `${plural(awaitingExco.length, 'candidate')} on the interview shortlist still need EXCO’s approval. Print the shortlist for EXCO and record EXCO’s decision with the final report and EXCO’s minute.`,
           'EXCO approval', 'interviews', EXCO_STEP);
       } else if (shortlisted.length) {
         next = stageStep(stages) || panelOrSchedule(panel, shortlisted, legacyBooking, '');
@@ -227,7 +227,7 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
         next = step('interviewsBooked', null, `${plural(scheduled, 'interview')} booked.`, 'interviews', 'interviews', { who: 'Interview panel' });
       } else if (panel && panel.status === 'Closed' && !panel.excoDocumentUrl) {
         next = step('attachExcoReport', 'HR_Officer',
-          'The interview panel has closed. Print the interview report, with its proposed merit list, for EXCO and record EXCO’s decision with the signed minute - that decision is the approved merit list.', 'EXCO decision on the report', 'interviews');
+          'The interview panel has closed. Open the interview report, with its proposed merit list, for EXCO and record EXCO’s decision with the final report and EXCO’s minute - that decision is the approved merit list.', 'EXCO decision on the report', 'interviews');
       } else if (panel && panel.excoDocumentUrl) {
         next = step('noAppointable', 'HR_Officer',
           'EXCO’s decision on the interview report leaves nobody to appoint. Close the vacancy, and readvertise it if the post is still needed.', 'close or readvertise', 'overview');

@@ -450,6 +450,17 @@ describe('close', () => {
   // Evidence of the advert already on file unless a test says otherwise.
   beforeEach(() => { inProgress(); prisma.vacancyAdvertEvidence.count.mockResolvedValue(1); });
 
+  test('is refused while an EXCO decision on the vacancy has no minute (17 Dec 2026)', async () => {
+    prisma.vacancy.findUnique.mockResolvedValue({ id: 1, status: 'Open' });
+    prisma.excoDecision.findMany.mockResolvedValue([{ id: 4, report: 'Interview', excoReference: null, documentUrl: null }]);
+    const res = mockRes();
+    await vacancyController.close({ params: { id: '1' }, body: { reason: 'Post filled' }, user: { id: 2 } }, res);
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'EXCO_MINUTE_MISSING', missing: [{ id: 4, report: 'Interview', label: "EXCO's decision on the interview report" }] }));
+    expect(prisma.vacancy.updateMany).not.toHaveBeenCalled();
+    prisma.excoDecision.findMany.mockResolvedValue([]);
+  });
+
   describe('evidence of the advert', () => {
     const evidence = [{ filename: 'advert-evidence-1.png', originalname: 'New Vision 12 May.png' }];
 

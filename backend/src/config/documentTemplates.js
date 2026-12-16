@@ -296,7 +296,8 @@ ${SIGNATURE}`
       { key: 'passed', label: 'Candidates who passed' },
       { key: 'nextStep', label: 'What those who pass go on to' },
       { key: 'resultsTable', label: 'The results (a table)', block: true },
-      { key: 'recommendations', label: 'Recommendations (a list)', block: true }
+      { key: 'recommendations', label: 'Recommendations (a list)', block: true },
+      { key: 'signatureTable', label: 'Signatures of the assessors (a table; empty when HR recorded the results)', block: true }
     ],
     body: `<p style="text-align: center"><strong>{{stageName}} RESULTS FOR THE POSITION OF {{jobTitle}} ({{jobRef}})</strong></p>
 <p><strong>1. Background</strong></p>
@@ -307,6 +308,7 @@ ${SIGNATURE}`
 {{resultsTable}}
 <p><strong>4. Recommendations</strong></p>
 {{recommendations}}
+{{signatureTable}}
 <p>Prepared by: ______________________________ &nbsp; Date: ______________</p>
 <p><strong>5. Management consideration and approval (EXCO)</strong></p>
 <p>Approved / Not approved &nbsp; EXCO minute: ______________________ &nbsp; Date: ______________</p>

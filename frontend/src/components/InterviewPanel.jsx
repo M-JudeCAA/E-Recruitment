@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ClipboardList, Crown, PenLine, Trash2, Plus, Send, Link2, ShieldCheck, Undo2, Lock, Printer, FileText } from 'lucide-react';
+import { ClipboardList, Crown, PenLine, Trash2, Plus, Send, Link2, ShieldCheck, Undo2, Lock, FileText } from 'lucide-react';
 import staffClient from '../models/staffApiClient';
 import { useDashboardEvents } from '../models/dashboardSocket';
 import Card from './Card';
@@ -13,7 +13,7 @@ import { useConfirm } from './ConfirmDialog';
 import { useReportError } from './ErrorDialog';
 import { AddMemberForm } from './ShortlistCommittee';
 import { inputStyle, sectionLabel, hintText, chipStyle } from './interviews/formStyles';
-import { printFromApi } from '../utils/printDocument';
+import { ReportButton } from './ReportViewer';
 import SheetLock from './SheetLock';
 import SheetSection from './SheetSection';
 import {
@@ -294,10 +294,6 @@ function ResultsTable({ panel, base, canRecord, onSaved, reportError }) {
 function ExcoReport({ panel, base, vacancyId, canRecord, onChanged, reportError }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const print = async () => {
-    const problem = await printFromApi(staffClient, `/api/documents/vacancies/${vacancyId}/interview-report`);
-    if (problem) setError(problem);
-  };
   // Who the panel passed, in its order - what EXCO may strike off or reorder.
   const passed = panel.rounds
     .filter((r) => r.recommendation === 'Shortlist' && r.applicationStatus === 'Interviewed')
@@ -320,7 +316,7 @@ function ExcoReport({ panel, base, vacancyId, canRecord, onChanged, reportError 
     <div style={{ marginTop: 16, paddingTop: 12, borderTop: '1px solid var(--color-border)' }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
         <strong>Oral interview report</strong>
-        <Button variant="secondary" onClick={print}><Printer size={14} /> Print the report</Button>
+        <ReportButton url={`/api/documents/vacancies/${vacancyId}/interview-report`} title="Oral interview report">Open the report</ReportButton>
       </div>
       <Alert type="error" message={error} />
       {panel.excoDocumentUrl ? (
@@ -333,11 +329,11 @@ function ExcoReport({ panel, base, vacancyId, canRecord, onChanged, reportError 
         </p>
       ) : canRecord ? (
         <>
-          <p style={{ ...hintText, fontSize: 13 }}>Print the report for the panel to sign and EXCO to decide on, then record EXCO&apos;s decision with the signed minute. The merit list waits for its approval.</p>
+          <p style={{ ...hintText, fontSize: 13 }}>The panel signs the report on their links once the panel closes. Send EXCO the final report (the Word copy, signed outside the system), then record EXCO&apos;s decision with that report and, when you have it, the EXCO minute. The merit list waits for its approval.</p>
           <ExcoDecisionForm report="Interview" candidates={passed} allowReorder nextSteps={['ReopenPanel', 'EndRecruitment']} onSubmit={record} busy={busy} />
         </>
       ) : <p style={hintText}>An HR officer records EXCO&apos;s decision on the report.</p>}
-      <ExcoDecisionHistory decisions={panel.excoDecisions} />
+      <ExcoDecisionHistory decisions={panel.excoDecisions} canAttach={canRecord} onChanged={onChanged} />
     </div>
   );
 }
@@ -432,7 +428,7 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged, onPanel 
     try {
       const res = await staffClient.post(`${base}/close`, { force });
       setData(res.data);
-      setMessage('The panel has closed and the results are on the interviews. Print the report for EXCO.');
+      setMessage('The panel has closed and the results are on the interviews. The report has gone to the panel to sign; open it for EXCO.');
       onChanged?.();
     } catch (err) {
       if (err.response?.data?.code === 'SCORES_NOT_SUBMITTED') {

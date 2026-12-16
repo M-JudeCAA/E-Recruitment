@@ -2,7 +2,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const prisma = require('../config/db');
 const { AppError } = require('../utils/errorResponse');
-const { fileUrl } = require('../middleware/upload');
+const { fileUrl, uploadSupportingDocument } = require('../middleware/upload');
 const closure = require('./vacancyClosureService');
 const audit = require('./auditService');
 const hiringManagers = require('./hiringManagerService');
@@ -12,7 +12,10 @@ const { notify } = require('./notificationService');
 const { notifyCandidate } = require('./candidateNotificationService');
 
 // EXCO's decisions on the reports (UAT, 8 Dec 2026). EXCO meets outside the
-// system; HR records each decision from the signed minute: Approved,
+// system; HR records each decision with two files (17 Dec 2026): the final
+// report HR sent to EXCO (required) and EXCO's minute (optional then, but
+// the vacancy can't close until every decision has one - addMinute,
+// missingMinutes). Approved,
 // ApprovedWithChanges (candidates struck off - and, on the interview report,
 // the order of appointment changed) or Rejected, with the reference, date,
 // EXCO's comments and the signed copy as evidence. Every decision is kept
@@ -85,11 +88,90 @@ function parse(report, body = {}) {
   };
 }
 
-async function evidence(file) {
-  if (!file) throw new AppError('Attach EXCO’s signed minute or the report as EXCO signed it', 400, 'DOCUMENT_REQUIRED');
-  if (!file.size) throw new AppError('The file is empty - scan the signed copy again', 422);
+// The upload fields of a decision: report (the final report HR sent to
+// EXCO; "document" is read as it, for older clients) and minute (EXCO's).
+// Whatever was uploaded is removed again if the request is refused.
+const uploads = [
+  uploadSupportingDocument.fields([{ name: 'report', maxCount: 1 }, { name: 'minute', maxCount: 1 }, { name: 'document', maxCount: 1 }]),
+  (req, res, next) => {
+    const files = req.files || {};
+    req.file = files.report?.[0] || files.document?.[0];
+    req.minuteFile = files.minute?.[0];
+    const all = Object.values(files).flat();
+    res.on('finish', () => {
+      if (res.statusCode >= 400) for (const f of all) fs.promises.unlink(f.path).catch(() => {});
+    });
+    next();
+  }
+];
+
+async function stored(file, fallbackName) {
+  if (!file.size) throw new AppError(`${fallbackName} is an empty file - scan it again`, 422);
   const hash = crypto.createHash('sha256').update(await fs.promises.readFile(file.path)).digest('hex');
-  return { documentUrl: fileUrl(file), documentName: String(file.originalname || 'EXCO decision').slice(0, 190), documentHash: hash };
+  return { url: fileUrl(file), name: String(file.originalname || fallbackName).slice(0, 190), hash };
+}
+
+/**
+ * The files of a decision being recorded: the final report (required) and
+ * EXCO's minute (optional - but ending the recruitment closes the vacancy,
+ * which needs it). Throws a 400/422 AppError.
+ */
+async function evidence(req, input = {}) {
+  if (!req.file) throw new AppError('Attach the final report HR sent to EXCO', 400, 'REPORT_REQUIRED');
+  if (!req.minuteFile && input.nextStep === 'EndRecruitment') {
+    throw new AppError('Ending the recruitment closes the vacancy - attach EXCO’s minute', 400, 'MINUTE_REQUIRED');
+  }
+  const report = await stored(req.file, 'The final report');
+  const minute = req.minuteFile ? await stored(req.minuteFile, 'EXCO’s minute') : null;
+  return {
+    reportUrl: report.url, reportName: report.name, reportHash: report.hash,
+    ...(minute ? { documentUrl: minute.url, documentName: minute.name, documentHash: minute.hash, minuteAddedAt: new Date(), minuteAddedById: req.user.id } : {})
+  };
+}
+
+const REPORT_LABEL = { Shortlisting: 'the shortlisting report', Interview: 'the interview report', Stage: 'a cut-off stage report' };
+// The report a decision was on, in words - a stage's by its name.
+async function reportLabels(rows) {
+  const ids = [...new Set(rows.map((r) => r.stageId).filter(Boolean))];
+  const stages = ids.length ? (await prisma.selectionStage.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) || []) : [];
+  return (r) => {
+    const stage = r.stageId && stages.find((s) => s.id === r.stageId);
+    return stage ? `the ${stage.name} report` : REPORT_LABEL[r.report] || 'a report';
+  };
+}
+
+/** The decisions on a vacancy still without EXCO's minute (oldest first). */
+async function missingMinutes(vacancyId) {
+  const rows = await prisma.excoDecision.findMany({ where: { vacancyId, documentUrl: null }, orderBy: { recordedAt: 'asc' } }) || [];
+  const labelOf = await reportLabels(rows);
+  return rows.map((r) => ({ id: r.id, report: r.report, label: `EXCO's decision on ${labelOf(r)}${r.excoReference ? ` (${r.excoReference})` : ''}` }));
+}
+
+/** Refuses a closure while any EXCO decision on the vacancy has no minute. */
+async function assertMinutes(vacancyId) {
+  const missing = await missingMinutes(vacancyId);
+  if (missing.length) {
+    throw Object.assign(new AppError(`Attach EXCO's minute first - missing for: ${missing.map((m) => m.label).join('; ')}`, 409, 'EXCO_MINUTE_MISSING'), { missing });
+  }
+}
+
+/** POST .../exco-decisions/:decisionId/minute - EXCO's minute, added later (once). */
+async function addMinute(req, vacancyId, decisionId) {
+  if (!req.minuteFile && !req.file) throw new AppError('Attach EXCO’s minute', 400, 'MINUTE_REQUIRED');
+  const decision = await prisma.excoDecision.findFirst({ where: { id: decisionId, vacancyId } });
+  if (!decision) throw new AppError('That EXCO decision is not on this vacancy', 404);
+  if (decision.documentUrl) throw new AppError('This decision already has EXCO’s minute', 409, 'MINUTE_ATTACHED');
+  const minute = await stored(req.minuteFile || req.file, 'EXCO’s minute');
+  const moved = await prisma.excoDecision.updateMany({
+    where: { id: decision.id, documentUrl: null },
+    data: { documentUrl: minute.url, documentName: minute.name, documentHash: minute.hash, minuteAddedAt: new Date(), minuteAddedById: req.user.id }
+  });
+  if (moved.count === 0) throw new AppError('This decision already has EXCO’s minute', 409, 'MINUTE_ATTACHED');
+  await audit.record({
+    entityType: 'Vacancy', entityId: vacancyId, action: `EXCO minute attached to the decision on ${(await reportLabels([decision]))(decision)}`, actor: audit.actorFrom(req),
+    after: { documentName: minute.name }, fields: ['documentName'], details: { excoDecisionId: decision.id }
+  });
+  return prisma.excoDecision.findUnique({ where: { id: decision.id } });
 }
 
 function record(client, data) {
@@ -123,6 +205,9 @@ async function excoOrder(vacancyId) {
  * advertised on file, as any closure does.
  */
 async function assertCanEnd(vacancy) {
+  // Ending the recruitment closes the vacancy: every earlier decision needs
+  // its minute too (the one being recorded brings its own).
+  await assertMinutes(vacancy.id);
   if (vacancy.status !== 'PendingApproval' && !(await advertEvidence.countByVacancy(vacancy.id))) {
     throw new AppError('Add the evidence that the vacancy was advertised (on the vacancy page) before ending the recruitment', 400, 'ADVERT_EVIDENCE_REQUIRED');
   }
@@ -161,5 +246,5 @@ async function announce(vacancy, report, decision, next) {
 }
 
 module.exports = {
-  OUTCOMES, NEXT_STEPS, CANDIDATE_REASON, MIN_REASON, thankYou, parse, evidence, record, history, excoOrder, assertCanEnd, endRecruitment, tellStruckOff, announce
+  OUTCOMES, NEXT_STEPS, CANDIDATE_REASON, MIN_REASON, thankYou, parse, uploads, evidence, missingMinutes, assertMinutes, addMinute, record, history, excoOrder, assertCanEnd, endRecruitment, tellStruckOff, announce
 };

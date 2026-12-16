@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Printer, FileText, Gavel } from 'lucide-react';
 import staffClient from '../models/staffApiClient';
 import { printFromApi } from '../utils/printDocument';
+import { ReportButton } from './ReportViewer';
 import Card from './Card';
 import Button from './Button';
 import Alert from './Alert';
@@ -39,9 +40,10 @@ export default function ExcoShortlistPanel({ vacancyId, staffRole, onChanged }) 
     return error ? <Alert type="error" message={error} /> : null;
   }
 
-  // EXCO receives the shortlisting report where a committee ran; else the one-page sheet.
+  // EXCO receives the shortlisting report where a committee ran (opened in
+  // the report viewer, signed copy and Word copy); else the one-page sheet.
   const print = async () => {
-    const problem = await printFromApi(staffClient, `/api/documents/vacancies/${vacancyId}/${data.hasCommitteeReport ? 'shortlisting-report' : 'exco-shortlist'}`);
+    const problem = await printFromApi(staffClient, `/api/documents/vacancies/${vacancyId}/exco-shortlist`);
     if (problem) setError(problem);
   };
 
@@ -82,7 +84,9 @@ export default function ExcoShortlistPanel({ vacancyId, staffRole, onChanged }) 
             </p>
           ) : <p style={{ ...hintText, fontSize: 13, margin: '4px 0 0' }}>Nobody is waiting for EXCO.</p>}
         </div>
-        {data.awaiting.length > 0 && <Button variant="secondary" onClick={print}><Printer size={14} /> Print for EXCO</Button>}
+        {data.awaiting.length > 0 && (data.hasCommitteeReport
+          ? <ReportButton url={`/api/documents/vacancies/${vacancyId}/shortlisting-report`} title="Shortlisting report">Shortlisting report for EXCO</ReportButton>
+          : <Button variant="secondary" onClick={print}><Printer size={14} /> Print for EXCO</Button>)}
       </div>
       <Alert type="error" message={error} />
       <Alert type="success" message={notice} />
@@ -111,7 +115,7 @@ export default function ExcoShortlistPanel({ vacancyId, staffRole, onChanged }) 
           ))}
         </div>
       )}
-      <ExcoDecisionHistory decisions={data.decisions} />
+      <ExcoDecisionHistory decisions={data.decisions} canAttach={canAttach} onChanged={() => { load(); onChanged?.(); }} />
     </Card>
   );
 }

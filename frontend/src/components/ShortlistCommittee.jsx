@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Users, Crown, Trash2, Plus, Send, Link2, ChevronDown, ChevronUp, Gavel, Lock, ListChecks, ShieldCheck, Undo2, PenLine, Printer } from 'lucide-react';
+import { Users, Crown, Trash2, Plus, Send, Link2, ChevronDown, ChevronUp, Gavel, Lock, ListChecks, ShieldCheck, Undo2, PenLine } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import staffClient from '../models/staffApiClient';
 import Card from './Card';
@@ -16,7 +16,7 @@ import ReasonDialog from './ReasonDialog';
 import InfoTip from './InfoTip';
 import SheetLock from './SheetLock';
 import SheetSection from './SheetSection';
-import { printFromApi } from '../utils/printDocument';
+import { ReportButton } from './ReportViewer';
 import { inputStyle, sectionLabel, hintText, chipStyle } from './interviews/formStyles';
 import { BAND_LABELS, CONSENSUS_LABELS, QUALIFIED_BANDS, STAGE_LABELS, PASS_MARK, ratingLabel, sheetPoints, formatPoints } from '../utils/shortlistCommittee';
 import { showDateTime } from '../utils/dates';
@@ -737,11 +737,8 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
           )}
           {stage === 'Closed' && (
             <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', margin: '4px 0 12px' }}>
-              <Button variant="secondary" onClick={async () => {
-                const problem = await printFromApi(staffClient, `/api/documents/vacancies/${vacancy.id}/shortlisting-report`);
-                if (problem) setError(problem);
-              }}><Printer size={14} /> Print the shortlisting report</Button>
-              <span style={hintText}>The committee, the criteria, each applicant's points and the recommendation - for the committee to sign. Its wording is on the Templates page.</span>
+              <ReportButton url={`/api/documents/vacancies/${vacancy.id}/shortlisting-report`} title="Shortlisting report">Open the shortlisting report</ReportButton>
+              <span style={hintText}>The committee, the criteria, each applicant's points and the recommendation. Members sign it on their links; the Word copy is unsigned, for signing outside the system. Its wording is on the Templates page.</span>
             </div>
           )}
           {stage === 'Closed' && (

@@ -87,12 +87,18 @@ const isRequisition = (filePath) => /^requisition-(?!signed-)/.test(path.basenam
 
 // { kind, html? } for one stored file (a path already checked to be inside
 // the upload folder).
+// A Word document (a Buffer) as clean HTML for the viewer - also the Word
+// copy of a report the system makes (documentController).
+async function htmlOfDocx(buffer) {
+  const { value } = await mammoth.convertToHtml({ buffer });
+  return sanitizeHtml(value, CLEAN);
+}
+
 async function previewOf(filePath) {
   const kind = kindOf(filePath);
   if (kind !== 'html') return { kind };
   try {
-    const { value } = await mammoth.convertToHtml({ buffer: await fs.promises.readFile(filePath) });
-    const html = sanitizeHtml(value, CLEAN);
+    const html = await htmlOfDocx(await fs.promises.readFile(filePath));
     return { kind, html: isRequisition(filePath) ? tabulateAdvertHeader(html) : html };
   } catch {
     // Not a readable Word document after all: offer the download instead.
@@ -100,4 +106,4 @@ async function previewOf(filePath) {
   }
 }
 
-module.exports = { previewOf, kindOf, tabulateAdvertHeader };
+module.exports = { previewOf, htmlOfDocx, kindOf, tabulateAdvertHeader };

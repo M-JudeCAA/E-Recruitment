@@ -1,4 +1,5 @@
 const express = require('express');
+const excoDecisions = require('../services/excoDecisionService');
 const controller = require('../controllers/interviewPanelController');
 const { authenticate, requireStaffRole } = require('../middleware/auth');
 const { guardVacancy, vacancyFrom } = require('../middleware/applicantConflict');
@@ -37,8 +38,8 @@ router.post('/vacancies/:vacancyId/open', ...write, vacancy, controller.openScor
 router.put('/vacancies/:vacancyId/rounds/:roundId/assessments/:assessmentId', ...record, vacancy, uploadSupportingDocument.single('sheet'), controller.recordAssessment);
 router.post('/vacancies/:vacancyId/close', ...write, vacancy, controller.close);
 // EXCO's decision on the interview report (approve, with changes, or reject).
-router.post('/vacancies/:vacancyId/exco-decision', ...record, vacancy, uploadSupportingDocument.single('document'), controller.decideExco);
+router.post('/vacancies/:vacancyId/exco-decision', ...record, vacancy, ...excoDecisions.uploads, controller.decideExco);
 // The earlier address - an approval.
-router.post('/vacancies/:vacancyId/exco-approval', ...record, vacancy, uploadSupportingDocument.single('document'), controller.decideExco);
+router.post('/vacancies/:vacancyId/exco-approval', ...record, vacancy, ...excoDecisions.uploads, controller.decideExco);
 
 module.exports = router;

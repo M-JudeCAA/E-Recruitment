@@ -159,7 +159,8 @@ async function recordInterviewResults(token, roundId, { score = 82, recommendati
 async function attachExcoApproval(token, vacancyId, { struckOff = [], excoReference = 'EXCO MIN 12/2026' } = {}) {
   return request(app).post(`/api/vacancies/${vacancyId}/exco-shortlist`).set('Authorization', `Bearer ${token}`)
     .field('excoReference', excoReference).field('struckOff', JSON.stringify(struckOff))
-    .attach('document', buildScannedPdf(1), { filename: 'Signed shortlist.pdf', contentType: 'application/pdf' });
+    .attach('report', buildScannedPdf(1), { filename: 'Final report.pdf', contentType: 'application/pdf' })
+    .attach('minute', buildScannedPdf(1), { filename: 'EXCO minute.pdf', contentType: 'application/pdf' });
 }
 
 // Since 15 Dec 2026 interviews are booked once the DHRA has approved the

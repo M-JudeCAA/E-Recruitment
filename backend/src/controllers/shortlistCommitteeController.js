@@ -1,5 +1,7 @@
 const crypto = require('crypto');
 const prisma = require('../config/db');
+const signing = require('../services/reportSigningService');
+const documents = require('../services/documentService');
 const model = require('../models/shortlistCommitteeModel');
 const vacancyModel = require('../models/vacancyModel');
 const committee = require('../services/shortlistCommitteeService');
@@ -72,7 +74,10 @@ async function emailMember(member, vacancy, exercise, kind, { candidateName, not
   const job = `<strong>${escapeHtml(vacancy.jobRef)} ${escapeHtml(vacancy.title)}</strong>`;
   // The joint review runs in two phases (16 Dec 2026): a discussion, in which
   // votes may change, then the chair's rulings on what is still split.
-  const lead = kind === 'moderation'
+  // The report to sign once the exercise has closed (17 Dec 2026).
+  const lead = kind === 'signReport' || kind === 'signReminder'
+    ? signing.signRequest('shortlisting committee', job, { reminder: kind === 'signReminder' })
+    : kind === 'moderation'
     ? `<p>Rating has closed for ${job}, and the committee's joint review is open. It runs in two steps:</p>
 <p><strong>1. Discussion.</strong> Every member, you included, can see everyone's ratings and change their own vote on a disputed item,
 giving a reason. Nobody rules yet.<br><strong>2. Your rulings.</strong> When the discussion is done, end it from your link - votes then
@@ -119,7 +124,7 @@ Your ratings stay private from the other members, and you can change them until 
     const info = await sendMail({
       from: 'public',
       to: member.email,
-      subject: `Shortlisting committee - ${vacancy.jobRef} ${vacancy.title}`,
+      subject: `${kind === 'signReport' || kind === 'signReminder' ? 'Shortlisting report to sign' : 'Shortlisting committee'} - ${vacancy.jobRef} ${vacancy.title}`,
       html: `<p>Dear ${escapeHtml(member.name)},</p>${lead}
 <p>Your private link (please don't share it): <a href="${linkFor(member)}">${linkFor(member)}</a></p>
 <p>UCAA Human Resources</p>`
@@ -812,6 +817,15 @@ async function closeExercise(req, exercise, { staffId = null, byName = null } = 
     message: `The shortlisting committee for ${approvalNotices.vacancyName(vacancy)} has closed: ${passed} of ${rows.length} applicant(s) passed. `
       + 'Review the result and send the shortlist to the DHRA to present to EXCO.'
   });
+  // The report is frozen and every member asked to sign it (17 Dec 2026).
+  if (vacancy) {
+    await signing.afterClose({
+      kind: 'Shortlisting', sourceId: exercise.id, vacancyId: exercise.vacancyId,
+      make: () => documents.shortlistingReport(exercise.vacancyId),
+      people: new Map((exercise.members || []).map((m) => [`committee:${m.id}`, m])),
+      email: (m) => emailMember(m, vacancy, exercise, 'signReport')
+    });
+  }
   broadcastDashboardEvent('ShortlistCommitteeUpdated', { vacancyId: exercise.vacancyId });
   return { status: 200 };
 }
@@ -902,7 +916,7 @@ async function sendToDhra(req, res) {
     vacancyId: vacancy.id,
     excludeIds: [req.user.id],
     message: `${req.user.name || 'HR'} sent the shortlisting report for ${approvalNotices.vacancyName(vacancy)} to you to present to EXCO: `
-      + `${ids.length} candidate(s) proposed for interview. HR records EXCO's decision with the signed minute.`
+      + `${ids.length} candidate(s) proposed for interview. HR records EXCO's decision with the final report and EXCO's minute.`
   });
   broadcastDashboardEvent('ApplicationUpdated', { vacancyId: vacancy.id });
   res.json({ sent: ids.length, applicationIds: ids });

@@ -1,6 +1,8 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const prisma = require('../config/db');
+const signing = require('../services/reportSigningService');
+const documents = require('../services/documentService');
 const rules = require('../services/selectionStageService');
 const auditService = require('../services/auditService');
 const verification = require('../services/committeeVerificationService');
@@ -68,9 +70,21 @@ function linkFor(assessor) {
 }
 
 /** Emails an assessor their private link. Never throws. */
-async function emailAssessor(assessor, stage, vacancy, { reopenReason } = {}) {
+async function emailAssessor(assessor, stage, vacancy, { reopenReason, signReport, signReminder } = {}) {
   const job = `<strong>${escapeHtml(vacancy.jobRef)} ${escapeHtml(vacancy.title)}</strong>`;
   const what = stage.kind === 'FitUnfit' ? 'whether each candidate is fit or unfit' : 'each candidate\'s mark out of 100';
+  // The report to sign once the stage has closed (17 Dec 2026).
+  if (signReport || signReminder) {
+    return sendMail({
+      from: 'public',
+      to: assessor.email,
+      subject: `${stage.name} report to sign - ${vacancy.jobRef} ${vacancy.title}`,
+      html: `<p>Dear ${escapeHtml(assessor.name)},</p>
+${signing.signRequest(escapeHtml(stage.name), job, { reminder: Boolean(signReminder) })}
+<p>Your private link (please don't share it): <a href="${linkFor(assessor)}">${linkFor(assessor)}</a></p>
+<p>UCAA Human Resources</p>`
+    }).catch((err) => console.error(`Stage report request to ${assessor.email} failed:`, err.message));
+  }
   await sendMail({
     from: 'public',
     to: assessor.email,
@@ -398,6 +412,17 @@ async function close(req, res) {
   await audit(stage.vacancyId, `${stage.name} closed: ${passed} of ${view.results.length} passed`, req, {
     results: view.results.map((r) => ({ applicationId: r.applicationId, mark: r.mark, fit: r.fit, absent: r.absent, outcome: result.get(r.applicationId) }))
   });
+  // A stage recorded by assessors: its report is frozen and each of them
+  // asked to sign it (17 Dec 2026).
+  if (stage.recordedBy === 'Panel') {
+    const vacancy = await vacancyModel.findById(stage.vacancyId);
+    await signing.afterClose({
+      kind: 'Stage', sourceId: stage.id, vacancyId: stage.vacancyId,
+      make: () => documents.stageReport(stage.id),
+      people: new Map((stage.assessors || []).map((a) => [`stage:${a.id}`, a])),
+      email: (a) => emailAssessor(a, stage, vacancy, { signReport: true })
+    });
+  }
   broadcastDashboardEvent('SelectionStagesUpdated', { vacancyId: stage.vacancyId });
   return list({ ...req, params: { vacancyId: String(stage.vacancyId) } }, res);
 }
@@ -415,7 +440,7 @@ async function decideExco(req, res) {
   let doc;
   try {
     input = excoDecisions.parse('Stage', req.body);
-    doc = await excoDecisions.evidence(req.file);
+    doc = await excoDecisions.evidence(req, input);
   } catch (err) {
     discard(req.file);
     return sendError(res, err, 400);
@@ -514,5 +539,5 @@ async function decideExco(req, res) {
 
 module.exports = {
   list, create, update, remove, addAssessor, removeAssessor, reissueLink, invite, recordResult, close, decideExco,
-  present, poolWhere, linkFor, STAGE_INCLUDE
+  present, poolWhere, linkFor, emailAssessor, STAGE_INCLUDE
 };

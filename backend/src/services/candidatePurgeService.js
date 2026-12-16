@@ -1,6 +1,7 @@
 const { Prisma } = require('@prisma/client');
 const { removeUploads } = require('../utils/uploadFiles');
 const prisma = require('../config/db');
+const { escapeHtml } = require('../utils/interviewFormat');
 const settings = require('./settingsService');
 
 // Erasing a candidate's personal data (FR-ATS-079/080) - by the scheduled
@@ -157,6 +158,17 @@ async function purgeCandidate(candidateId, { reason, requestId = null, performed
         data: { payload: { erased: true, erasedAt: now.toISOString() } }
       });
       await tx.shortlistRating.updateMany({ where: { assignment: { applicationId: { in: applicationIds } } }, data: { comment: null } });
+      // The reports members signed (17 Dec 2026) name them: the name is
+      // replaced in the saved text, which no longer matches its fingerprint.
+      const escaped = escapeHtml(String(candidate.fullName || '').trim());
+      // As the reports escape it, and with an apostrophe escaped too.
+      const names = [...new Set([escaped, escaped.replace(/'/g, '&#39;')])].filter((n) => n.length > 3);
+      const vacancyIds = [...new Set(candidate.applications.map((a) => a.vacancyId))];
+      const reports = names.length ? (await tx.exerciseReport.findMany({ where: { vacancyId: { in: vacancyIds } }, select: { id: true, html: true } })) || [] : [];
+      for (const r of reports) {
+        const html = names.reduce((text, n) => text.split(n).join(`Removed candidate ${candidateId}`), r.html);
+        if (html !== r.html) await tx.exerciseReport.update({ where: { id: r.id }, data: { html } });
+      }
     }
     // Their own actions stay in the audit and activity logs - what was done
     // and when - but no longer say who or from where: the email they acted

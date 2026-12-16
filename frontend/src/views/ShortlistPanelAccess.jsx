@@ -13,7 +13,7 @@ import { useConfirm } from '../components/ConfirmDialog';
 import { essentialOptions, desirableLabels, desirableValues, ratingLabel, formatPoints, BAND_LABELS, CONSENSUS_LABELS, ESSENTIAL_LABELS } from '../utils/shortlistCommittee';
 import Pagination, { usePagination } from '../components/Pagination';
 import { Chips } from '../components/workspace/ui';
-import { Profile, AdvertPane, CodeSignIn, MicrosoftSignIn } from '../components/panel/PanelShared';
+import { Profile, AdvertPane, CodeSignIn, MicrosoftSignIn, ReportSigning } from '../components/panel/PanelShared';
 import { showDateTime } from '../utils/dates';
 import { CriteriaEditor } from '../components/ShortlistCommittee';
 import SheetLock from '../components/SheetLock';
@@ -742,11 +742,12 @@ export default function ShortlistPanelAccess() {
 
   const wide = Boolean(openId && showAdvert && !['disputes', 'advert', 'scores'].includes(tab));
   const wrap = (children) => <div style={{ maxWidth: wide ? 1440 : 1000, margin: '0 auto' }}>{children}</div>;
-  if (closedMessage) return wrap(<><PageHeader title="Shortlisting" /><Alert type="success" message={closedMessage} /></>);
+  if (closedMessage && !ctx?.signingOnly) return wrap(<><PageHeader title="Shortlisting" /><Alert type="success" message={closedMessage} /></>);
   if (signIn?.method === 'microsoft') return <MicrosoftSignIn apiBase={`/api/shortlist-panel/${token}`} info={signIn} onSignedIn={load} />;
   if (signIn) return <CodeSignIn apiBase={`/api/shortlist-panel/${token}`} info={signIn} onSignedIn={load} />;
   if (error && !ctx) return wrap(<><PageHeader title="Shortlisting" /><Alert type="error" message={error} /></>);
   if (!ctx) return wrap(<><Skeleton width={260} height={22} style={{ marginBottom: 12 }} /><Skeleton width="100%" height={200} radius={6} /></>);
+  if (ctx.signingOnly) return wrap(<>{closedMessage && <Alert type="success" message={closedMessage} />}<ReportSigning apiBase={`/api/shortlist-panel/${token}`} title="Shortlisting" ctx={ctx} onSigned={setCtx} onSignOut={signOut} /></>);
 
   const index = navIds.indexOf(openId);
   const done = list.filter((a) => a.complete).length;
@@ -800,7 +801,7 @@ export default function ShortlistPanelAccess() {
         ].filter(Boolean).join(' ')} />
       )}
       {ctx.submittedAt && <Alert type="success" message="You have submitted your ratings. Thank you." />}
-      {ctx.progress && <div id="committee-steps"><CommitteeSteps token={token} ctx={ctx} onChanged={load} onClosed={setClosedMessage} /></div>}
+      {ctx.progress && <div id="committee-steps"><CommitteeSteps token={token} ctx={ctx} onChanged={load} onClosed={(text) => { setClosedMessage(text); load(); }} /></div>}
       <NeedsYou pending={ctx.pending} onOpen={(t) => { if (t) { setTab(t); setOpenId(null); } else document.getElementById('committee-steps')?.scrollIntoView({ behavior: 'smooth' }); }} />
 
       <div role="tablist" style={{ display: 'flex', gap: 4, borderBottom: '1px solid var(--color-border)', marginBottom: 12, flexWrap: 'wrap' }}>

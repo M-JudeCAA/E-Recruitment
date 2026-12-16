@@ -28,6 +28,7 @@ const JOBS = {
   sendDiscrepancyReminders: () => require('../scripts/sendDiscrepancyReminders').run(),
   // A working morning (Wednesday, 09:00 Kampala), so its query runs whatever day CI does.
   sendCommitteeReminders: () => require('../scripts/sendCommitteeReminders').run(new Date('2026-12-16T06:00:00Z')),
+  sendSignatureReminders: () => require('../scripts/sendSignatureReminders').run(new Date('2026-12-16T06:00:00Z')),
   expireOffers: () => require('../scripts/expireOffers').run(),
   expireReservePool: () => require('../scripts/expireReservePool').run(),
   cleanupPendingRegistrations: () => require('../scripts/cleanupPendingRegistrations').run(),

@@ -2339,6 +2339,48 @@ enum ExcoDecisionOutcome {
 // candidateName, panelRank, excoRank }], reorderReason }. nextStep, after a
 // rejection: ReviseShortlist | EndRecruitment (shortlisting), ReopenPanel |
 // EndRecruitment (interview). The signed minute is the evidence.
+// The report the system writes when a shortlisting exercise, interview panel
+// or cut-off stage closes (17 Dec 2026), frozen as it stood (html, hash) so
+// the members' electronic signatures belong to a fixed text. Each close makes
+// a new version; a reopened exercise's earlier report is kept, superseded.
+// signers: [{ key, name, role }] as at the close - key "<scope>:<member id>"
+// (committee / interview / stage). The Word copy is this html with the
+// signature cells blank, for signing by hand outside the system.
+model ExerciseReport {
+  id           Int               @id @default(autoincrement())
+  vacancyId    Int
+  kind         ExcoReport
+  sourceId     Int // ShortlistExercise / InterviewPanel / SelectionStage id
+  version      Int
+  title        String            @db.VarChar(191)
+  html         String            @db.LongText
+  hash         String            @db.VarChar(64)
+  signers      Json
+  frozenAt     DateTime          @default(now())
+  supersededAt DateTime?
+  remindedOn   String?           @db.VarChar(10) // the APP_TIMEZONE day signers were last reminded
+  signatures   ReportSignature[]
+
+  @@unique([kind, sourceId, version])
+  @@index([vacancyId])
+}
+
+// A member's electronic signature on a frozen report: they pressed Sign on
+// their link after its two-step sign-in (method: Microsoft / emailed code).
+model ReportSignature {
+  id        Int            @id @default(autoincrement())
+  reportId  Int
+  report    ExerciseReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  signerKey String         @db.VarChar(40)
+  name      String         @db.VarChar(191)
+  role      String         @db.VarChar(60)
+  method    String         @db.VarChar(40)
+  ipAddress String?        @db.VarChar(64)
+  signedAt  DateTime       @default(now())
+
+  @@unique([reportId, signerKey])
+}
+
 model ExcoDecision {
   id                      Int                 @id @default(autoincrement())
   vacancyId               Int
@@ -2350,9 +2392,18 @@ model ExcoDecision {
   comments                String?             @db.Text
   changes                 Json?
   nextStep                String?             @db.VarChar(40)
-  documentUrl             String
-  documentName            String
-  documentHash            String              @db.VarChar(64)
+  // EXCO's minute (17 Dec 2026): optional when the decision is recorded, but
+  // the vacancy can't close until every decision has one. Decisions recorded
+  // before held one signed copy here, shown as their minute.
+  documentUrl             String?
+  documentName            String?
+  documentHash            String?             @db.VarChar(64)
+  minuteAddedAt           DateTime?
+  minuteAddedById         Int?
+  // The final report HR sent to EXCO (required since 17 Dec 2026).
+  reportUrl               String?
+  reportName              String?
+  reportHash              String?             @db.VarChar(64)
   excoShortlistApprovalId Int?
   stageId                 Int? // report Stage: which cut-off stage
   recordedById            Int

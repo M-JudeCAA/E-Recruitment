@@ -1,6 +1,7 @@
 const conflictOfInterest = require('../services/conflictOfInterestService');
 const { sendError, classifyError } = require('../utils/errorResponse');
 const prisma = require('../config/db');
+const excoDecisions = require('../services/excoDecisionService');
 const vacancyModel = require('../models/vacancyModel');
 const vacancyDraftModel = require('../models/vacancyDraftModel');
 const applicationModel = require('../models/applicationModel');
@@ -643,6 +644,14 @@ async function closeVacancy(req, res, files, stored) {
   }
   const reason = reasonFrom(req.body);
   if (!reason) return res.status(400).json({ error: 'A reason is required to close a vacancy' });
+  // Every EXCO decision on the vacancy needs EXCO's minute first (17 Dec 2026).
+  const missingMinutes = await excoDecisions.missingMinutes(vacancyId);
+  if (missingMinutes.length) {
+    return res.status(409).json({
+      error: `Attach EXCO's minute first - missing for: ${missingMinutes.map((m) => m.label).join('; ')}`,
+      code: 'EXCO_MINUTE_MISSING', missing: missingMinutes
+    });
+  }
   const advertised = vacancy.status !== 'PendingApproval';
   if (advertised && !files.length && !(await advertEvidence.countByVacancy(vacancyId))) {
     return res.status(400).json({

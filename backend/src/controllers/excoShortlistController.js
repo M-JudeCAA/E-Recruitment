@@ -120,7 +120,7 @@ async function attach(req, res) {
     let doc;
     try {
       input = excoDecisions.parse('Shortlisting', req.body);
-      doc = await excoDecisions.evidence(req.file);
+      doc = await excoDecisions.evidence(req, input);
     } catch (err) {
       discard(req.file);
       return sendError(res, err, 400);
@@ -176,7 +176,7 @@ async function attach(req, res) {
       }
       await audit.record({
         entityType: 'Vacancy', entityId: vacancyId, action: 'EXCO rejected the shortlisting report', actor,
-        after: { nextStep: input.nextStep, excoReference: input.excoReference, documentName: doc.documentName }, fields: ['nextStep', 'excoReference', 'documentName'],
+        after: { nextStep: input.nextStep, excoReference: input.excoReference, reportName: doc.reportName, minuteName: doc.documentName || null }, fields: ['nextStep', 'excoReference', 'reportName', 'minuteName'],
         comment: input.comments
       });
       await excoDecisions.announce(vacancy, 'Shortlisting', 'Rejected', input.nextStep === 'EndRecruitment'
@@ -204,7 +204,8 @@ async function attach(req, res) {
     const approval = await prisma.$transaction(async (tx) => {
       const created = await tx.excoShortlistApproval.create({
         data: {
-          vacancyId, documentUrl: doc.documentUrl, documentName: doc.documentName, documentHash: doc.documentHash,
+          // The approval's own copy: the final report HR sent to EXCO.
+          vacancyId, documentUrl: doc.reportUrl, documentName: doc.reportName, documentHash: doc.reportHash,
           excoReference: input.excoReference, approvedOn: input.decidedOn, uploadedById: req.user.id,
           struckOff: struck.map((a) => ({ applicationId: a.id, candidateName: a.candidate.fullName }))
         }
@@ -279,4 +280,19 @@ async function attach(req, res) {
   }
 }
 
-module.exports = { get, attach, STRUCK_OFF_REASON };
+// POST /api/vacancies/:id/exco-decisions/:decisionId/minute (multipart:
+// minute) - EXCO's minute for a decision recorded without it (17 Dec 2026).
+async function addMinute(req, res) {
+  const vacancyId = Number(req.params.id);
+  const decisionId = Number(req.params.decisionId);
+  if (!Number.isInteger(vacancyId) || !Number.isInteger(decisionId)) return res.status(400).json({ error: 'Invalid id' });
+  try {
+    const decision = await excoDecisions.addMinute(req, vacancyId, decisionId);
+    broadcastDashboardEvent('ExcoMinuteAttached', { vacancyId });
+    res.status(201).json(decision);
+  } catch (err) {
+    sendError(res, err, 400);
+  }
+}
+
+module.exports = { get, attach, addMinute, STRUCK_OFF_REASON };
