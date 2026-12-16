@@ -1,4 +1,5 @@
 const express = require('express');
+const excoDecisions = require('../services/excoDecisionService');
 const controller = require('../controllers/vacancyController');
 const exportController = require('../controllers/exportController');
 const requisitionController = require('../controllers/requisitionController');
@@ -67,7 +68,11 @@ router.get('/:id', optionalAuthenticate, controller.getOne);
 // signed copy attached afterwards (required before a first interview).
 router.get('/:id/exco-shortlist', authenticate, requireStaffRole('HR_Officer'), guardVacancy(vacancyFrom.param('id')), excoShortlistController.get);
 router.post('/:id/exco-shortlist', authenticate, requireStaffRole('HR_Officer'), guardVacancy(vacancyFrom.param('id')),
-  uploadSupportingDocument.single('document'), excoShortlistController.attach);
+  ...excoDecisions.uploads, excoShortlistController.attach);
+// EXCO's minute for a decision recorded without it (17 Dec 2026) - needed
+// before the vacancy can close. Multipart: minute.
+router.post('/:id/exco-decisions/:decisionId/minute', authenticate, requireStaffRole('HR_Officer'), guardVacancy(vacancyFrom.param('id')),
+  ...excoDecisions.uploads, excoShortlistController.addMinute);
 router.get('/:id/applications', authenticate, requireStaffRole('HR_Officer'), guardVacancy(vacancyFrom.param('id')), controller.listApplications);
 // Spreadsheet of every applicant - the shortlisting report (FR-ATS-053).
 router.get('/:id/export/shortlisting-report', authenticate, requireStaffRole('HR_Officer'), guardVacancy(vacancyFrom.param('id')), exportController.shortlistReport);

@@ -1,6 +1,7 @@
 const model = require('../models/interviewPanelModel');
 const rules = require('../services/interviewPanelService');
 const prisma = require('../config/db');
+const signing = require('../services/reportSigningService');
 const { sendError } = require('../utils/errorResponse');
 const {
   computeResults, closePanel, scorersOf, sheetChanges, sheetEditor, setSheetLock, setupAccess, openScoringFor, enterAssessmentMark, missingMarks
@@ -46,14 +47,18 @@ const SCOPE = 'interview';
 const onList = (panel) => (r) => r.roundStatus === 'Scheduled' || (Boolean(panel.reopenedAt) && r.roundStatus === 'Completed');
 const MIN_REASON = 10;
 
-async function loadPanelist(req, res, { verified = true } = {}) {
+async function loadPanelist(req, res, { verified = true, forSigning = false } = {}) {
   const panelist = await model.findPanelistByToken(req.params.token);
   if (!panelist) { res.status(410).json({ error: 'This link is no longer valid - ask HR for the current one' }); return null; }
   req.committeeMember = { id: panelist.id, name: `${panelist.name} (interview panel)`, email: panelist.email };
   const { panel } = panelist;
   if (panel.status === 'Setup' && !setupAccess(panel, panelist)) { res.status(410).json({ error: 'Scoring has not opened yet - HR will let you know' }); return null; }
-  if (panel.status === 'Closed') { res.status(410).json({ error: 'This interview panel has closed. Thank you.' }); return null; }
-  if (panel.accessExpiresAt && new Date(panel.accessExpiresAt) <= new Date()) {
+  if (panel.status === 'Closed') {
+    // Closed: the link opens only the report, for the panelists who sign it
+    // (17 Dec 2026) - and the sign-in that gets them there.
+    req.signingReport = forSigning || !verified ? await signing.openForSigning('Interview', panel.id, `interview:${panelist.id}`) : null;
+    if (!req.signingReport) { res.status(410).json({ error: 'This interview panel has closed. Thank you.' }); return null; }
+  } else if (panel.accessExpiresAt && new Date(panel.accessExpiresAt) <= new Date()) {
     res.status(410).json({ error: 'Access to this interview panel has ended. Please contact HR if you still need it.' }); return null;
   }
   if (verified && !verification.isVerified(req, panelist, new Date(), SCOPE)) {
@@ -177,8 +182,11 @@ function stateOf(mine) {
 
 // GET - the panelist's list of candidates and where each stands.
 async function view(req, res) {
-  const panelist = await loadPanelist(req, res);
+  const panelist = await loadPanelist(req, res, { forSigning: true });
   if (!panelist) return;
+  if (req.signingReport) {
+    return res.json(signing.closedView({ name: panelist.name, vacancy: panelist.panel.vacancy, report: req.signingReport, key: `interview:${panelist.id}` }));
+  }
   const { panel } = panelist;
   // Before scoring: the sheet, for the secretary to lock and the chair to open.
   if (panel.status === 'Setup') {
@@ -525,7 +533,17 @@ async function openScoring(req, res) {
   return view(req, res);
 }
 
+
+// Once closed (17 Dec 2026) the link opens the report for the member to sign.
+// POST /:token/report/sign - they sign it (reportSigningService).
+async function signReport(req, res) {
+  const panelist = await loadPanelist(req, res, { forSigning: true });
+  if (!panelist) return;
+  if (!req.signingReport) return res.status(409).json({ error: 'The report is ready to sign once the panel has closed' });
+  return signing.signOnLink(req, res, { report: req.signingReport, key: `interview:${panelist.id}`, name: panelist.name, method: verification.methodFor(panelist) });
+}
+
 module.exports = {
-  sendCode, verify, signInWithMicrosoft, signOut, view, candidate, saveMarks, submit, declareConflict, revise, close, file, filePreview, advert,
+  signReport, sendCode, verify, signInWithMicrosoft, signOut, view, candidate, saveMarks, submit, declareConflict, revise, close, file, filePreview, advert,
   updateSheet, lockSheet, openScoring, enterMark
 };

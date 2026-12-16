@@ -7,6 +7,7 @@ const { AppError } = require('../utils/errorResponse');
 const panelRules = require('./interviewPanelService');
 const stageRules = require('./selectionStageService');
 const reservePool = require('./reservePoolService');
+const signing = require('./reportSigningService');
 
 // The printed documents: each loads its record, builds the placeholder
 // values its template offers (config/documentTemplates.js), and renders it.
@@ -283,9 +284,9 @@ async function interviewReport(vacancyId) {
       + '</tbody></table>'
     : '';
   const recommendations = `${meritTable}<ol>${items.map((t) => `<li>${t}</li>`).join('')}</ol>`;
-  const signatureTable = '<table><thead><tr><th>Name</th><th>Role</th><th>Signature</th><th>Date</th></tr></thead><tbody>'
-    + panel.panelists.map((p) => `<tr><td>${e(p.name)}</td><td>${roleOf(p)}</td><td>&nbsp;<br><br></td><td>&nbsp;</td></tr>`).join('')
-    + '</tbody></table>';
+  // Every panelist signs (17 Dec 2026), on their link, once the panel closes.
+  const signers = panel.panelists.map((p) => ({ key: `interview:${p.id}`, name: p.name, role: roleOf(p) }));
+  const signatureTable = signing.signatureTable(signers);
   const invited = rounds.length;
   const venues = [...new Set(rounds.map((r) => r.location || (r.mode && r.mode !== 'In-person' ? r.mode : null)).filter(Boolean))];
 
@@ -301,7 +302,7 @@ async function interviewReport(vacancyId) {
       oralWeight: 100 - share, competencyWeight: share, finalScoreParts: scoreParts(assessments, share), passMark: panelRules.PASS_MARK,
       panelTable, criteriaTable, scoresTable, analysis: analysis.join(''), reviewNotes, recommendations, signatureTable
     }, `Oral interview report - ${vacancy.jobRef}`)),
-    vacancyId, applicationId: null, candidateIds: rounds.map((r) => r.application.candidateId)
+    vacancyId, applicationId: null, candidateIds: rounds.map((r) => r.application.candidateId), signers
   };
 }
 
@@ -397,9 +398,9 @@ async function shortlistingReport(vacancyId) {
       + `${proposedList.map((a) => `${e(a.name)} (rank ${a.rank})`).join(', ')}.`]
     : [`That the position of ${e(vacancy.title)} be re-advertised, as no applicant passed.`];
   const recommendations = `<ol>${recs.map((t) => `<li>${t}</li>`).join('')}</ol>`;
-  const signatureTable = '<table><thead><tr><th>Name</th><th>Role</th><th>Signature</th><th>Date</th></tr></thead><tbody>'
-    + members.map((m) => `<tr><td>${e(m.name)}</td><td>${roleOf(m)}</td><td>&nbsp;<br><br></td><td>&nbsp;</td></tr>`).join('')
-    + '</tbody></table>';
+  // Every member signs (17 Dec 2026), on their link, once the exercise closes.
+  const signers = members.map((m) => ({ key: `committee:${m.id}`, name: m.name, role: roleOf(m) }));
+  const signatureTable = signing.signatureTable(signers);
 
   return {
     ...(await templates.render('shortlistingReport', {
@@ -412,7 +413,7 @@ async function shortlistingReport(vacancyId) {
       passMark: committee.PASS_MARK, essentialShare: committee.ESSENTIAL_SHARE, desirableShare: committee.DESIRABLE_SHARE,
       committeeTable, criteriaTable, resultsTable, criteriaMatrix, analysis: analysis.join(''), reviewNotes, recommendations, signatureTable
     }, `Shortlisting report - ${vacancy.jobRef}`)),
-    vacancyId, applicationId: null, candidateIds: []
+    vacancyId, applicationId: null, candidateIds: [], signers
   };
 }
 
@@ -421,7 +422,10 @@ async function shortlistingReport(vacancyId) {
 async function stageReport(stageId) {
   const stage = await prisma.selectionStage.findUnique({
     where: { id: Number(stageId) },
-    include: { results: { include: { application: { select: { candidateId: true, candidate: { select: { fullName: true } } } } } } }
+    include: {
+      results: { include: { application: { select: { candidateId: true, candidate: { select: { fullName: true } } } } } },
+      assessors: { orderBy: { id: 'asc' } }
+    }
   });
   if (!stage) throw new AppError('Stage not found', 404);
   if (!['Closed', 'Decided'].includes(stage.status)) throw new AppError('The report is ready once the stage has closed', 422);
@@ -442,15 +446,19 @@ async function stageReport(stageId) {
       ...(rows.length > passed.length ? [`That the other ${rows.length - passed.length} candidate(s) do not go further in this recruitment.`] : [])]
     : [`That no candidate goes on to ${onward}, as none passed the ${e(stage.name)}; the position of ${e(vacancy.title)} be re-advertised.`];
   const attended = rows.filter((r) => !r.absent).length;
+  // A stage recorded by assessors is signed by each of them (17 Dec 2026);
+  // one recorded by HR rests on the signed result sheets.
+  const signers = stage.recordedBy === 'Panel' ? (stage.assessors || []).map((a) => ({ key: `stage:${a.id}`, name: a.name, role: 'Assessor' })) : [];
+  const signatureTable = signers.length ? `<p><strong>Signatures of the assessors</strong></p>${signing.signatureTable(signers)}` : '';
   return {
     ...(await templates.render('stageReport', {
       date: longDate(new Date()), jobTitle: vacancy.title, jobRef: vacancy.jobRef, department: vacancy.department?.name,
       stageName: stage.name, stageDate: stage.scheduledAt ? longDate(stage.scheduledAt) : 'the date set', venue: stage.venue || 'UCAA',
       recordedBy: stage.recordedBy === 'Panel' ? 'a panel of assessors (the average of their marks)' : 'HR, from the signed result sheet',
       rule: stageRules.ruleText(stage), invited: rows.length, attended, passed: passed.length, nextStep: onward,
-      resultsTable, recommendations: `<ol>${items.map((t) => `<li>${t}</li>`).join('')}</ol>`
+      resultsTable, recommendations: `<ol>${items.map((t) => `<li>${t}</li>`).join('')}</ol>`, signatureTable
     }, `${stage.name} report - ${vacancy.jobRef}`)),
-    vacancyId: stage.vacancyId, applicationId: null, candidateIds: rows.map((r) => r.application.candidateId)
+    vacancyId: stage.vacancyId, applicationId: null, candidateIds: rows.map((r) => r.application.candidateId), signers
   };
 }
 

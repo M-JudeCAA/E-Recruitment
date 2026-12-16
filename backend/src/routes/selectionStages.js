@@ -1,4 +1,5 @@
 const express = require('express');
+const excoDecisions = require('../services/excoDecisionService');
 const controller = require('../controllers/selectionStageController');
 const { authenticate, requireStaffRole } = require('../middleware/auth');
 const { guardVacancy, vacancyFrom } = require('../middleware/applicantConflict');
@@ -28,6 +29,6 @@ router.post('/:stageId/assessors/:assessorId/link', ...write, stage, controller.
 router.post('/:stageId/invite', ...write, stage, controller.invite);
 router.put('/:stageId/results/:applicationId', ...record, stage, uploadSupportingDocument.single('sheet'), controller.recordResult);
 router.post('/:stageId/close', ...write, stage, controller.close);
-router.post('/:stageId/exco-decision', ...record, stage, uploadSupportingDocument.single('document'), controller.decideExco);
+router.post('/:stageId/exco-decision', ...record, stage, ...excoDecisions.uploads, controller.decideExco);
 
 module.exports = router;

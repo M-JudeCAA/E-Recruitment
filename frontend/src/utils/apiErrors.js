@@ -52,6 +52,8 @@ export const BLOCKING_ERRORS = {
   CHECK_CHANGED: { title: 'This check changed', next: 'The candidate or someone in HR changed it meanwhile. Reload and look again.' },
   NOMINATION_NOT_APPROVED: { title: 'The committee isn\'t approved yet', next: 'The DHRA approves the committee before rating can open.' },
   EXCO_APPROVAL_REQUIRED: { title: 'EXCO hasn\'t approved the shortlist', next: 'Record EXCO\'s decision on the Interviews step first.' },
+  EXCO_MINUTE_MISSING: { title: 'EXCO\'s minute is missing', next: 'Attach EXCO\'s minute to each decision listed - in EXCO\'s decisions on the Interviews tab - then close the vacancy.' },
+  MINUTE_REQUIRED: { title: 'EXCO\'s minute is needed', next: 'Ending the recruitment closes the vacancy, so attach EXCO\'s minute with the decision.' },
   EXCO_SHORTLIST_DECISION_REQUIRED: { title: 'EXCO hasn\'t decided on the shortlist yet', next: 'Record EXCO\'s decision on the shortlisting report first; the interview panel follows it.' },
   PANEL_NOT_APPROVED: { title: 'The interview panel isn\'t approved yet', next: 'Set up the interview panel and have the DHRA approve it; then book the interviews.' },
   STAGES_NOT_DECIDED: { title: 'A cut-off stage is still open', next: 'Interviews follow the cut-off stages: finish each stage and record EXCO\'s decision on its report first.' },

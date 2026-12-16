@@ -1,6 +1,8 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const prisma = require('../config/db');
+const signing = require('../services/reportSigningService');
+const documents = require('../services/documentService');
 const model = require('../models/interviewPanelModel');
 const vacancyModel = require('../models/vacancyModel');
 const rules = require('../services/interviewPanelService');
@@ -69,10 +71,13 @@ async function audit(vacancyId, action, performedById, payload) {
 
 // Sends a panelist their private link. Never throws. reopenReason: EXCO
 // rejected the report and the panel is reopened to review its scores.
-async function emailPanelist(panelist, vacancy, panel, { reopenReason, setup } = {}) {
+async function emailPanelist(panelist, vacancy, panel, { reopenReason, setup, signReport, signReminder } = {}) {
   const role = panelist.isChair ? 'as chair of the interview panel' : panelist.isSecretary ? 'as secretary of the interview panel' : 'as a member of the interview panel';
   const job = `<strong>${escapeHtml(vacancy.jobRef)} ${escapeHtml(vacancy.title)}</strong>`;
-  const lead = setup
+  // The report to sign once the panel has closed (17 Dec 2026).
+  const lead = signReport || signReminder
+    ? signing.signRequest('interview panel', job, { reminder: Boolean(signReminder) })
+    : setup
     ? (sheetEditor(panelist, panel)
       ? `<p>The DHRA has approved the interview panel for ${job}, with you ${panelist.isSecretary ? 'as secretary' : 'as chair'}. Please use your link to check the
 score sheet - the criteria, their marks and the other assessments with their shares of the final mark - make any changes, and lock it. ${panelist.isChair ? 'You can then open scoring' : 'The chair can then open scoring'}.</p>`
@@ -91,7 +96,7 @@ Your marks stay private until every panelist has scored that candidate.${panelis
     const info = await sendMail({
       from: 'public',
       to: panelist.email,
-      subject: `Interview panel${reopenReason ? ' review' : ''} - ${vacancy.jobRef} ${vacancy.title}`,
+      subject: `Interview panel${reopenReason ? ' review' : signReport || signReminder ? ' report to sign' : ''} - ${vacancy.jobRef} ${vacancy.title}`,
       html: `<p>Dear ${escapeHtml(panelist.name)},</p>
 ${lead}
 <p>Your private link (please don't share it): <a href="${linkFor(panelist)}">${linkFor(panelist)}</a></p>
@@ -811,6 +816,13 @@ async function closePanel(req, panel, { force = false, staffId = null, byName = 
     results: live.map((r) => ({ applicationId: r.applicationId, roundId: r.roundId, oral: r.oral, assessmentMarks: r.assessmentMarks, final: r.final, rank: r.rank ?? null })),
     notCounted: b.drafts
   });
+  // The report is frozen and every panelist asked to sign it (17 Dec 2026).
+  await signing.afterClose({
+    kind: 'Interview', sourceId: panel.id, vacancyId: panel.vacancyId,
+    make: () => documents.interviewReport(panel.vacancyId),
+    people: new Map((panel.panelists || []).map((p) => [`interview:${p.id}`, p])),
+    email: (p) => emailPanelist(p, vacancy, panel, { signReport: true })
+  });
   broadcastDashboardEvent('InterviewPanelUpdated', { vacancyId: panel.vacancyId });
   broadcastDashboardEvent('InterviewRecommendation', { vacancyId: panel.vacancyId });
   return { status: 200 };
@@ -845,7 +857,7 @@ async function decideExco(req, res) {
     let doc;
     try {
       input = excoDecisions.parse('Interview', req.body);
-      doc = await excoDecisions.evidence(req.file);
+      doc = await excoDecisions.evidence(req, input);
     } catch (err) {
       discard(req.file);
       return sendError(res, err, 400);
@@ -943,7 +955,8 @@ async function decideExco(req, res) {
       const moved = await tx.interviewPanel.updateMany({
         where: { id: panel.id, status: 'Closed', excoDocumentUrl: null },
         data: {
-          excoDocumentUrl: doc.documentUrl, excoDocumentName: doc.documentName, excoDocumentHash: doc.documentHash,
+          // The panel's copy: the final report HR sent to EXCO.
+          excoDocumentUrl: doc.reportUrl, excoDocumentName: doc.reportName, excoDocumentHash: doc.reportHash,
           excoReference: input.excoReference, excoApprovedOn: input.decidedOn, excoUploadedAt: now, excoUploadedById: req.user.id
         }
       });
@@ -981,8 +994,8 @@ async function decideExco(req, res) {
     await auditService.record({
       entityType: 'Vacancy', entityId: panel.vacancyId, actor,
       action: input.decision === 'Approved' ? 'EXCO approved the interview report' : 'EXCO approved the interview report with changes',
-      after: { excoReference: input.excoReference, documentName: doc.documentName, struckOff: struck.length, reordered: reordered.length },
-      fields: ['excoReference', 'documentName', 'struckOff', 'reordered'],
+      after: { excoReference: input.excoReference, reportName: doc.reportName, minuteName: doc.documentName || null, struckOff: struck.length, reordered: reordered.length },
+      fields: ['excoReference', 'reportName', 'minuteName', 'struckOff', 'reordered'],
       comment: [input.comments, input.reorderReason && `Order changed: ${input.reorderReason}`].filter(Boolean).join(' ') || null,
       details: reordered.length ? { reordered } : undefined
     });
@@ -1027,6 +1040,6 @@ async function decideExco(req, res) {
 module.exports = {
   get, create, update, addPanelist, updatePanelist, removePanelist, reissueLink,
   submitNomination, approveNomination, returnNomination, pendingNominations,
-  openScoring, recordAssessment, enterAssessmentMark, missingMarks, close, closePanel, decideExco, computeResults, scorersOf, linkFor,
+  openScoring, recordAssessment, enterAssessmentMark, missingMarks, close, closePanel, decideExco, computeResults, scorersOf, linkFor, emailPanelist,
   lockSheet, setSheetLock, sheetChanges, sheetEditor, setupAccess, openScoringFor
 };

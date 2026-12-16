@@ -4,6 +4,7 @@ const {
   computeRanking, closeExercise, sheetChanges, sheetEditor, setSheetLock, setupAccess, openRatingFor, startModerationFor, emailMember
 } = require('./shortlistCommitteeController');
 const prisma = require('../config/db');
+const signing = require('../services/reportSigningService');
 const { sendError } = require('../utils/errorResponse');
 const { sendUploadedFile, sendPreview, downloadOptions } = require('./fileController');
 const accessLog = require('../services/accessLogService');
@@ -45,15 +46,19 @@ function parseJsonList(text) {
 }
 
 // verified: false for the sign-in calls themselves (request a code, check it).
-async function loadMember(req, res, { verified = true } = {}) {
+async function loadMember(req, res, { verified = true, forSigning = false } = {}) {
   const member = await model.findMemberByToken(req.params.token);
   if (!member) { res.status(410).json({ error: 'This link is no longer valid - ask HR for the current one' }); return null; }
   // Who is acting through the link, for the audit and activity logs.
   req.committeeMember = { id: member.id, name: member.name, email: member.email };
   const { status } = member.exercise;
   if (status === 'Setup' && !setupAccess(member.exercise, member)) { res.status(410).json({ error: 'Rating has not opened yet - HR will let you know' }); return null; }
-  if (status === 'Closed') { res.status(410).json({ error: 'This shortlisting exercise has closed. Thank you.' }); return null; }
-  if (member.exercise.accessExpiresAt && new Date(member.exercise.accessExpiresAt) <= new Date()) {
+  if (status === 'Closed') {
+    // Closed: the link opens only the report, for the members who sign it
+    // (17 Dec 2026) - and the sign-in that gets them there.
+    req.signingReport = forSigning || !verified ? await signing.openForSigning('Shortlisting', member.exercise.id, `committee:${member.id}`) : null;
+    if (!req.signingReport) { res.status(410).json({ error: 'This shortlisting exercise has closed. Thank you.' }); return null; }
+  } else if (member.exercise.accessExpiresAt && new Date(member.exercise.accessExpiresAt) <= new Date()) {
     res.status(410).json({ error: 'Access to this shortlisting exercise has ended. Please contact HR if you still need it.' }); return null;
   }
   // The second step: the link opens nothing until the member has entered a
@@ -227,8 +232,11 @@ function pendingFor(exercise, member, { assignments = [], disputes = [], raters 
 }
 
 async function view(req, res) {
-  const member = await loadMember(req, res);
+  const member = await loadMember(req, res, { forSigning: true });
   if (!member) return;
+  if (req.signingReport) {
+    return res.json(signing.closedView({ name: member.name, vacancy: member.exercise.vacancy, report: req.signingReport, key: `committee:${member.id}` }));
+  }
   const { exercise } = member;
   const assignments = await model.findMemberAssignments(member.id);
   const body = {
@@ -812,7 +820,17 @@ async function startModeration(req, res) {
   return view(req, res);
 }
 
+
+// Once closed (17 Dec 2026) the link opens the report for the member to sign.
+// POST /:token/report/sign - they sign it (reportSigningService).
+async function signReport(req, res) {
+  const member = await loadMember(req, res, { forSigning: true });
+  if (!member) return;
+  if (!req.signingReport) return res.status(409).json({ error: 'The report is ready to sign once the exercise has closed' });
+  return signing.signOnLink(req, res, { report: req.signingReport, key: `committee:${member.id}`, name: member.name, method: verification.methodFor(member) });
+}
+
 module.exports = {
-  sendCode, verify, signInWithMicrosoft, signOut, view, applicant, advert, scores, revise, saveRatings, declareConflict, submit, decide, close, file, filePreview,
+  signReport, sendCode, verify, signInWithMicrosoft, signOut, view, applicant, advert, scores, revise, saveRatings, declareConflict, submit, decide, close, file, filePreview,
   updateSheet, lockSheet, openRating, startModeration, endDiscussion, reopenDiscussion, withdrawRuling, reviewPhase, pendingFor, disputesFor
 };

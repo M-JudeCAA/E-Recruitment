@@ -9,7 +9,7 @@ import Alert from '../components/Alert';
 import TextArea from '../components/TextArea';
 import Skeleton from '../components/Skeleton';
 import { useConfirm } from '../components/ConfirmDialog';
-import { Profile, AdvertPane, CodeSignIn, MicrosoftSignIn } from '../components/panel/PanelShared';
+import { Profile, AdvertPane, CodeSignIn, MicrosoftSignIn, ReportSigning } from '../components/panel/PanelShared';
 import { SheetEditor, AssessmentEntry } from '../components/InterviewPanel';
 import SheetLock from '../components/SheetLock';
 import { totalOf, complete, validMark, formatScore, groupChanges, finalScoreLine, TOTAL_MARKS } from '../utils/interviewPanel';
@@ -408,11 +408,12 @@ export default function InterviewPanelAccess() {
   };
 
   const wrap = (children) => <div style={{ maxWidth: 1200, margin: '0 auto' }}>{children}</div>;
-  if (closed) return wrap(<><PageHeader title="Interview panel" /><Alert type="success" message={closed} /></>);
+  if (closed && !ctx?.signingOnly) return wrap(<><PageHeader title="Interview panel" /><Alert type="success" message={closed} /></>);
   if (signIn?.method === 'microsoft') return <MicrosoftSignIn apiBase={apiBase} title="Interview panel" info={signIn} onSignedIn={load} />;
   if (signIn) return <CodeSignIn apiBase={apiBase} title="Interview panel" info={signIn} onSignedIn={load} />;
   if (error && !ctx) return wrap(<><PageHeader title="Interview panel" /><Alert type="error" message={error} /></>);
   if (!ctx) return wrap(<><Skeleton width={260} height={22} style={{ marginBottom: 12 }} /><Skeleton width="100%" height={200} radius={6} /></>);
+  if (ctx.signingOnly) return wrap(<>{closed && <Alert type="success" message={closed} />}<ReportSigning apiBase={apiBase} title="Interview panel" ctx={ctx} onSigned={setCtx} onSignOut={signOut} /></>);
 
   const role = ctx.isChair ? ', you chair this panel' : ctx.isSecretary ? ', you are the panel secretary' : '';
   if (ctx.stage === 'Setup') {
@@ -507,7 +508,7 @@ export default function InterviewPanelAccess() {
             ))}
           </Card>
           {ctx.entersMarks && ctx.assessments?.length > 0 && <AssessmentMarks apiBase={apiBase} ctx={ctx} onSaved={refresh} />}
-          {ctx.canClose && <ClosePanel apiBase={apiBase} ctx={ctx} onClosed={setClosed} />}
+          {ctx.canClose && <ClosePanel apiBase={apiBase} ctx={ctx} onClosed={(text) => { setClosed(text); load(); }} />}
         </>
       )}
     </>

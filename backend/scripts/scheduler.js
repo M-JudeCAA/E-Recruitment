@@ -30,6 +30,7 @@ const JOBS = [
   { name: 'sendInterviewReminders', run: require('./sendInterviewReminders').run },
   { name: 'sendDiscrepancyReminders', run: () => require('./sendDiscrepancyReminders').run() },
   { name: 'sendCommitteeReminders', run: () => require('./sendCommitteeReminders').run() },
+  { name: 'sendSignatureReminders', run: () => require('./sendSignatureReminders').run() },
   { name: 'expireOffers', run: require('./expireOffers').run },
   { name: 'expireReservePool', run: () => require('./expireReservePool').run() },
   { name: 'cleanupPendingRegistrations', run: require('./cleanupPendingRegistrations').run },

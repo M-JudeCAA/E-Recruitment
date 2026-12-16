@@ -4,6 +4,8 @@ const templates = require('../services/templateService');
 const audit = require('../services/auditService');
 const accessLog = require('../services/accessLogService');
 const { sendError } = require('../utils/errorResponse');
+const signing = require('../services/reportSigningService');
+const { htmlOfDocx } = require('../utils/documentPreview');
 
 // The printed documents (offer letter, appointing instrument, interview
 // invitation, regret letter, EXCO shortlist) and their templates. Each
@@ -33,6 +35,47 @@ function documentHandler(param, make, action) {
     res.json({ title: doc.title, html: doc.html });
   });
 }
+
+// The reports the members sign (17 Dec 2026): the shortlisting report, the
+// oral interview report and a cut-off stage's report. Once the exercise has
+// closed its report is frozen (reportSigningService): this answers it with
+// the signatures so far, plus `signing` (who has signed). ?format=docx gives
+// the Word copy - the same report with the signature cells blank, to be
+// edited and signed by hand outside the system - and ?format=docx&preview=1
+// that copy as HTML for the in-app viewer. Exercises closed before have no
+// frozen report: the report is made from the record, cells blank.
+const fileNameOf = (title) => `${String(title).replace(/[^A-Za-z0-9 ._-]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Report'}.docx`;
+
+function reportHandler(param, kind, sourceOf, make, action) {
+  return wrap(async (req, res) => {
+    const id = parseId(req.params[param]);
+    if (!id) return res.status(400).json({ error: 'Invalid id' });
+    // Made from the record first: it says whether the report is ready (the
+    // exercise closed, not reopened), and who it is about, for the access log.
+    const live = await make(id);
+    const sourceId = await sourceOf(id);
+    const report = sourceId ? await signing.current(kind, sourceId) : null;
+    const title = report ? report.title : live.title;
+    const logged = { vacancyId: live.vacancyId, candidateIds: live.candidateIds };
+    if (req.query.format === 'docx') {
+      const buffer = await signing.docx(title, report ? signing.unsigned(report) : signing.blankTokens(live.html));
+      await accessLog.record(req, { action: `${action} (Word copy)`, ...logged });
+      if (req.query.preview) return res.json({ title, html: await htmlOfDocx(buffer) });
+      res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+      res.set('Content-Disposition', `attachment; filename="${fileNameOf(title)}"`);
+      return res.send(buffer);
+    }
+    await accessLog.record(req, { action, ...logged });
+    res.json({
+      title,
+      html: report ? signing.signed(report) : signing.blankTokens(live.html),
+      signing: report ? signing.status(report) : null
+    });
+  });
+}
+
+const exerciseOf = async (vacancyId) => (await prisma.shortlistExercise.findUnique({ where: { vacancyId }, select: { id: true } }))?.id;
+const panelOf = async (vacancyId) => (await prisma.interviewPanel.findUnique({ where: { vacancyId }, select: { id: true } }))?.id;
 
 // The candidate's own offer letter, once the offer is issued. Opening it
 // counts as viewing the offer.
@@ -85,8 +128,8 @@ module.exports = {
   interviewInvitation: documentHandler('interviewId', documents.interviewInvitation, 'Printed an interview invitation letter'),
   regretLetter: documentHandler('applicationId', documents.regretLetter, 'Printed a regret letter'),
   excoShortlist: documentHandler('id', documents.excoShortlist, 'Printed the interview shortlist for EXCO'),
-  interviewReport: documentHandler('id', documents.interviewReport, 'Printed the oral interview report'),
-  shortlistingReport: documentHandler('id', documents.shortlistingReport, 'Printed the shortlisting report'),
-  stageReport: documentHandler('stageId', documents.stageReport, 'Printed a cut-off stage report'),
+  interviewReport: reportHandler('id', 'Interview', panelOf, documents.interviewReport, 'Opened the oral interview report'),
+  shortlistingReport: reportHandler('id', 'Shortlisting', exerciseOf, documents.shortlistingReport, 'Opened the shortlisting report'),
+  stageReport: reportHandler('stageId', 'Stage', async (id) => id, documents.stageReport, 'Opened a cut-off stage report'),
   candidateOfferLetter, listTemplates, getTemplate, previewTemplate, saveTemplate, resetTemplate
 };

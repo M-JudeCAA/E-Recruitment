@@ -1,4 +1,5 @@
 const prisma = require('../config/db');
+const signing = require('../services/reportSigningService');
 const rules = require('../services/selectionStageService');
 const verification = require('../services/committeeVerificationService');
 const accessLog = require('../services/accessLogService');
@@ -17,7 +18,7 @@ const { broadcastDashboardEvent } = require('../realtime/dashboardSocket');
 
 const SCOPE = 'stage';
 
-async function loadAssessor(req, res, { verified = true } = {}) {
+async function loadAssessor(req, res, { verified = true, forSigning = false } = {}) {
   const assessor = await prisma.selectionStageAssessor.findUnique({
     where: { token: req.params.token },
     include: { stage: { include: { vacancy: { select: { id: true, jobRef: true, title: true } } } } }
@@ -26,7 +27,12 @@ async function loadAssessor(req, res, { verified = true } = {}) {
   req.committeeMember = { id: assessor.id, name: `${assessor.name} (${assessor.stage.name} assessor)`, email: assessor.email };
   const { stage } = assessor;
   if (stage.status === 'Setup') { res.status(410).json({ error: 'This stage hasn\'t started yet - HR will let you know' }); return null; }
-  if (stage.status !== 'Recording') { res.status(410).json({ error: `The ${stage.name} results are closed. Thank you.` }); return null; }
+  if (stage.status !== 'Recording') {
+    // Closed (or decided): the link opens only the report, for the assessors
+    // who sign it (17 Dec 2026) - and the sign-in that gets them there.
+    req.signingReport = forSigning || !verified ? await signing.openForSigning('Stage', stage.id, `stage:${assessor.id}`) : null;
+    if (!req.signingReport) { res.status(410).json({ error: `The ${stage.name} results are closed. Thank you.` }); return null; }
+  }
   if (verified && !verification.isVerified(req, assessor, new Date(), SCOPE)) {
     const method = verification.methodFor(assessor);
     res.status(401).json({
@@ -125,8 +131,11 @@ async function signOut(req, res) {
 
 // GET - the candidates at the stage and the assessor's own marks.
 async function view(req, res) {
-  const assessor = await loadAssessor(req, res);
+  const assessor = await loadAssessor(req, res, { forSigning: true });
   if (!assessor) return;
+  if (req.signingReport) {
+    return res.json(signing.closedView({ name: assessor.name, vacancy: assessor.stage.vacancy, report: req.signingReport, key: `stage:${assessor.id}` }));
+  }
   const { stage } = assessor;
   const [results, mine] = await Promise.all([
     prisma.selectionStageResult.findMany({
@@ -192,4 +201,14 @@ async function saveMark(req, res) {
   return view(req, res);
 }
 
-module.exports = { sendCode, verify, signInWithMicrosoft, signOut, view, saveMark };
+
+// Once closed (17 Dec 2026) the link opens the report for the member to sign.
+// POST /:token/report/sign - they sign it (reportSigningService).
+async function signReport(req, res) {
+  const assessor = await loadAssessor(req, res, { forSigning: true });
+  if (!assessor) return;
+  if (!req.signingReport) return res.status(409).json({ error: 'The report is ready to sign once the stage has closed' });
+  return signing.signOnLink(req, res, { report: req.signingReport, key: `stage:${assessor.id}`, name: assessor.name, method: verification.methodFor(assessor) });
+}
+
+module.exports = { signReport, sendCode, verify, signInWithMicrosoft, signOut, view, saveMark };

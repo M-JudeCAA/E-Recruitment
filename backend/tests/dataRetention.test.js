@@ -75,7 +75,8 @@ describe('erasing a candidate', () => {
       workExperience: many(), education: many(), examGrade: many(), certificate: many(), internalProfile: many(),
       verificationToken: many(), candidateNotification: many(), candidateTagging: many(), applicantSurvey: many(), bulkEmailRecipient: many(),
       applicationDocument: many(), application: many(), interviewRound: many(), interviewScore: many(), selectionStageResult: many(), selectionStageMark: many(), interviewScoreChange: many(), shortlistRating: many(), auditLog: many(), activityLog: many(),
-      candidate: { update: jest.fn() }, dataPurgeLog: { create: jest.fn() }
+      candidate: { update: jest.fn() }, dataPurgeLog: { create: jest.fn() },
+      exerciseReport: { findMany: jest.fn().mockResolvedValue([]), update: jest.fn() }
     };
     prisma.$transaction.mockImplementation((fn) => fn(tx));
     prisma.candidate.findUnique.mockResolvedValue({
@@ -100,6 +101,21 @@ describe('erasing a candidate', () => {
       where: { entityType: 'ApplicationSnapshot', entityId: { in: [31] } },
       data: { payload: expect.objectContaining({ erased: true }) }
     });
+  });
+
+  test('takes their name out of the reports members signed (17 Dec 2026)', async () => {
+    prisma.candidate.findUnique.mockResolvedValue({
+      id: 9, fullName: "Grace O'Neil", purgedAt: null, photoUrl: null, internalProfile: null,
+      applications: [{ id: 31, vacancyId: 4, status: 'Rejected', cvUrl: null, coverLetterUrl: null, documents: [], offer: null, interviewRounds: [] }]
+    });
+    tx.exerciseReport.findMany.mockResolvedValue([
+      { id: 1, html: "<td>Grace O'Neil</td><td>Passed</td> ... Grace O&#39;Neil (rank 2)" },
+      { id: 2, html: '<td>Someone else</td>' }
+    ]);
+    await purge.purgeCandidate(9, { reason: 'ErasureRequest' });
+    expect(tx.exerciseReport.findMany).toHaveBeenCalledWith({ where: { vacancyId: { in: [4] } }, select: { id: true, html: true } });
+    expect(tx.exerciseReport.update).toHaveBeenCalledTimes(1);
+    expect(tx.exerciseReport.update).toHaveBeenCalledWith({ where: { id: 1 }, data: { html: '<td>Removed candidate 9</td><td>Passed</td> ... Removed candidate 9 (rank 2)' } });
   });
 
   test('keeps their survey ratings but not what they wrote', async () => {

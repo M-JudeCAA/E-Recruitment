@@ -13,6 +13,8 @@ router.post('/:token/verify', panelCodeLimiters, controller.verify);
 router.post('/:token/entra', panelCodeLimiters, controller.signInWithMicrosoft);
 router.delete('/:token/session', controller.signOut);
 router.get('/:token', controller.view);
+// Once closed: the member signs the report (17 Dec 2026).
+router.post('/:token/report/sign', controller.signReport);
 router.get('/:token/advert', controller.advert);
 router.get('/:token/candidates/:roundId', controller.candidate);
 router.put('/:token/candidates/:roundId/marks', controller.saveMarks);
