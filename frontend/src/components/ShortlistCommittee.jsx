@@ -16,6 +16,7 @@ import ReasonDialog from './ReasonDialog';
 import InfoTip from './InfoTip';
 import SheetLock from './SheetLock';
 import SheetSection from './SheetSection';
+import SeatHandovers from './SeatHandovers';
 import { ReportButton } from './ReportViewer';
 import { inputStyle, sectionLabel, hintText, chipStyle } from './interviews/formStyles';
 import { BAND_LABELS, CONSENSUS_LABELS, QUALIFIED_BANDS, STAGE_LABELS, PASS_MARK, ratingLabel, sheetPoints, formatPoints } from '../utils/shortlistCommittee';
@@ -248,6 +249,7 @@ function MembersEditor({ members, editable, onAdd, onRemove, onMakeChair, onSetS
             {m.isSecretary && <span style={{ ...hintText, color: 'var(--color-primary)' }}><PenLine size={12} /> secretary</span>}
             <span style={{ display: 'block', ...hintText }}>{m.email}</span>
             {m.externalReason && <span style={{ display: 'block', ...hintText }}><strong>From outside UCAA:</strong> {m.externalReason}</span>}
+            {m.tookOverFrom && <span style={{ display: 'block', ...hintText }}>Took over from {m.tookOverFrom}</span>}
           </span>
           {m.assigned != null && m.assigned > 0 && (
             <span style={hintText}>
@@ -637,6 +639,8 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
                 onAdd={addMember} onRemove={removeMember} onMakeChair={membersEditable ? makeChair : null} onSetSecretary={membersEditable ? setSecretary : null} />
             );
           })()}
+          <SeatHandovers kind="Shortlisting" seats={exercise.members} former={exercise.formerMembers} handovers={exercise.handovers}
+            staffRole={staffRole} internalDomains={data.internalDomains} open={exercise.nominationStatus === 'Approved'} onChanged={() => { load(); onChanged?.(); }} />
           <NominationPanel exercise={exercise} canEdit={canEdit} isDhra={isDhra} busy={busy}
             onSubmit={submitNomination} onApprove={approveNomination} onReturn={() => setReturning(true)} />
           {canEdit && <div style={{ marginBottom: 12 }}>{accessEnd}</div>}
@@ -697,6 +701,8 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
           </p>
           <MembersEditor members={exercise.members} editable={false} busy={busy}
             onMakeChair={canEdit ? makeChair : null} onSetSecretary={canEdit ? setSecretary : null} onReissue={canEdit ? reissue : null} />
+          <SeatHandovers kind="Shortlisting" seats={exercise.members} former={exercise.formerMembers} handovers={exercise.handovers}
+            staffRole={staffRole} internalDomains={data.internalDomains} open={true} onChanged={() => { load(); onChanged?.(); }} />
           {canEdit && <CoverageList coverage={exercise.coverage} onAdd={addRater} busy={busy} />}
           {canEdit && <div style={{ margin: '12px 0', display: 'flex', gap: 12, flexWrap: 'wrap' }}>{moderationDeadlineField}{accessEnd}</div>}
           {canEdit && (
@@ -726,6 +732,8 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
               )}
               <MembersEditor members={exercise.members} editable={false} busy={busy}
                 onMakeChair={canEdit ? makeChair : null} onSetSecretary={canEdit ? setSecretary : null} onReissue={canEdit ? reissue : null} />
+              <SeatHandovers kind="Shortlisting" seats={exercise.members} former={exercise.formerMembers} handovers={exercise.handovers}
+                staffRole={staffRole} internalDomains={data.internalDomains} open onChanged={() => { load(); onChanged?.(); }} />
               {canEdit && <div style={{ marginBottom: 12 }}>{moderationDeadlineField}</div>}
             </>
           )}

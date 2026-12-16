@@ -1,4 +1,5 @@
 const express = require('express');
+const { casing } = require('../utils/textCase');
 const controller = require('../controllers/interviewPanelistController');
 const { panelLimiters, panelCodeLimiters } = require('../middleware/rateLimit');
 const { uploadSupportingDocument } = require('../middleware/upload');
@@ -15,6 +16,10 @@ router.delete('/:token/session', controller.signOut);
 router.get('/:token', controller.view);
 // Once closed: the member signs the report (17 Dec 2026).
 router.post('/:token/report/sign', controller.signReport);
+// Handing over their place (17 Dec 2026).
+router.get('/:token/handover', controller.handover);
+router.post('/:token/handover', casing({ name: 'name', title: 'title' }), controller.requestHandover);
+router.delete('/:token/handover', controller.withdrawHandover);
 router.get('/:token/advert', controller.advert);
 router.get('/:token/candidates/:roundId', controller.candidate);
 router.put('/:token/candidates/:roundId/marks', controller.saveMarks);

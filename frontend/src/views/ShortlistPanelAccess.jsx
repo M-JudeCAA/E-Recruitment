@@ -14,6 +14,7 @@ import { essentialOptions, desirableLabels, desirableValues, ratingLabel, format
 import Pagination, { usePagination } from '../components/Pagination';
 import { Chips } from '../components/workspace/ui';
 import { Profile, AdvertPane, CodeSignIn, MicrosoftSignIn, ReportSigning } from '../components/panel/PanelShared';
+import OwnHandover from '../components/panel/OwnHandover';
 import { showDateTime } from '../utils/dates';
 import { CriteriaEditor } from '../components/ShortlistCommittee';
 import SheetLock from '../components/SheetLock';
@@ -767,6 +768,7 @@ export default function ShortlistPanelAccess() {
         <PageHeader title={`Shortlisting - ${ctx.vacancy.jobRef} ${ctx.vacancy.title}`} subtitle={`Hi ${ctx.name}${roleText}. Rating hasn't opened yet.`}
           actions={<Button variant="ghost" onClick={signOut}><LogOut size={14} /> Sign out</Button>} />
         <CommitteeSetup token={token} ctx={ctx} onUpdated={(next) => (next ? setCtx(next) : load())} />
+        <OwnHandover apiBase={`/api/shortlist-panel/${token}`} />
       </>
     );
   }
@@ -908,6 +910,7 @@ export default function ShortlistPanelAccess() {
           )}
         </>
       )}
+      <OwnHandover apiBase={`/api/shortlist-panel/${token}`} />
     </>
   );
 }

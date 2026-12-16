@@ -155,3 +155,40 @@ describe('EXCO’s decision', () => {
     expect(prisma.application.updateMany).not.toHaveBeenCalled();
   });
 });
+
+describe('an assessor\'s place handed over (17 Dec 2026)', () => {
+  const stagePanel = require('../src/controllers/stagePanelController');
+  const verification = require('../src/services/committeeVerificationService');
+  const recording = { ...stage({ recordedBy: 'Panel', status: 'Recording' }), vacancy: { id: 3, jobRef: 'UCAA/1', title: 'Accountant' } };
+  const dan = { id: 31, stageId: 7, name: 'Dan Assessor', email: 'dan@caa.co.ug', token: 'd31', replacedAt: new Date('2026-12-17T08:00:00Z'), replacedById: 33, replacesId: null };
+  const eve = { id: 33, stageId: 7, name: 'Eve New', email: 'eve@caa.co.ug', token: 'e33', replacedAt: null, replacedById: null, replacesId: 31 };
+  beforeEach(() => {
+    jest.spyOn(verification, 'isVerified').mockReturnValue(true);
+    prisma.selectionStageAssessor.findMany.mockResolvedValue([dan, eve]);
+    prisma.selectionStageResult.findUnique.mockResolvedValue({ id: 1, stageId: 7, applicationId: 1, absent: false });
+  });
+
+  test('the link of who handed over is closed while results are recorded', async () => {
+    prisma.selectionStageAssessor.findUnique.mockResolvedValue({ ...dan, stage: recording });
+    const res = await call(stagePanel.view, { params: { token: 'd31' } });
+    expect(res.status).toHaveBeenCalledWith(410);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'SEAT_HANDED_OVER' }));
+  });
+
+  test('the substitute sees what was submitted before and can\'t change it', async () => {
+    prisma.selectionStageAssessor.findUnique.mockResolvedValue({ ...eve, stage: recording });
+    prisma.selectionStageMark.findMany.mockResolvedValue([{ assessorId: 31, applicationId: 1, mark: 72, fit: null, comment: null, submittedAt: new Date() }]);
+    prisma.selectionStageResult.findMany.mockResolvedValue([
+      result(1, 'Ann'), result(2, 'Bob')
+    ]);
+    const view = await call(stagePanel.view, { params: { token: 'e33' } });
+    expect(view.json.mock.calls[0][0].candidates).toEqual([
+      expect.objectContaining({ applicationId: 1, mark: null, submitted: true, inheritedFrom: 'Dan Assessor' }),
+      expect.objectContaining({ applicationId: 2, mark: null, submitted: false, inheritedFrom: null })
+    ]);
+    const res = await call(stagePanel.saveMark, { params: { token: 'e33', applicationId: '1' }, body: { mark: 50, submit: true } });
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'SEAT_ALREADY_SCORED' }));
+    expect(prisma.selectionStageMark.upsert).not.toHaveBeenCalled();
+  });
+});

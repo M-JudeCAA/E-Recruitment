@@ -577,7 +577,7 @@ describe('UAT, 3 Dec 2026: what members see, the secretary and the deadlines', (
 
     test('is named like the chair - one at a time, audited', async () => {
       await call(2, { isSecretary: true });
-      expect(prisma.shortlistMember.updateMany).toHaveBeenCalledWith({ where: { exerciseId: 7, isSecretary: true }, data: { isSecretary: false } });
+      expect(prisma.shortlistMember.updateMany).toHaveBeenCalledWith({ where: { exerciseId: 7, isSecretary: true, replacedAt: null }, data: { isSecretary: false } });
       expect(prisma.shortlistMember.update).toHaveBeenCalledWith({ where: { id: 2 }, data: { isSecretary: true } });
       expect(prisma.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'Shortlisting committee secretary named' }) });
     });

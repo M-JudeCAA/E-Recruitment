@@ -37,6 +37,8 @@ const KINDS = {
   presentShortlist: { taskType: 'ShortlistSentToDhra', role: 'Director', what: 'shortlisting report' },
   committee: { taskType: 'CommitteeNominationSubmitted', role: 'Director', what: 'shortlisting committee' },
   interviewPanel: { taskType: 'InterviewPanelSubmitted', role: 'Director', what: 'interview panel' },
+  // A committee member, panelist or assessor handing over their place (17 Dec 2026).
+  seatHandover: { taskType: 'SeatHandoverRequested', role: 'Principal_HR_Officer', upTo: 'Director', what: 'handover' },
   directorate: { taskType: 'DirectorateApproval', role: 'Principal_HR_Officer', what: 'directorate' },
   department: { taskType: 'DepartmentApproval', role: 'Principal_HR_Officer', what: 'department' },
   position: { taskType: 'PositionApproval', role: 'Principal_HR_Officer', what: 'title' }

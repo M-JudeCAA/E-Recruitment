@@ -24,6 +24,8 @@ const approvalNotices = require('../services/approvalNotificationService');
 const internalVerification = require('../services/internalVerificationService');
 const hiringManagers = require('../services/hiringManagerService');
 const auditService = require('../services/auditService');
+const seatHandovers = require('../services/seatHandoverService');
+const { seatHolders } = require('../utils/seats');
 
 // HR's side of the shortlisting committee (shortlistCommitteeService.js has
 // the ranking rules). HR builds the assessment sheet, invites the committee,
@@ -206,12 +208,17 @@ function coverageOf(exercise, rows) {
 
 function memberProgress(exercise, assignments) {
   const criterionIds = exercise.criteria.map((c) => c.id);
+  // A substitute's seat holds the assignments a member before them submitted
+  // (they stay under that member and count), so its progress counts them.
+  const holders = seatHolders(exercise.members, exercise.formerMembers || []);
+  const formerById = new Map((exercise.formerMembers || []).map((f) => [f.id, f]));
   return exercise.members.map((m) => {
-    const mine = assignments.filter((a) => a.memberId === m.id);
+    const mine = assignments.filter((a) => (holders.get(a.memberId) ?? a.memberId) === m.id);
     const done = mine.filter((a) => a.conflictAt || criterionIds.every((id) => a.ratings.some((r) => r.criterionId === id)));
     return {
       id: m.id, name: m.name, email: m.email, isChair: m.isChair, isSecretary: m.isSecretary, submittedAt: m.submittedAt, externalReason: m.externalReason,
-      assigned: mine.length, completed: done.length, conflicts: mine.filter((a) => a.conflictAt).length
+      assigned: mine.length, completed: done.length, conflicts: mine.filter((a) => a.conflictAt).length,
+      tookOverFrom: m.replacesId ? formerById.get(m.replacesId)?.name ?? null : null
     };
   });
 }
@@ -280,7 +287,7 @@ async function get(req, res) {
 
   const { assignments, rows } = exercise.status === 'Setup' ? { assignments: [], rows: [] } : await computeRanking(exercise);
   const showResults = ['Moderation', 'Closed'].includes(exercise.status);
-  const { members, decisions, ...rest } = exercise;
+  const { members, decisions, formerMembers, ...rest } = exercise;
   const peopleIds = [exercise.nominationSubmittedById, exercise.nominationDecidedById].filter(Boolean);
   const people = peopleIds.length ? await prisma.staffUser.findMany({ where: { id: { in: peopleIds } }, select: { id: true, name: true } }) : [];
   res.json({
@@ -293,6 +300,9 @@ async function get(req, res) {
       // instead of offering Approve and refusing it.
       nominationSubmittedByYou: Boolean(exercise.nominationSubmittedById) && exercise.nominationSubmittedById === req.user.id,
       members: memberProgress(exercise, assignments),
+      // Who handed over their place, and every handover asked for (17 Dec 2026).
+      formerMembers: seatHandovers.formerSeats(formerMembers),
+      handovers: await seatHandovers.forSource('Shortlisting', exercise.id),
       decisions,
       proposedCount: await model.countByStatus(vacancyId, ['ShortlistProposed']),
       approvedCount: await model.countByStatus(vacancyId, PAST_SHORTLIST),
@@ -822,7 +832,7 @@ async function closeExercise(req, exercise, { staffId = null, byName = null } = 
     await signing.afterClose({
       kind: 'Shortlisting', sourceId: exercise.id, vacancyId: exercise.vacancyId,
       make: () => documents.shortlistingReport(exercise.vacancyId),
-      people: new Map((exercise.members || []).map((m) => [`committee:${m.id}`, m])),
+      people: new Map([...(exercise.members || []), ...(exercise.formerMembers || [])].map((m) => [`committee:${m.id}`, m])),
       email: (m) => emailMember(m, vacancy, exercise, 'signReport')
     });
   }

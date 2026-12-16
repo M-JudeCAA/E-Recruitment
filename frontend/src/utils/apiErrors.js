@@ -6,6 +6,22 @@
 
 // code -> { title, next }: next is the "what now" line under the message.
 export const BLOCKING_ERRORS = {
+  HANDOVER_DECIDED: {
+    title: 'Already dealt with',
+    next: 'Someone else has approved, refused or withdrawn this handover. The page now shows where it stands.'
+  },
+  HANDOVER_PENDING: {
+    title: 'A handover is already waiting',
+    next: 'A Principal HR Officer approves or refuses the one waiting first - or whoever asked for it withdraws it.'
+  },
+  HANDOVER_NEEDS_PHRO: {
+    title: 'A Principal HR Officer approves handovers',
+    next: 'Send it for approval instead - a Principal HR Officer, Manager or Director approves it.'
+  },
+  SEAT_HANDED_OVER: {
+    title: 'That place has been handed over',
+    next: 'Someone has already taken over this place. Refresh the page to see who.'
+  },
   EXCO_ORDER: {
     title: 'EXCO set the order of appointment',
     next: 'EXCO changed the order on the interview report. Keep the candidates it placed in its order on the merit list.'

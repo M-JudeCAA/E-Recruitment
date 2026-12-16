@@ -7,6 +7,7 @@ const model = require('../models/interviewPanelModel');
 const vacancyModel = require('../models/vacancyModel');
 const rules = require('../services/interviewPanelService');
 const auditService = require('../services/auditService');
+const seatHandovers = require('../services/seatHandoverService');
 const verification = require('../services/committeeVerificationService');
 const approvalNotices = require('../services/approvalNotificationService');
 const conflictOfInterest = require('../services/conflictOfInterestService');
@@ -26,6 +27,7 @@ const { broadcastDashboardEvent } = require('../realtime/dashboardSocket');
 const { ROLE_RANK } = require('../middleware/auth');
 const { fileUrl } = require('../middleware/upload');
 const { removeUploads } = require('../utils/uploadFiles');
+const { seatHolders } = require('../utils/seats');
 const excoDecisions = require('../services/excoDecisionService');
 
 // HR's side of a vacancy's interview panel (UAT, 8 Dec 2026 - scoring in
@@ -120,11 +122,16 @@ function scorersOf(panel, round) {
 /** Every round the panel scores, with its result (interviewPanelService.resultFor), ranked. */
 async function computeResults(panel) {
   const rounds = await model.findRounds(panel.id);
-  const byId = new Map(panel.panelists.map((p) => [p.id, p]));
+  // Marks a panelist gave before handing over their seat still count, in the seat their substitute holds.
+  const everyone = [...panel.panelists, ...(panel.formerPanelists || [])];
+  const byId = new Map(everyone.map((p) => [p.id, p]));
+  const holders = seatHolders(panel.panelists, panel.formerPanelists || []);
   const rows = rounds.map((r) => {
     const scores = r.panelScores.filter((s) => byId.has(s.panelistId)).map((s) => ({
       scoreId: s.id,
       panelistId: s.panelistId,
+      seatId: holders.get(s.panelistId),
+      handedOver: Boolean(byId.get(s.panelistId).replacedAt),
       name: byId.get(s.panelistId).name,
       submitted: Boolean(s.submittedAt),
       conflict: Boolean(s.conflictAt),
@@ -269,19 +276,26 @@ async function get(req, res) {
   const peopleIds = [panel.nominationSubmittedById, panel.nominationDecidedById, panel.excoUploadedById].filter(Boolean);
   const people = peopleIds.length ? await prisma.staffUser.findMany({ where: { id: { in: peopleIds } }, select: { id: true, name: true } }) : [];
   const nameOf = (id) => people.find((p) => p.id === id) || null;
-  const { panelists, ...rest } = panel;
+  const { panelists, formerPanelists, ...rest } = panel;
   panel = {
     ...rest,
+    // Who handed over their place, and every handover asked for (17 Dec 2026).
+    formerPanelists: seatHandovers.formerSeats(formerPanelists).map((p) => ({
+      ...p, scored: rows.filter((r) => r.scores.some((s) => s.panelistId === p.id && s.submitted)).length
+    })),
+    handovers: await seatHandovers.forSource('Interview', panel.id),
     nominationSubmittedBy: nameOf(panel.nominationSubmittedById),
     nominationDecidedBy: nameOf(panel.nominationDecidedById),
     excoUploadedBy: nameOf(panel.excoUploadedById),
     nominationSubmittedByYou: Boolean(panel.nominationSubmittedById) && panel.nominationSubmittedById === req.user.id,
     totalMarks: rules.TOTAL_MARKS,
     assessments: rules.assessmentsOf(panel),
+    // A substitute's count includes what the panelist before them in the seat submitted.
     panelists: panelists.map((p) => ({
       id: p.id, name: p.name, email: p.email, title: p.title, isChair: p.isChair, isSecretary: p.isSecretary, externalReason: p.externalReason,
       verifiedAt: p.verifiedAt,
-      scored: rows.filter((r) => r.scores.some((s) => s.panelistId === p.id && s.submitted)).length
+      scored: rows.filter((r) => r.scores.some((s) => (s.seatId ?? s.panelistId) === p.id && s.submitted)).length,
+      tookOverFrom: p.replacesId ? (formerPanelists || []).find((f) => f.id === p.replacesId)?.name ?? null : null
     })),
     rounds: rows.map((r) => toHrRow(panel, r)),
     // EXCO's decisions on the interview report, newest first.
@@ -820,7 +834,7 @@ async function closePanel(req, panel, { force = false, staffId = null, byName = 
   await signing.afterClose({
     kind: 'Interview', sourceId: panel.id, vacancyId: panel.vacancyId,
     make: () => documents.interviewReport(panel.vacancyId),
-    people: new Map((panel.panelists || []).map((p) => [`interview:${p.id}`, p])),
+    people: new Map([...(panel.panelists || []), ...(panel.formerPanelists || [])].map((p) => [`interview:${p.id}`, p])),
     email: (p) => emailPanelist(p, vacancy, panel, { signReport: true })
   });
   broadcastDashboardEvent('InterviewPanelUpdated', { vacancyId: panel.vacancyId });

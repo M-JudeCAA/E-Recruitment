@@ -22,6 +22,10 @@ async function vacancyIdOf(model, id) {
     if (model === 'offer') return (await prisma.offer.findUnique({ where: { id }, select: { application: { select: { vacancyId: true } } } }))?.application?.vacancyId || null;
     if (model === 'application') return (await prisma.application.findUnique({ where: { id }, select: { vacancyId: true } }))?.vacancyId || null;
     if (model === 'exercise') return (await prisma.shortlistExercise.findUnique({ where: { id }, select: { vacancyId: true } }))?.vacancyId || null;
+    if (model === 'seatHandover') {
+      const h = await prisma.seatHandover.findUnique({ where: { id }, select: { vacancyId: true, kind: true } });
+      return h ? { vacancyId: h.vacancyId, tab: h.kind === 'Shortlisting' ? 'committee' : 'interviews' } : null;
+    }
     if (model === 'interviewPanel') return (await prisma.interviewPanel.findUnique({ where: { id }, select: { vacancyId: true } }))?.vacancyId || null;
   } catch {
     return null;
@@ -64,6 +68,14 @@ async function linkFor(taskType, taskId) {
       return vacancyTab(taskId, 'interviews');
     case 'ReserveListLapsed':
       return vacancyTab(taskId, 'merit');
+    case 'SeatHandoverRequested': {
+      const h = await vacancyIdOf('seatHandover', taskId);
+      return inboxItem(`seat-handover-${taskId}`, h ? vacancyTab(h.vacancyId, h.tab) : '/hr');
+    }
+    case 'SeatHandoverDecided': {
+      const h = await vacancyIdOf('seatHandover', taskId);
+      return h ? vacancyTab(h.vacancyId, h.tab) : '/hr';
+    }
     case 'InterviewPanelDecided':
       return vacancyTab(await vacancyIdOf('interviewPanel', taskId), 'interviews');
     case 'VacancyReturned':

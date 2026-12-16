@@ -13,7 +13,8 @@ const vacancyModel = require('../models/vacancyModel');
 const { toPublicVacancy } = require('../utils/publicVacancy');
 const verification = require('../services/committeeVerificationService');
 const { sendMail } = require('../utils/mailer');
-const { escapeHtml } = require('../utils/interviewFormat');
+const { escapeHtml, formatDay, localDay } = require('../utils/interviewFormat');
+const showDate = (d) => formatDay(localDay(d));
 const { verifyIdToken, EntraAuthError } = require('../services/entraAuthService');
 const { internalFrontendUrl } = require('../config/frontendUrl');
 
@@ -52,6 +53,9 @@ async function loadMember(req, res, { verified = true, forSigning = false } = {}
   // Who is acting through the link, for the audit and activity logs.
   req.committeeMember = { id: member.id, name: member.name, email: member.email };
   const { status } = member.exercise;
+  // Handed over (17 Dec 2026): nothing more to do here - after the close the
+  // link still opens the report, when their submitted ratings count.
+  if (member.replacedAt && status !== 'Closed') { res.status(410).json({ error: `You handed over your place on this committee on ${showDate(member.replacedAt)}. Thank you.`, code: 'SEAT_HANDED_OVER' }); return null; }
   if (status === 'Setup' && !setupAccess(member.exercise, member)) { res.status(410).json({ error: 'Rating has not opened yet - HR will let you know' }); return null; }
   if (status === 'Closed') {
     // Closed: the link opens only the report, for the members who sign it
@@ -830,7 +834,11 @@ async function signReport(req, res) {
   return signing.signOnLink(req, res, { report: req.signingReport, key: `committee:${member.id}`, name: member.name, method: verification.methodFor(member) });
 }
 
+// Handing over their place (17 Dec 2026, services/seatHandoverService.js).
+const { handover, requestHandover, withdrawHandover } = require('../services/seatHandoverService').linkHandlers('Shortlisting', (req, res) => loadMember(req, res));
+
 module.exports = {
+  handover, requestHandover, withdrawHandover,
   signReport, sendCode, verify, signInWithMicrosoft, signOut, view, applicant, advert, scores, revise, saveRatings, declareConflict, submit, decide, close, file, filePreview,
   updateSheet, lockSheet, openRating, startModeration, endDiscussion, reopenDiscussion, withdrawRuling, reviewPhase, pendingFor, disputesFor
 };
