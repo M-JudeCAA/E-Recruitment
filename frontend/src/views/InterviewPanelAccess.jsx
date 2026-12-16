@@ -480,7 +480,9 @@ export default function InterviewPanelAccess() {
         <>
           <p style={muted}>
             {done} of {ctx.candidates.length} {ctx.scores ? 'done' : 'scored by the panel'}. The score sheet is out of {TOTAL_MARKS}
-            {ctx.assessments?.length ? `. ${finalScoreLine(ctx.assessments)} ` : ', '}and {ctx.passMark} passes.
+            {ctx.assessments?.length
+              ? `. ${finalScoreLine(ctx.assessments)} A final score of ${ctx.passMark} or more passes.`
+              : `, and ${ctx.passMark} passes.`}
           </p>
           <Card style={{ padding: 0, overflow: 'hidden' }}>
             {ctx.candidates.length === 0 && <p style={{ ...muted, margin: 0, padding: 12 }}>No interviews booked yet.</p>}
