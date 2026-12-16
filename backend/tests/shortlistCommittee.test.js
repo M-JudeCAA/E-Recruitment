@@ -701,6 +701,8 @@ describe('scoring 2 at the joint review', () => {
       const body = res.json.mock.calls[0][0];
       expect(body.review).toMatchObject({ phase: 'discussion', stillSplit: 1, canEndDiscussion: true, canReopenDiscussion: false });
       expect(body.pending.map((p) => p.key)).toEqual(['review', 'endDiscussion']);
+      // The chair is not told to wait for the chair.
+      expect(body.pending[0].text).toMatch(/before you end the discussion/);
       expect(body.disputes[0].items[0]).toMatchObject({ canRevise: true });
     });
 
@@ -741,18 +743,36 @@ describe('scoring 2 at the joint review', () => {
 
       prisma.shortlistDecision.deleteMany.mockResolvedValue({ count: 1 });
       asMember(0, { rulingStartedAt: new Date(), decisions: [decision] });
-      const res = await call('withdrawRuling', 't1', { applicationId: 100, criterionId: 'e1e1e1', reason: 'Ruled on the wrong criterion' });
+      const res = await call('withdrawRuling', 't1', { applicationId: 100, criterionId: 'e1e1e1', reason: 'Ruled on the wrong criterion.' });
       expect(res.status).not.toHaveBeenCalled();
       expect(prisma.shortlistDecision.deleteMany).toHaveBeenCalledWith({ where: { id: 9 } });
       expect(prisma.shortlistExercise.update).toHaveBeenCalledWith({
         where: { id: 7 },
         data: expect.objectContaining({
           rulingStartedAt: null,
-          withdrawnRulings: [expect.objectContaining({ outcome: 'Met', by: 'Chair Person', withdrawnBy: 'Chair Person', withdrawnReason: 'Ruled on the wrong criterion' })]
+          withdrawnRulings: [expect.objectContaining({ outcome: 'Met', by: 'Chair Person', withdrawnBy: 'Chair Person', withdrawnReason: 'Ruled on the wrong criterion.' })]
         })
       });
       expect(sendMail.mock.calls.map(([m]) => m.to).sort()).toEqual(['three@example.test', 'two@example.test']);
       expect(sendMail.mock.calls[0][0].html).toMatch(/open again.*withdrew the ruling/s);
+      // A reason ending in a full stop doesn't get a second one.
+      expect(sendMail.mock.calls[0][0].html).toMatch(/wrong criterion\. You can change/);
+      expect(sendMail.mock.calls[0][0].html).not.toMatch(/criterion\.\./);
+    });
+
+    test('a vote changed at the review is shown with the reason for the change, not the comment on the vote it replaced', async () => {
+      const votes = assignmentsFor({ 100: [[2, 3], [2, 3], [2, 3]] });
+      votes[2].ratings[0].comment = 'No relevant degree on file';
+      prisma.shortlistAssignment.findMany.mockResolvedValue(votes);
+      prisma.shortlistRatingChange.findMany.mockResolvedValue([{
+        assignmentId: 1002, criterionId: 'e1e1e1', fromValue: 0, toValue: 2, reason: 'Transcript checked', memberName: 'Member Three',
+        changedAt: new Date('2026-12-16T09:00:00Z'), assignment: { applicationId: 100, memberId: 3 }
+      }]);
+      asMember(1);
+      prisma.shortlistAssignment.findMany.mockResolvedValueOnce([{ applicationId: 100, calibration: false, conflictAt: null, ratings: [], application: { id: 100, candidate: { fullName: 'Candidate 100' } } }]);
+      const res = await call('view', 't2');
+      const [item] = res.json.mock.calls[0][0].disputes[0].items;
+      expect(item.ratings.find((r) => r.name === 'Member Three')).toEqual({ name: 'Member Three', value: 2, comment: 'Transcript checked' });
     });
 
     test('a member with nothing to change is told nothing is waiting; the secretary is told to close once all is settled', async () => {

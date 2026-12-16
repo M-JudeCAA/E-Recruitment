@@ -210,7 +210,7 @@ function pendingFor(exercise, member, { assignments = [], disputes = [], raters 
     if (mineToReview) {
       out.push({
         key: 'review', tab: 'disputes',
-        text: `Review ${plural(mineToReview, 'disputed item')} with the committee - change your vote, giving your reason, if the discussion has changed your mind, before the chair ends the discussion.`
+        text: `Review ${plural(mineToReview, 'disputed item')} with the committee - change your vote, giving your reason, if the discussion has changed your mind, before ${member.isChair ? 'you end' : 'the chair ends'} the discussion.`
       });
     }
     if (member.isChair && scoring >= 2 && split.length) {
