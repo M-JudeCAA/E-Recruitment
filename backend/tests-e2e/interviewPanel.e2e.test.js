@@ -25,6 +25,7 @@ beforeEach(async () => {
     hro: await createStaff('HR_Officer', 'hro@caa.co.ug'),
     shro: await createStaff('Senior_HR_Officer', 'shro@caa.co.ug'),
     phro: await createStaff('Principal_HR_Officer', 'phro@caa.co.ug'),
+    manager: await createStaff('Manager', 'manager@caa.co.ug'),
     dhra: await createStaff('Director', 'dhra@caa.co.ug')
   };
   tokens = {};
@@ -75,6 +76,16 @@ async function setUpApprovedPanel() {
   expect(expectStatus(await api(tokens.shro).post(`${base}/open`, {}), 422).body.code).toBe('NOMINATION_NOT_APPROVED');
   expectStatus(await api(tokens.shro).post(`${base}/nomination/submit`, {}), 200);
   expect(await prisma.notification.count({ where: { recipientId: staff.dhra.id, taskType: 'InterviewPanelSubmitted', channel: 'InApp' } })).toBe(1);
+  // The DHRA reviews it in the Inbox; the Manager sees it there, view-only, and is not told.
+  const key = `interview-panel-${panel.id}`;
+  const dhraItem = expectStatus(await api(tokens.dhra).get('/api/dashboard/inbox'), 200).body.items.find((i) => i.key === key);
+  expect(dhraItem.review).toEqual({ type: 'interviewPanel', vacancyId: vacancy.id, panelId: panel.id });
+  const managerItem = expectStatus(await api(tokens.manager).get('/api/dashboard/inbox'), 200).body.items.find((i) => i.key === key);
+  expect(managerItem).toMatchObject({ viewOnly: true, info: true, notice: null });
+  expect(await prisma.notification.count({ where: { recipientId: staff.manager.id, taskType: 'InterviewPanelSubmitted' } })).toBe(0);
+  const pending = expectStatus(await api(tokens.manager).get('/api/interview-panels/nominations/pending'), 200).body;
+  expect(pending.map((p) => p.panelId)).toEqual([panel.id]);
+  expectStatus(await api(tokens.manager).post(`${base}/nomination/approve`, {}), 403);
   expectStatus(await api(tokens.dhra).post(`${base}/nomination/approve`, {}), 200);
 }
 
@@ -168,6 +179,10 @@ test('panelists score in the system; closing writes the results; the merit list 
 
   const closed = expectStatus(await api(tokens.shro).post(`${base}/close`, {}), 200).body.panel;
   expect(closed.status).toBe('Closed');
+  // The report is the DHRA's to present to EXCO: told, and an Inbox item to open it.
+  expect(await prisma.notification.count({ where: { recipientId: staff.dhra.id, taskType: 'InterviewReportReady', taskId: vacancy.id, channel: 'InApp' } })).toBe(1);
+  const presenting = expectStatus(await api(tokens.dhra).get('/api/dashboard/inbox'), 200).body.items.find((i) => i.key === `vacancy-${vacancy.id}-presentInterviewReport`);
+  expect(presenting).toMatchObject({ kind: 'Present to EXCO', review: expect.objectContaining({ type: 'exco', report: 'Interview' }) });
   // Ann: 88 x 0.7 + 90 x 0.2 + 60 x 0.1 = 85.6 -> Interviewed. Bob: (50 + 55 + 66) / 3 = 57, 57 x 0.7 + 70 x 0.2 + 40 x 0.1 = 57.9 -> not successful, but nobody is told until EXCO decides.
   const after = await prisma.interviewRound.findMany({ orderBy: { id: 'asc' }, include: { application: true } });
   expect(after[0]).toEqual(expect.objectContaining({ status: 'Completed', oralScore: 88, score: 85.6, recommendation: 'Shortlist' }));

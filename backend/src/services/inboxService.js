@@ -56,7 +56,33 @@ const KIND_LABELS = {
   noApplicants: 'No applicants'
 };
 
-const REVIEW_KINDS = { approveVacancy: 'vacancy', approveCommittee: 'committee' };
+const REVIEW_KINDS = { approveVacancy: 'vacancy', approveCommittee: 'committee', sendShortlist: 'sendShortlist' };
+
+// A report with the DHRA to present to EXCO (a step's `dhra`,
+// vacancyProgressService): HR records EXCO's decision, the DHRA presents the
+// report. Directors get an item to open it; Managers see it, view-only.
+const PRESENTING = {
+  Shortlisting: {
+    what: () => 'shortlisting report',
+    key: (v) => `vacancy-${v.id}-presentShortlist`,
+    notice: (v) => ({ taskType: 'ShortlistSentToDhra', taskId: v.id, vacancyId: v.id })
+  },
+  Interview: {
+    what: () => 'interview report',
+    key: (v) => `vacancy-${v.id}-presentInterviewReport`,
+    notice: (v) => ({ taskType: 'InterviewReportReady', taskId: v.id, vacancyId: v.id })
+  },
+  Stage: {
+    what: (next) => `${next.stageName || 'cut-off stage'} report`,
+    key: (v, next) => `stage-${next.stageId}-presentReport`,
+    notice: (v, next) => ({ taskType: 'StageReportReady', taskId: next.stageId, vacancyId: v.id })
+  }
+};
+
+// A view-only item: the Manager sees what is with the DHRA, never acts on it
+// (the approval routes refuse them) - not counted as waiting for them
+// (`info`), nor reminded about (no `notice`).
+const viewOnly = (item) => ({ ...item, info: true, viewOnly: true, group: 'later', notice: null, review: item.review ? { ...item.review, viewOnly: true } : null });
 
 // The approval steps, and the notice that tells an approver about each
 // (approvalNotificationService; the reminders in
@@ -145,6 +171,25 @@ async function forStaff(req, now = new Date()) {
   for (const v of vacancies) {
     const next = progress.get(v.id)?.next;
     if (!next || ['checkOffer', 'approveOffer'].includes(next.kind)) continue; // offers are listed one by one below
+    if (next.dhra && PRESENTING[next.dhra] && rank >= ROLE_RANK.Manager) {
+      const how = PRESENTING[next.dhra];
+      const what = how.what(next);
+      const item = {
+        key: how.key(v, next),
+        kind: 'Present to EXCO',
+        title: `${v.title} · ${what}`,
+        context: `The ${what} is with you to present to EXCO. HR records EXCO’s decision with the final report and EXCO’s minute.`,
+        vacancyId: v.id,
+        jobRef: v.jobRef,
+        tab: 'interviews',
+        review: { type: 'exco', report: next.dhra, vacancyId: v.id, stageId: next.stageId || null, what },
+        waiting: waitingLabel(next.since, now),
+        since: next.since || null,
+        notice: how.notice(v, next)
+      };
+      items.push(rank >= ROLE_RANK.Director ? item
+        : viewOnly({ ...item, kind: 'With the DHRA for EXCO', context: `The ${what} is with the DHRA to present to EXCO. HR records EXCO’s decision.` }));
+    }
     const mine = next.kind === 'resubmitVacancy' ? v.createdById === me || inAudience(next.role, rank, next.upTo) : inAudience(next.role, rank, next.upTo);
     if (!mine || next.excludeStaffIds?.includes(me)) continue;
     // Theirs only through the delegation, and it is the delegator's own
@@ -169,7 +214,8 @@ async function forStaff(req, now = new Date()) {
 
   // Interview panels waiting for the DHRA (Directors, or anyone acting for
   // one) - never the one who submitted it, nor on their delegated authority.
-  if (rank >= ROLE_RANK.Director) {
+  // Managers see them, view-only.
+  if (rank >= ROLE_RANK.Manager) {
     const panels = await prisma.interviewPanel.findMany({
       where: { nominationStatus: 'Submitted', ...(notConflicted ? { vacancyId: notConflicted } : {}) },
       select: {
@@ -178,8 +224,9 @@ async function forStaff(req, now = new Date()) {
       }
     }) || [];
     for (const p of panels) {
-      if (p.nominationSubmittedById === me || (req.actingAsDelegateFor && p.nominationSubmittedById === req.actingAsDelegateFor)) continue;
-      items.push({
+      const dhra = rank >= ROLE_RANK.Director;
+      if (dhra && (p.nominationSubmittedById === me || (req.actingAsDelegateFor && p.nominationSubmittedById === req.actingAsDelegateFor))) continue;
+      const item = {
         key: `interview-panel-${p.id}`,
         kind: 'Interview panel approval',
         title: `${p.vacancy.title} · interview panel`,
@@ -188,10 +235,42 @@ async function forStaff(req, now = new Date()) {
         jobRef: p.vacancy.jobRef,
         tab: 'interviews',
         link: `/hr/vacancy/${p.vacancyId}?tab=interviews`,
+        review: { type: 'interviewPanel', vacancyId: p.vacancyId, panelId: p.id },
         waiting: waitingLabel(p.nominationSubmittedAt, now),
         since: p.nominationSubmittedAt,
         notice: { taskType: 'InterviewPanelSubmitted', taskId: p.id, vacancyId: p.vacancyId }
-      });
+      };
+      items.push(dhra ? item : viewOnly({
+        ...item, kind: 'Interview panel with the DHRA',
+        context: `${p._count?.panelists || 0} panelists proposed by HR, waiting for the DHRA’s approval.`
+      }));
+    }
+  }
+
+  // Shortlisting committees waiting for the DHRA: Directors have them as
+  // the vacancy's next step (approveCommittee, above); Managers see them,
+  // view-only.
+  if (rank >= ROLE_RANK.Manager && rank < ROLE_RANK.Director) {
+    const exercises = await prisma.shortlistExercise.findMany({
+      where: { nominationStatus: 'Submitted', ...(notConflicted ? { vacancyId: notConflicted } : {}) },
+      select: {
+        id: true, vacancyId: true, nominationSubmittedAt: true,
+        vacancy: { select: { title: true, jobRef: true } }, _count: { select: { members: true } }
+      }
+    }) || [];
+    for (const x of exercises) {
+      items.push(viewOnly({
+        key: `vacancy-${x.vacancyId}-approveCommittee`,
+        kind: 'Committee with the DHRA',
+        title: `${x.vacancy.title} · shortlisting committee`,
+        context: `${x._count?.members || 0} members proposed by HR, waiting for the DHRA’s approval.`,
+        vacancyId: x.vacancyId,
+        jobRef: x.vacancy.jobRef,
+        tab: 'committee',
+        review: { type: 'committee', vacancyId: x.vacancyId },
+        waiting: waitingLabel(x.nominationSubmittedAt, now),
+        since: x.nominationSubmittedAt
+      }));
     }
   }
 
@@ -207,6 +286,14 @@ async function forStaff(req, now = new Date()) {
       ? await prisma.vacancy.findMany({ where: { id: { in: [...new Set(handovers.map((h) => h.vacancyId))] } }, select: { id: true, title: true, jobRef: true } }) || []
       : [];
     const PLACES = { Shortlisting: ['shortlisting committee', 'committee'], Interview: ['interview panel', 'interviews'], Stage: ['assessors', 'interviews'] };
+    // The place being handed over (chair, secretary) and who asked, for the review.
+    const idsOf = (kind) => handovers.filter((h) => h.kind === kind).map((h) => h.fromId);
+    const [members, panelists, askers] = handovers.length ? await Promise.all([
+      idsOf('Shortlisting').length ? prisma.shortlistMember.findMany({ where: { id: { in: idsOf('Shortlisting') } }, select: { id: true, isChair: true, isSecretary: true } }) : [],
+      idsOf('Interview').length ? prisma.interviewPanelist.findMany({ where: { id: { in: idsOf('Interview') } }, select: { id: true, isChair: true, isSecretary: true } }) : [],
+      prisma.staffUser.findMany({ where: { id: { in: handovers.map((h) => h.requestedById).filter(Boolean) } }, select: { id: true, name: true } })
+    ]) : [[], [], []];
+    const seatOf = (h) => ((h.kind === 'Shortlisting' ? members : h.kind === 'Interview' ? panelists : []) || []).find((x) => x.id === h.fromId) || null;
     for (const h of handovers) {
       if (h.requestedById && (h.requestedById === me || h.requestedById === req.actingAsDelegateFor)) continue;
       const v = vacancies.find((x) => x.id === h.vacancyId);
@@ -220,6 +307,13 @@ async function forStaff(req, now = new Date()) {
         jobRef: v?.jobRef,
         tab,
         link: `/hr/vacancy/${h.vacancyId}?tab=${tab}`,
+        review: {
+          type: 'handover', id: h.id, vacancyId: h.vacancyId, kind: h.kind, what, tab,
+          fromName: h.fromName, fromRole: seatOf(h)?.isChair ? 'Chair' : seatOf(h)?.isSecretary ? 'Secretary' : null,
+          name: h.name, email: h.email, title: h.title || null, externalReason: h.externalReason || null, reason: h.reason,
+          askedBy: h.requestedVia === 'Link' ? `${h.fromName}, on their link` : ((askers || []).find((a) => a.id === h.requestedById)?.name || 'HR'),
+          askedAt: h.createdAt
+        },
         waiting: waitingLabel(h.createdAt, now),
         since: h.createdAt,
         notice: { taskType: 'SeatHandoverRequested', taskId: h.id, vacancyId: h.vacancyId }

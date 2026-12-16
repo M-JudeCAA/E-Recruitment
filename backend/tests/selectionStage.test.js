@@ -110,6 +110,7 @@ describe('recording and closing', () => {
   });
 
   test('closing needs every result, then writes each outcome; nobody is told', async () => {
+    const notifyApprovers = jest.spyOn(require('../src/services/approvalNotificationService'), 'notifyApprovers').mockResolvedValue([]);
     const recording = stage({ status: 'Recording', results: [result(1, 'Ann', { mark: 72 }), result(2, 'Bob')] });
     prisma.selectionStage.findUnique.mockResolvedValue(recording);
     prisma.application.findMany.mockResolvedValue([]);
@@ -121,6 +122,9 @@ describe('recording and closing', () => {
     expect(prisma.selectionStageResult.update).toHaveBeenCalledWith({ where: { stageId_applicationId: { stageId: 7, applicationId: 1 } }, data: { outcome: 'Pass' } });
     expect(prisma.selectionStageResult.update).toHaveBeenCalledWith({ where: { stageId_applicationId: { stageId: 7, applicationId: 2 } }, data: { outcome: 'Fail' } });
     expect(notifyCandidate).not.toHaveBeenCalled();
+    // The report is the DHRA's to present to EXCO.
+    expect(notifyApprovers).toHaveBeenCalledWith('presentStageReport', expect.objectContaining({ taskId: 7 }));
+    notifyApprovers.mockRestore();
   });
 });
 

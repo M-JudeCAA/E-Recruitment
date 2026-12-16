@@ -26,6 +26,7 @@ async function vacancyIdOf(model, id) {
       const h = await prisma.seatHandover.findUnique({ where: { id }, select: { vacancyId: true, kind: true } });
       return h ? { vacancyId: h.vacancyId, tab: h.kind === 'Shortlisting' ? 'committee' : 'interviews' } : null;
     }
+    if (model === 'selectionStage') return (await prisma.selectionStage.findUnique({ where: { id }, select: { vacancyId: true } }))?.vacancyId || null;
     if (model === 'interviewPanel') return (await prisma.interviewPanel.findUnique({ where: { id }, select: { vacancyId: true } }))?.vacancyId || null;
   } catch {
     return null;
@@ -43,7 +44,11 @@ async function linkFor(taskType, taskId) {
     case 'ShortlistReadyToSend':
       return inboxItem(`vacancy-${taskId}-sendShortlist`, vacancyTab(taskId, 'committee'));
     case 'ShortlistSentToDhra':
-      return vacancyTab(taskId, 'interviews');
+      return inboxItem(`vacancy-${taskId}-presentShortlist`, vacancyTab(taskId, 'interviews'));
+    case 'InterviewReportReady':
+      return inboxItem(`vacancy-${taskId}-presentInterviewReport`, vacancyTab(taskId, 'interviews'));
+    case 'StageReportReady':
+      return inboxItem(`stage-${taskId}-presentReport`, vacancyTab(await vacancyIdOf('selectionStage', taskId), 'interviews'));
     case 'MeritListProposed':
       return inboxItem(`vacancy-${taskId}-approveMerit`, vacancyTab(taskId, 'merit'));
     case 'OfferApproval':
