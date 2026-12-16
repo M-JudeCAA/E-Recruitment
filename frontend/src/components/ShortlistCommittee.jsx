@@ -713,9 +713,17 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
             <>
               <p style={{ ...hintText, fontSize: 13 }}>
                 {exercise.disputedCount > 0
-                  ? `${exercise.disputedCount} applicant(s) have essential criteria the committee couldn't agree on, or too few raters. At the joint review members may change their own vote on a disputed item, with a reason; the chair rules on what is still split, from their link (or an acting chair you name, where the chair stood down). The ranking updates as they do.`
+                  ? `${exercise.disputedCount} applicant(s) have essential criteria the committee couldn't agree on, or too few raters. The joint review runs in two steps: a discussion, in which members - the chair too - may change their own vote with a reason; then, once the chair ends it on their link, the chair's rulings on what is still split (an acting chair you name rules where the chair stood down). The ranking updates as they do.`
                   : 'Nothing is in dispute. Close the exercise to make the ranking final.'}
               </p>
+              {exercise.disputedCount > 0 && (exercise.scoring || 2) >= 2 && (
+                <p style={{ fontSize: 13, margin: '0 0 12px' }}>
+                  <strong>Now:</strong>{' '}
+                  {exercise.rulingStartedAt
+                    ? `Step 2, the chair's rulings - ${exercise.rulingStartedBy || 'the chair'} ended the discussion ${showDateTime(exercise.rulingStartedAt)}; votes are closed.`
+                    : 'Step 1, the discussion - members can change their votes until the chair ends it on their link.'}
+                </p>
+              )}
               <MembersEditor members={exercise.members} editable={false} busy={busy}
                 onMakeChair={canEdit ? makeChair : null} onSetSecretary={canEdit ? setSecretary : null} onReissue={canEdit ? reissue : null} />
               {canEdit && <div style={{ marginBottom: 12 }}>{moderationDeadlineField}</div>}

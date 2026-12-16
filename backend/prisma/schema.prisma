@@ -1223,6 +1223,15 @@ model ShortlistExercise {
   // sheetLockedBy is who locked it, by name (a member has no account).
   sheetLockedAt           DateTime?
   sheetLockedBy           String?                   @db.VarChar(191)
+  // The joint review in two phases (16 Dec 2026, scoring 2): a discussion in
+  // which members - the chair included - may change their votes, then the
+  // chair's rulings once the chair ends it (rulingStartedAt; by name).
+  // Withdrawing a ruling reopens the discussion. Rulings the chair withdrew:
+  // [{ applicationId, criterionId, outcome, reason, by, decidedAt,
+  //    withdrawnReason, withdrawnBy, withdrawnAt }] - kept for the report.
+  rulingStartedAt         DateTime?
+  rulingStartedBy         String?                   @db.VarChar(191)
+  withdrawnRulings        Json?
   createdById             Int
   createdAt               DateTime                  @default(now())
   ratingOpenedAt          DateTime?
@@ -1263,6 +1272,9 @@ model ShortlistMember {
   codeSentAt     DateTime?
   verifiedAt     DateTime?
   submittedAt    DateTime?
+  // Last daily reminder of what is waiting for them (16 Dec 2026,
+  // scripts/sendCommitteeReminders.js) - at most one a day.
+  remindedAt     DateTime?
   createdAt      DateTime              @default(now())
   assignments    ShortlistAssignment[]
 
