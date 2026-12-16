@@ -15,16 +15,18 @@ import { searchDirectory } from '../models/directorySearch';
 import ReasonDialog from './ReasonDialog';
 import InfoTip from './InfoTip';
 import SheetLock from './SheetLock';
+import SheetSection from './SheetSection';
 import { printFromApi } from '../utils/printDocument';
 import { inputStyle, sectionLabel, hintText, chipStyle } from './interviews/formStyles';
 import { BAND_LABELS, CONSENSUS_LABELS, QUALIFIED_BANDS, STAGE_LABELS, PASS_MARK, ratingLabel, sheetPoints, formatPoints } from '../utils/shortlistCommittee';
 import { showDateTime } from '../utils/dates';
 
 // HR's side of a vacancy's shortlisting committee (backend
-// shortlistCommitteeController.js). Setup: the assessment sheet (generated
-// from the vacancy's requirements, editable) and the committee - anyone at
+// shortlistCommitteeController.js). Setup: the committee first - anyone at
 // UCAA, one chair - nominated by HR and approved by the DHRA (a Director),
-// who may change the members first. Rating: members rate through their private links, blind
+// who may change the members first; then the assessment sheet (generated
+// from the vacancy's requirements), which the committee's secretary prepares
+// on their link - folded away here (SheetSection) for HR to step in. Rating: members rate through their private links, blind
 // to each other; HR sees progress only. Moderation: the ranking appears and
 // the chair settles disputed items. Closed: the committee's result is the
 // proposed interview shortlist - everyone it passed, in its order, no number
@@ -512,7 +514,7 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
             </p>
           </div>
           {canEdit && (
-            <Button onClick={() => run(() => staffClient.post(base), 'Committee set up - review the assessment sheet and invite the members.')} loading={busy}>
+            <Button onClick={() => run(() => staffClient.post(base), 'Committee set up - add the members and submit the committee to the DHRA.')} loading={busy}>
               <Users size={16} /> Set up committee
             </Button>
           )}
@@ -626,10 +628,18 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
 
       {stage === 'Setup' && (
         <>
-          <CriteriaEditor criteria={exercise.criteria} onSave={saveCriteria} saving={busy} readOnly={!canEdit || Boolean(exercise.sheetLockedAt)} />
-          <SheetLock lockedAt={exercise.sheetLockedAt} lockedBy={exercise.sheetLockedBy} noun="assessment sheet" busy={busy}
-            onLock={canEdit ? () => run(() => staffClient.post(`${base}/sheet/lock`), 'Assessment sheet locked.') : null}
-            onUnlock={canEdit ? () => run(() => staffClient.delete(`${base}/sheet/lock`), 'Assessment sheet unlocked - it can be changed again.') : null} />
+          {/* 16 Dec 2026: the members and the DHRA's approval first; the sheet
+              is the committee's to prepare, folded below for HR to step in. */}
+          {(() => {
+            const membersEditable = exercise.nominationStatus === 'Submitted' ? isDhra : canEdit;
+            return (
+              <MembersEditor members={exercise.members} editable={membersEditable} busy={busy} internalDomains={data.internalDomains}
+                onAdd={addMember} onRemove={removeMember} onMakeChair={membersEditable ? makeChair : null} onSetSecretary={membersEditable ? setSecretary : null} />
+            );
+          })()}
+          <NominationPanel exercise={exercise} canEdit={canEdit} isDhra={isDhra} busy={busy}
+            onSubmit={submitNomination} onApprove={approveNomination} onReturn={() => setReturning(true)} />
+          {canEdit && <div style={{ marginBottom: 12 }}>{accessEnd}</div>}
           {canEdit && (
             <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 16 }}>
               <label style={hintText}>Raters per applicant
@@ -650,16 +660,12 @@ export default function ShortlistCommittee({ vacancy, staffRole, onChanged, onMa
               </span>
             </div>
           )}
-          {(() => {
-            const membersEditable = exercise.nominationStatus === 'Submitted' ? isDhra : canEdit;
-            return (
-              <MembersEditor members={exercise.members} editable={membersEditable} busy={busy} internalDomains={data.internalDomains}
-                onAdd={addMember} onRemove={removeMember} onMakeChair={membersEditable ? makeChair : null} onSetSecretary={membersEditable ? setSecretary : null} />
-            );
-          })()}
-          <NominationPanel exercise={exercise} canEdit={canEdit} isDhra={isDhra} busy={busy}
-            onSubmit={submitNomination} onApprove={approveNomination} onReturn={() => setReturning(true)} />
-          {canEdit && <div style={{ marginBottom: 12 }}>{accessEnd}</div>}
+          <SheetSection noun="assessment sheet" who="committee" lockedAt={exercise.sheetLockedAt} lockedBy={exercise.sheetLockedBy} canTakeOver={canEdit}>
+            <CriteriaEditor criteria={exercise.criteria} onSave={saveCriteria} saving={busy} readOnly={!canEdit || Boolean(exercise.sheetLockedAt)} />
+            <SheetLock lockedAt={exercise.sheetLockedAt} lockedBy={exercise.sheetLockedBy} noun="assessment sheet" busy={busy}
+              onLock={canEdit ? () => run(() => staffClient.post(`${base}/sheet/lock`), 'Assessment sheet locked.') : null}
+              onUnlock={canEdit ? () => run(() => staffClient.delete(`${base}/sheet/lock`), 'Assessment sheet unlocked - it can be changed again.') : null} />
+          </SheetSection>
           {canEdit && exercise.nominationStatus === 'Approved' && (
             <>
               <p style={{ ...hintText, marginTop: 0 }}>
