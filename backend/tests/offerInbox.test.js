@@ -39,6 +39,11 @@ test('a checked offer is for the Directors to approve, not the Managers', async 
   expect(await itemsFor(6, 'Manager', [offer(CHECKED)])).toEqual([]);
 });
 
+test("a Manager's check is a review, never reminded; the Directors' approval is", async () => {
+  expect((await itemsFor(4, 'Manager', [offer()]))[0].remind).toBe(false);
+  expect((await itemsFor(2, 'Director', [offer(CHECKED)]))[0].remind).toBeUndefined();
+});
+
 test('nobody is asked to check what they recommended, or approve what they checked', async () => {
   expect(await itemsFor(5, 'Manager', [offer()])).toEqual([]);
   expect(await itemsFor(4, 'Director', [offer({ ...CHECKED })])).toEqual([]);
