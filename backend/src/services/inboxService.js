@@ -96,6 +96,15 @@ const APPROVAL_NOTICES = {
   approveCommittee: 'CommitteeNominationSubmitted'
 };
 
+// Review steps - someone looks something over and passes it on, nobody
+// approves it: the committee's result sent to the DHRA (sendShortlist), a
+// report the DHRA presents to EXCO, a Manager checking an offer before the
+// Directors approve it. Their people are told once (the notice, or the
+// catch-up if it never went out) and are neither in the daily reminder
+// (`remind: false`, scripts/sendApprovalReminders.js) nor escalated
+// (scripts/checkSlaEscalations.js). Only approvers are reminded.
+const REVIEW_STEPS = new Set(['sendShortlist']);
+
 function inAudience(role, rank, upTo) {
   if (!role) return false;
   const base = ROLE_RANK[role];
@@ -185,7 +194,8 @@ async function forStaff(req, now = new Date()) {
         review: { type: 'exco', report: next.dhra, vacancyId: v.id, stageId: next.stageId || null, what },
         waiting: waitingLabel(next.since, now),
         since: next.since || null,
-        notice: how.notice(v, next)
+        notice: how.notice(v, next),
+        remind: false
       };
       items.push(rank >= ROLE_RANK.Director ? item
         : viewOnly({ ...item, kind: 'With the DHRA for EXCO', context: `The ${what} is with the DHRA to present to EXCO. HR records EXCO’s decision.` }));
@@ -206,7 +216,8 @@ async function forStaff(req, now = new Date()) {
       review: REVIEW_KINDS[next.kind] ? { type: REVIEW_KINDS[next.kind], vacancyId: v.id } : null,
       waiting: waitingLabel(next.since, now),
       since: next.since || null,
-      notice: APPROVAL_NOTICES[next.kind] ? { taskType: APPROVAL_NOTICES[next.kind], taskId: v.id, vacancyId: v.id } : null
+      notice: APPROVAL_NOTICES[next.kind] ? { taskType: APPROVAL_NOTICES[next.kind], taskId: v.id, vacancyId: v.id } : null,
+      ...(REVIEW_STEPS.has(next.kind) ? { remind: false } : {})
     };
     if (next.kind === 'approveVacancy') Object.assign(item, await sla('VacancyApproval', v.id, next.since, now));
     items.push(item);
@@ -351,6 +362,8 @@ async function forStaff(req, now = new Date()) {
         review: { type: 'offer', offerId: o.id, applicationId: o.application.id, vacancyId: o.application.vacancyId },
         since: o.recommendedDate,
         notice: { taskType: 'OfferApproval', taskId: o.id },
+        // The Manager's check is a review; the Directors' approval is reminded.
+        ...(checking ? { remind: false } : {}),
         ...(await sla('OfferApproval', o.id, o.recommendedDate, now))
       });
     }

@@ -15,7 +15,9 @@
 //
 // 2. The morning email - on working days from 08:00 (APP_TIMEZONE), once a
 //    day, everyone in HR gets one email with what concerns them: approvals
-//    waiting a day or more (also one in-app notice listing them), and the
+//    waiting a day or more for them to approve (also one in-app notice
+//    listing them; review steps, the Inbox's `remind: false`, are told
+//    about once, in step 1 or when made, and never reminded), and the
 //    new applications per vacancy since the previous working day
 //    (services/applicationSummaryService.js - it replaced the email per
 //    application; vacancies they applied for left out). The guard is that
@@ -121,7 +123,10 @@ async function forPerson(staff, now, remindNow, startOfToday, summary) {
   let reminded = 0; let summarised = false;
   if (remindNow) {
     const freshKeys = new Set(fresh.map((a) => keyOf(a.notice)));
-    const waiting = approvals.filter((a) => !freshKeys.has(keyOf(a.notice)) && a.since && now - new Date(a.since) >= REMIND_AFTER_MS);
+    // Approvers only: a review step (remind: false - a Manager checking an
+    // offer, the committee's result to send to the DHRA, a report to present
+    // to EXCO) is told once and never reminded.
+    const waiting = approvals.filter((a) => a.remind !== false && !freshKeys.has(keyOf(a.notice)) && a.since && now - new Date(a.since) >= REMIND_AFTER_MS);
     const applications = await applicationsFor(staff, summary);
     const alreadyToday = (waiting.length || applications) && await prisma.notification.findFirst({
       where: { recipientId: staff.id, taskType: 'PendingApprovalsDigest', sentAt: { gte: startOfToday } }, select: { id: true }

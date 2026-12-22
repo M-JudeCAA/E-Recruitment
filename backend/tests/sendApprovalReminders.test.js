@@ -151,3 +151,30 @@ describe('the applications summary in the morning email', () => {
     expect(sendMail).not.toHaveBeenCalled();
   });
 });
+
+describe('reviewers are told once, never reminded', () => {
+  const offerCheck = (id, waitedDays) => ({
+    key: `offer-${id}`, kind: 'Offer to check', title: `Offer ${id}`, waiting: `waiting ${waitedDays} days`,
+    since: new Date(NOW.getTime() - waitedDays * DAY), notice: { taskType: 'OfferApproval', taskId: id }, remind: false
+  });
+
+  test('a review step they were never told about gets its one notice', async () => {
+    inbox.forStaff.mockResolvedValue({ items: [offerCheck(4, 3)] });
+    await run(NOW);
+    expect(inAppRows().map((d) => [d.taskType, d.taskId])).toEqual([['OfferApproval', 4]]);
+    expect(sendMail).toHaveBeenCalledTimes(1);
+  });
+
+  test('once told, a review step is left out of the daily reminder; approvals stay in it', async () => {
+    prisma.notification.findMany.mockResolvedValue([{ taskType: 'OfferApproval', taskId: 4 }, { taskType: 'VacancyApproval', taskId: 1 }]);
+    inbox.forStaff.mockResolvedValue({ items: [offerCheck(4, 3)] });
+    await run(NOW);
+    expect(prisma.notification.create).not.toHaveBeenCalled();
+    expect(sendMail).not.toHaveBeenCalled();
+
+    inbox.forStaff.mockResolvedValue({ items: [offerCheck(4, 3), vacancyItem(1, 3)] });
+    await run(NOW);
+    expect(inAppRows()).toEqual([expect.objectContaining({ taskType: 'PendingApprovalsDigest', message: 'Still waiting for your approval - Vacancy approval: Vacancy 1 (waiting 3 days).' })]);
+    expect(sendMail.mock.calls[0][0].html).not.toContain('Offer 4');
+  });
+});
