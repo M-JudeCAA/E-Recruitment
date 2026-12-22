@@ -82,7 +82,8 @@ describe('a report with the DHRA to present to EXCO', () => {
   ])('%s: a Director gets it to open, with its notice', async (report, key, notice, what) => {
     setUp({ next: STEPS[report] });
     const item = (await itemsFor(9, 'Director')).find((i) => i.key === key);
-    expect(item).toMatchObject({ kind: 'Present to EXCO', notice });
+    // Presenting is a review: told once, never in the daily reminder.
+    expect(item).toMatchObject({ kind: 'Present to EXCO', notice, remind: false });
     expect(item.review).toMatchObject({ type: 'exco', report, vacancyId: 7, what });
     expect(item.info).toBeUndefined();
   });
@@ -105,6 +106,8 @@ test('sending the shortlist to the DHRA opens in the review panel', async () => 
   setUp({ next: { kind: 'sendShortlist', role: 'Principal_HR_Officer', tab: 'committee', excludeStaffIds: [] } });
   const item = (await itemsFor(8, 'Manager')).find((i) => i.key === 'vacancy-7-sendShortlist');
   expect(item.review).toEqual({ type: 'sendShortlist', vacancyId: 7 });
+  // Reviewing the committee's result is not an approval: told once, never reminded.
+  expect(item.remind).toBe(false);
 });
 
 describe('a seat handover', () => {
