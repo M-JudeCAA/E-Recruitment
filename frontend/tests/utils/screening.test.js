@@ -18,11 +18,11 @@ describe('evidence a vacancy asks for', () => {
     expect(keys({ minimumFlyingHours: 1500 })).toEqual(['flyingHours']);
     expect(keys({ requiredExamGrades: [{ subject: 'Maths' }] })).toEqual(['examResults']);
     expect(keys({ minimumExperienceYears: 3 })).toEqual(['experience']);
-    expect(keys({ minimumCGPA: '3.5' })).toEqual(['transcript']);
+    expect(keys({ minimumDegreeClass: 'SecondUpper' })).toEqual(['transcript']);
   });
 
   test('a minimum of zero, or an empty list, asks for nothing', () => {
-    expect(keys({ minimumFlyingHours: 0, minimumExperienceYears: 0, minimumCGPA: null, requiredExamGrades: [] })).toEqual([]);
+    expect(keys({ minimumFlyingHours: 0, minimumExperienceYears: 0, minimumDegreeClass: null, requiredExamGrades: [] })).toEqual([]);
   });
 
   test('every requirement comes with a label and a hint for the candidate', () => {
@@ -65,7 +65,7 @@ describe('evidence a vacancy asks for', () => {
   // Academic evidence is uploaded once, with the academic documents (UAT-031).
   describe('academic evidence', () => {
     const vacancy = {
-      minimumCGPA: 3, requiredExamGrades: [{ subject: 'Maths' }], minimumAge: 21,
+      minimumDegreeClass: 'Pass', requiredExamGrades: [{ subject: 'Maths' }], minimumAge: 21,
       disqualifyingRequirements: [
         { id: 'd1', text: 'Degree in IT?', evidenceRequired: true, evidenceLabel: 'Degree certificate or academic transcript' },
         { id: 'd2', text: 'ATC licence?', evidenceRequired: true, evidenceLabel: 'Copy of your ATC licence' },

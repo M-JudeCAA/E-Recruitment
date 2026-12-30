@@ -104,7 +104,8 @@ async function search(req, res) {
       { location: { contains: w } }, { districtOfOrigin: { contains: w } },
       { education: { some: { OR: [{ institution: { contains: w } }, { fieldOfStudy: { contains: w } }, { qualificationLevelText: { contains: w } }] } } },
       { workExperience: { some: { OR: [{ employer: { contains: w } }, { jobTitle: { contains: w } }] } } },
-      { certificates: { some: { OR: [{ name: { contains: w } }, { issuingOrganization: { contains: w } }] } } }
+      { certificates: { some: { OR: [{ name: { contains: w } }, { issuingOrganization: { contains: w } }, { certificationNumber: { contains: w } }] } } },
+      { trainings: { some: { OR: [{ name: { contains: w } }, { provider: { contains: w } }] } } }
     ]
   });
   const where = {
@@ -169,8 +170,8 @@ async function profile(req, res) {
     },
     select: {
       id: true, fullName: true, email: true, phone: true, candidateType: true, location: true, districtOfOrigin: true,
-      linkedinUrl: true, portfolioUrl: true, nationalId: true, dateOfBirth: true, flyingHours: true,
-      education: RECORD_ORDER.education, workExperience: RECORD_ORDER.workExperience, examGrades: true, certificates: RECORD_ORDER.certificates,
+      linkedinUrl: true, portfolioUrl: true, nationalId: true, dateOfBirth: true, flyingHours: true, oLevelSystem: true, aLevelSystem: true,
+      education: RECORD_ORDER.education, workExperience: RECORD_ORDER.workExperience, examGrades: true, certificates: RECORD_ORDER.certificates, trainings: RECORD_ORDER.trainings,
       internalProfile: { select: { employeeId: true, department: true, position: true, dateJoined: true } },
       applications: {
         where: { submittedDate: { not: null } }, orderBy: { submittedDate: 'desc' },

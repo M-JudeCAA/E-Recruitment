@@ -93,7 +93,7 @@ describe('screensApplicants', () => {
   });
 
   test.each([
-    { minimumEducationLevel: 'Diploma' }, { minimumExperienceYears: 2 }, { maximumAge: 40 }, { minimumCGPA: 3.0 },
+    { minimumEducationLevel: 'Diploma' }, { minimumExperienceYears: 2 }, { maximumAge: 40 }, { minimumDegreeClass: 'SecondUpper' },
     { requiredExamGrades: [{ level: 'OLevel', subject: 'Maths', minGrade: 'C6' }] },
     { disqualifyingRequirements: [{ text: 'Licence?' }] }
   ])('%j is checked', (vacancy) => {

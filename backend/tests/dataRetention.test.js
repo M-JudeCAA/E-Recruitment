@@ -72,7 +72,7 @@ describe('erasing a candidate', () => {
   let tx;
   beforeEach(() => {
     tx = {
-      workExperience: many(), education: many(), examGrade: many(), certificate: many(), internalProfile: many(),
+      workExperience: many(), education: many(), examGrade: many(), certificate: many(), training: many(), internalProfile: many(),
       verificationToken: many(), candidateNotification: many(), candidateTagging: many(), applicantSurvey: many(), bulkEmailRecipient: many(),
       applicationDocument: many(), application: many(), interviewRound: many(), interviewScore: many(), selectionStageResult: many(), selectionStageMark: many(), interviewScoreChange: many(), shortlistRating: many(), auditLog: many(), activityLog: many(),
       candidate: { update: jest.fn() }, dataPurgeLog: { create: jest.fn() },

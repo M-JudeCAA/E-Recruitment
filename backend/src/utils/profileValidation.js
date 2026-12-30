@@ -91,6 +91,29 @@ function yearCompletedError(year) {
   return null;
 }
 
+// The years of a qualification or training: started and completed (or, while
+// still studying, the expected completion - up to ten years ahead), never a
+// completion before the start. Empty years are left to the required-field rules.
+function studyYearsError({ yearStarted, yearCompleted, status }) {
+  const thisYear = Number(today().slice(0, 4));
+  const given = (v) => v !== undefined && v !== null && v !== '';
+  const started = given(yearStarted) ? Number(yearStarted) : null;
+  const completed = given(yearCompleted) ? Number(yearCompleted) : null;
+  if (started !== null) {
+    if (!Number.isInteger(started) || started < EARLIEST_YEAR) return `Year started must be a year from ${EARLIEST_YEAR}.`;
+    if (started > thisYear) return "Year started can't be in the future.";
+  }
+  if (completed !== null) {
+    const ongoing = status === 'Ongoing';
+    const label = ongoing ? 'Expected completion' : 'Year completed';
+    if (!Number.isInteger(completed) || completed < EARLIEST_YEAR) return `${label} must be a year from ${EARLIEST_YEAR}.`;
+    if (ongoing && completed > thisYear + 10) return 'Expected completion must be within the next ten years.';
+    if (!ongoing && completed > thisYear) return "Year completed can't be in the future - choose Ongoing if you are still studying.";
+    if (started !== null && completed < started) return `${label} can't be before the year started.`;
+  }
+  return null;
+}
+
 function dateOfBirthError(value) {
   const day = dayOf(value);
   if (day === null) return 'Date of birth is not a valid date.';
@@ -127,5 +150,5 @@ function normalizeUrl(url, label = 'Link') {
 
 module.exports = {
   MIN_AGE, MAX_AGE, PHONE_ERROR, today, dayOf, phoneError, pastDayError, certificateDatesError,
-  workDatesError, yearCompletedError, dateOfBirthError, dateJoinedError, normalizeUrl
+  workDatesError, yearCompletedError, studyYearsError, dateOfBirthError, dateJoinedError, normalizeUrl
 };

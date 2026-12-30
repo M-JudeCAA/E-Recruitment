@@ -1,4 +1,5 @@
 import { ageRequirementText } from './ageRequirement';
+import { MINIMUM_DEGREE_CLASS_LABELS } from './educationOptions';
 
 // The Essential Requirements an advert lists: the requisition's own wording
 // (essentialRequirements), plus each limit the system checks - unless that
@@ -12,7 +13,7 @@ const COVERED_BY = {
   experience: /\bexperience\b/i,
   age: /\b(age|aged|years? old)\b/i,
   flyingHours: /\bflying\b|\bflight hours\b/i,
-  cgpa: /\b(c?gpa|class)\b/i,
+  degreeClass: /\b(c?gpa|class)\b/i,
   examGrades: /\b(o-?level|a-?level|u\.?c\.?e|u\.?a\.?c\.?e|credit|principal pass)\b/i,
   // Suggested from the requirement's field - the wording names it.
   field: /./
@@ -27,7 +28,7 @@ export function essentialRequirementItems(vacancy = {}) {
     ...(vacancy.minimumExperienceYears && !said('experience') ? [`Minimum experience: ${vacancy.minimumExperienceYears} year(s)`] : []),
     ...(age && !said('age') ? [age] : []),
     ...(vacancy.minimumFlyingHours && !said('flyingHours') ? [`Minimum flying hours: ${vacancy.minimumFlyingHours}`] : []),
-    ...(vacancy.minimumCGPA && !said('cgpa') ? [`Minimum CGPA: ${vacancy.minimumCGPA}`] : []),
+    ...(vacancy.minimumDegreeClass && !said('degreeClass') ? [`Minimum class of degree: ${MINIMUM_DEGREE_CLASS_LABELS[vacancy.minimumDegreeClass] || vacancy.minimumDegreeClass}`] : []),
     ...(said('examGrades') ? [] : (vacancy.requiredExamGrades || []).map((r) => `${r.level === 'ALevel' ? 'A-Level' : 'O-Level'} ${r.subject}: grade ${r.minGrade} or better`)),
     ...(vacancy.preferredFieldOfStudy && !said('field') ? [`Preferred field of study: ${vacancy.preferredFieldOfStudy}`] : []),
     ...wording

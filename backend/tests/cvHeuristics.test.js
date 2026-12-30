@@ -91,10 +91,10 @@ describe('a modern resume', () => {
     expect(r.workExperience[0].duties).toHaveLength(2);
   });
 
-  test('reads abbreviated degrees, their year and CGPA', () => {
+  test('reads abbreviated degrees, their year and the class from the CGPA', () => {
     expect(r.education).toEqual([
       expect.objectContaining({ qualificationLevel: 'Masters', fieldOfStudy: 'Information Systems', institution: 'Uganda Martyrs University', yearCompleted: 2021 }),
-      expect.objectContaining({ qualificationLevel: 'Bachelors', fieldOfStudy: 'Electrical Engineering', institution: 'Kyambogo University', yearCompleted: 2017, cgpa: '4.1' })
+      expect.objectContaining({ qualificationLevel: 'Bachelors', fieldOfStudy: 'Electrical Engineering', institution: 'Kyambogo University', yearCompleted: 2017, classOfDegree: 'SecondUpper' })
     ]);
   });
 

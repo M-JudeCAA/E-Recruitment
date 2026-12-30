@@ -1,3 +1,4 @@
+const { MINIMUM_DEGREE_CLASSES } = require('./educationOptions');
 const crypto = require('crypto');
 const { zonedDateTime } = require('./interviewFormat');
 
@@ -172,7 +173,7 @@ function normalizeRequiredExamGrades(value) {
  */
 function validateVacancyEditableFields(data, { partial = false } = {}) {
   const errors = [];
-  const { positionsRequired, postingType, deadline, employmentCategory, minimumAge, maximumAge, minimumFlyingHours, minimumCGPA } = data;
+  const { positionsRequired, postingType, deadline, employmentCategory, minimumAge, maximumAge, minimumFlyingHours, minimumDegreeClass } = data;
 
   if (positionsRequired !== undefined) {
     const n = Number(positionsRequired);
@@ -222,12 +223,10 @@ function validateVacancyEditableFields(data, { partial = false } = {}) {
     const n = Number(minimumFlyingHours);
     if (!Number.isInteger(n) || n < 1) errors.push('Minimum flying hours must be a whole number of at least 1');
   }
-  // 0-5 scale, matching the reference "Create Job" form's Minimum CGPA
-  // field (min=0, max=5, step=0.1) - Uganda's public universities
-  // overwhelmingly grade on a 5.0 scale, so this isn't configurable.
-  if (minimumCGPA !== undefined && minimumCGPA !== null && minimumCGPA !== '') {
-    const n = Number(minimumCGPA);
-    if (!Number.isFinite(n) || n <= 0 || n > 5) errors.push('Minimum CGPA must be a number greater than 0 and at most 5');
+  // The minimum class of a bachelor's degree (in place of the CGPA).
+  if (minimumDegreeClass !== undefined && minimumDegreeClass !== null && minimumDegreeClass !== ''
+    && !MINIMUM_DEGREE_CLASSES.includes(minimumDegreeClass)) {
+    errors.push(`Minimum class of degree must be one of: ${MINIMUM_DEGREE_CLASSES.join(', ')}`);
   }
 
   return errors;

@@ -1,5 +1,6 @@
 const { meetsGrade, A_LEVEL_RANK } = require('../utils/examGrading');
 const { countCompleteReferees } = require('../utils/referees');
+const { countsTowardLevel, DEGREE_CLASS_RANK, DEGREE_CLASS_LABELS, MINIMUM_DEGREE_CLASS_LABELS, degreeClassText, systemOf, EXAM_SYSTEMS } = require('../utils/educationOptions');
 
 // Matches EducationLevel's declared order in schema.prisma exactly.
 const EDUCATION_RANK = {
@@ -11,8 +12,8 @@ const EDUCATION_RANK = {
 // outlier doesn't dwarf every other factor in the score below.
 const EXPERIENCE_SCORE_CAP_YEARS = 5;
 const FLYING_HOURS_SCORE_CAP = 5;
-const CGPA_SCORE_CAP = 2; // CGPA is a 0-5 scale, not years/hours - a smaller cap keeps one
-                          // strong transcript from outweighing every other factor here.
+const DEGREE_CLASS_SCORE_CAP = 2; // classes above the minimum - a small cap keeps one
+                                  // strong degree from outweighing every other factor here.
 
 // Merges overlapping/adjacent date ranges before summing, so two
 // concurrent jobs (e.g. a part-time role held alongside a full-time one)
@@ -39,9 +40,12 @@ function computeExperienceYears(workExperiences, asOf = new Date()) {
   return totalDays / 365.25;
 }
 
+// Only a completed qualification counts (one from before statuses has none
+// and counts as it did) - one still being studied, or given up, does not.
 function highestEducationLevel(educations) {
-  if (!educations.length) return null;
-  return educations.reduce((highest, e) =>
+  const completed = (educations || []).filter(countsTowardLevel);
+  if (!completed.length) return null;
+  return completed.reduce((highest, e) =>
     e.qualificationLevel && (!highest || EDUCATION_RANK[e.qualificationLevel] > EDUCATION_RANK[highest])
       ? e.qualificationLevel : highest
   , null);
@@ -75,6 +79,8 @@ function matchesFieldOfStudy(educations, preferredFieldOfStudy) {
 function evaluateEducation(educationRows, minimumEducationLevel) {
   if (!minimumEducationLevel) return null;
   if (educationRows.length === 0) return { status: 'missing', highest: null, diff: null };
+  // Qualifications on file, none of them completed.
+  if (!educationRows.some(countsTowardLevel)) return { status: 'notCompleted', highest: null, diff: null };
   const highest = highestEducationLevel(educationRows);
   // qualificationLevel is nullable on Education (see schema comment) - HR
   // hasn't classified any row into the ordered enum yet. That's a
@@ -127,25 +133,20 @@ function evaluateFlyingHours(candidate, vacancy) {
   return { status: diff < 0 ? 'below' : diff === 0 ? 'meets' : 'exceeds', hours: candidate.flyingHours, diff };
 }
 
-// Same role as evaluateFlyingHours, for CGPA - takes the best (highest)
-// cgpa across every Education row rather than requiring a specific one,
-// same "don't make HR pick which qualification counts" reasoning as
-// highestEducationLevel above.
-function evaluateCGPA(educationRows, minimumCGPA) {
-  if (!minimumCGPA) return null;
-  // Number(null) and Number(undefined ?? '') coerce to 0 / NaN
-  // respectively, not "absent" - filter on the raw value first so a row
-  // with no cgpa recorded is correctly treated as missing rather than as
-  // a real 0.0.
-  const values = (educationRows || [])
-    .map((e) => e.cgpa)
-    .filter((v) => v !== null && v !== undefined && v !== '')
-    .map(Number)
-    .filter((v) => Number.isFinite(v));
-  if (values.length === 0) return { status: 'missing', cgpa: null, diff: null };
-  const best = Math.max(...values);
-  const diff = best - minimumCGPA;
-  return { status: diff < 0 ? 'below' : diff === 0 ? 'meets' : 'exceeds', cgpa: best, diff };
+// The minimum class of degree (in place of the CGPA): the best class of a
+// completed bachelor's degree. Only the Uganda/UK classes can be compared - a
+// US class, "Other" or "Not classified" is left to HR ('check'), never refused.
+function evaluateDegreeClass(educationRows, minimumDegreeClass) {
+  if (!minimumDegreeClass || !DEGREE_CLASS_RANK[minimumDegreeClass]) return null;
+  const degrees = (educationRows || []).filter((e) => e.qualificationLevel === 'Bachelors' && countsTowardLevel(e) && e.classOfDegree);
+  const comparable = degrees.filter((e) => DEGREE_CLASS_RANK[e.classOfDegree]);
+  const best = comparable.reduce((b, e) => (!b || DEGREE_CLASS_RANK[e.classOfDegree] > DEGREE_CLASS_RANK[b.classOfDegree] ? e : b), null);
+  const diff = best ? DEGREE_CLASS_RANK[best.classOfDegree] - DEGREE_CLASS_RANK[minimumDegreeClass] : null;
+  if (best && diff >= 0) return { status: diff === 0 ? 'meets' : 'exceeds', degreeClass: DEGREE_CLASS_LABELS[best.classOfDegree], diff };
+  const other = degrees.find((e) => !DEGREE_CLASS_RANK[e.classOfDegree]);
+  if (other) return { status: 'check', degreeClass: degreeClassText(other), diff: null };
+  if (best) return { status: 'below', degreeClass: DEGREE_CLASS_LABELS[best.classOfDegree], diff };
+  return { status: 'missing', degreeClass: null, diff: null };
 }
 
 // One row per required subject, each independently checked against the
@@ -156,8 +157,18 @@ function evaluateCGPA(educationRows, minimumCGPA) {
 // returns a list, since "required exam grades" is itself a list on the
 // vacancy - screenApplication/evaluateEssentialCriteria both iterate it
 // directly rather than each re-deriving the per-subject shape.
-function evaluateExamGrades(examGradeRows, requiredExamGrades) {
+// Results sat under another system than UNEB can't be compared with a
+// UNEB grade: left to HR ('check'). "Did not sit" has no results ('notSat').
+function evaluateExamGrades(examGradeRows, requiredExamGrades, candidate = null) {
   return (requiredExamGrades || []).map((req) => {
+    const system = systemOf(candidate, req.level);
+    if (system === 'NotSat') return { ...req, status: 'notSat', candidateGrade: null };
+    const sameLevel = (examGradeRows || []).filter((g) => g.level === req.level && g.subject.trim().toLowerCase() === req.subject.trim().toLowerCase());
+    if (system !== 'UNEB') {
+      return sameLevel.length
+        ? { ...req, status: 'check', candidateGrade: sameLevel[0].grade, system: EXAM_SYSTEMS[req.level][system]?.label || system }
+        : { ...req, status: 'missing', candidateGrade: null };
+    }
     const candidateRows = (examGradeRows || []).filter((g) =>
       g.level === req.level && g.subject.trim().toLowerCase() === req.subject.trim().toLowerCase()
     );
@@ -204,6 +215,8 @@ function criteriaReasons(candidate, vacancy) {
   if (education) {
     if (education.status === 'unmapped') {
       reasons.push('Education on file has not been classified by level yet - minimum education requirement could not be verified');
+    } else if (education.status === 'notCompleted') {
+      reasons.push(`Below minimum education level (requires ${vacancy.minimumEducationLevel}; a qualification still being studied does not count)`);
     } else if (education.status === 'missing' || education.status === 'below') {
       reasons.push(`Below minimum education level (requires ${vacancy.minimumEducationLevel}${education.highest ? `, has ${education.highest}` : ''})`);
     }
@@ -227,16 +240,19 @@ function criteriaReasons(candidate, vacancy) {
     else if (flyingHours.status === 'below') reasons.push(`Below minimum flying hours (requires ${vacancy.minimumFlyingHours}, has ${flyingHours.hours})`);
   }
 
-  evaluateExamGrades(candidate.examGrades, vacancy.requiredExamGrades).forEach((r) => {
+  evaluateExamGrades(candidate.examGrades, vacancy.requiredExamGrades, candidate).forEach((r) => {
     const levelLabel = r.level === 'OLevel' ? 'O-Level' : 'A-Level';
-    if (r.status === 'missing') reasons.push(`No ${levelLabel} grade on file for ${r.subject}`);
+    if (r.status === 'notSat') reasons.push(`Did not sit ${levelLabel} - ${r.subject} grade required`);
+    else if (r.status === 'missing') reasons.push(`No ${levelLabel} grade on file for ${r.subject}`);
     else if (r.status === 'below') reasons.push(`Below required ${levelLabel} grade in ${r.subject} (requires ${r.minGrade}, has ${r.candidateGrade})`);
   });
 
-  const cgpa = evaluateCGPA(educationRows, vacancy.minimumCGPA);
-  if (cgpa) {
-    if (cgpa.status === 'missing') reasons.push('CGPA not on file - could not verify minimum CGPA requirement');
-    else if (cgpa.status === 'below') reasons.push(`Below minimum CGPA (requires ${vacancy.minimumCGPA}, has ${cgpa.cgpa})`);
+  // A class HR has to compare ('check') is not a reason to refuse.
+  const degreeClass = evaluateDegreeClass(educationRows, vacancy.minimumDegreeClass);
+  if (degreeClass) {
+    const required = MINIMUM_DEGREE_CLASS_LABELS[vacancy.minimumDegreeClass];
+    if (degreeClass.status === 'missing') reasons.push(`Class of degree not on file - could not verify the minimum class of degree (${required})`);
+    else if (degreeClass.status === 'below') reasons.push(`Below minimum class of degree (requires ${required}, has ${degreeClass.degreeClass})`);
   }
 
   return reasons;
@@ -311,6 +327,7 @@ function evaluateEssentialCriteria(candidate, vacancy) {
   if (education) {
     let detail;
     if (education.status === 'missing') detail = 'No education record on file';
+    else if (education.status === 'notCompleted') detail = 'No completed qualification on file (still studying)';
     else if (education.status === 'unmapped') detail = 'Education on file has not been classified by level yet';
     else if (education.status === 'below') detail = `Below minimum (has ${education.highest})`;
     else if (education.status === 'meets') detail = `Meets minimum exactly (${education.highest})`;
@@ -382,10 +399,12 @@ function evaluateEssentialCriteria(candidate, vacancy) {
     });
   }
 
-  evaluateExamGrades(candidate.examGrades, vacancy.requiredExamGrades).forEach((r) => {
+  evaluateExamGrades(candidate.examGrades, vacancy.requiredExamGrades, candidate).forEach((r) => {
     const levelLabel = r.level === 'OLevel' ? 'O-Level' : 'A-Level';
     let detail;
-    if (r.status === 'missing') detail = `No ${levelLabel} grade on file for ${r.subject}`;
+    if (r.status === 'notSat') detail = `Did not sit ${levelLabel}`;
+    else if (r.status === 'check') detail = `Sat under ${r.system} (grade ${r.candidateGrade}) - compare by hand`;
+    else if (r.status === 'missing') detail = `No ${levelLabel} grade on file for ${r.subject}`;
     else if (r.status === 'below') detail = `Below required grade (has ${r.candidateGrade})`;
     else detail = `Meets required grade (has ${r.candidateGrade})`;
 
@@ -393,27 +412,28 @@ function evaluateEssentialCriteria(candidate, vacancy) {
       key: `examGrade-${r.id}`,
       label: `${levelLabel}: ${r.subject}`,
       requirement: r.minGrade,
-      met: r.status === 'meets',
+      // null: HR compares it by hand.
+      met: r.status === 'check' ? null : r.status === 'meets',
       detail
     });
   });
 
-  const cgpa = evaluateCGPA(educationRows, vacancy.minimumCGPA);
-  if (cgpa) {
+  const degreeClass = evaluateDegreeClass(educationRows, vacancy.minimumDegreeClass);
+  if (degreeClass) {
     let detail;
-    if (cgpa.status === 'missing') detail = 'No CGPA on file';
-    else if (cgpa.status === 'below') detail = `Below minimum (has ${cgpa.cgpa})`;
-    else if (cgpa.status === 'meets') detail = `Meets minimum exactly (${cgpa.cgpa})`;
+    if (degreeClass.status === 'missing') detail = "No class of a completed bachelor's degree on file";
+    else if (degreeClass.status === 'below') detail = `Below minimum (has ${degreeClass.degreeClass})`;
+    else if (degreeClass.status === 'check') detail = `${degreeClass.degreeClass} - compare by hand`;
+    else if (degreeClass.status === 'meets') detail = `Meets minimum exactly (${degreeClass.degreeClass})`;
     else {
-      const credited = Math.min(cgpa.diff, CGPA_SCORE_CAP);
-      detail = `Exceeds minimum (${cgpa.cgpa}) - +${credited.toFixed(1)} to shortlist score${credited < cgpa.diff ? ', capped' : ''}`;
+      const credited = Math.min(degreeClass.diff, DEGREE_CLASS_SCORE_CAP);
+      detail = `Exceeds minimum (${degreeClass.degreeClass}) - +${credited} to shortlist score`;
     }
-
     results.push({
-      key: 'cgpa',
-      label: 'Minimum CGPA',
-      requirement: vacancy.minimumCGPA,
-      met: cgpa.status === 'meets' || cgpa.status === 'exceeds',
+      key: 'degreeClass',
+      label: 'Minimum class of degree',
+      requirement: MINIMUM_DEGREE_CLASS_LABELS[vacancy.minimumDegreeClass],
+      met: degreeClass.status === 'check' ? null : degreeClass.status === 'meets' || degreeClass.status === 'exceeds',
       detail
     });
   }
@@ -469,17 +489,12 @@ function scoreApplication(application, candidate, vacancy) {
     );
   }
 
-  // Credit for CGPA beyond the stated minimum, same capping reasoning as
-  // experience/flying hours. Age and exam grades still get no credit here -
-  // see the comment above flyingHours for why.
-  const cgpa = evaluateCGPA(educationRows, vacancy.minimumCGPA);
-  if (cgpa && cgpa.status === 'exceeds') {
-    const capped = Math.min(cgpa.diff, CGPA_SCORE_CAP);
+  // Credit for a class of degree above the minimum, capped like the others.
+  const degreeClass = evaluateDegreeClass(educationRows, vacancy.minimumDegreeClass);
+  if (degreeClass && degreeClass.status === 'exceeds') {
+    const capped = Math.min(degreeClass.diff, DEGREE_CLASS_SCORE_CAP);
     score += capped;
-    reasons.push(
-      `+${capped.toFixed(1)} CGPA exceeds minimum (${cgpa.cgpa} vs ${vacancy.minimumCGPA} required` +
-      `${capped < cgpa.diff ? `, capped at ${CGPA_SCORE_CAP}` : ''})`
-    );
+    reasons.push(`+${capped} class of degree above the minimum (${degreeClass.degreeClass} vs ${MINIMUM_DEGREE_CLASS_LABELS[vacancy.minimumDegreeClass]} required)`);
   }
 
   // Desirable Requirements are preferences the vacancy itself defines, so
@@ -512,7 +527,7 @@ function scoreApplication(application, candidate, vacancy) {
 
 module.exports = {
   computeExperienceYears, highestEducationLevel, matchesFieldOfStudy,
-  computeAge, evaluateAge, evaluateFlyingHours, evaluateExamGrades, evaluateCGPA,
+  computeAge, evaluateAge, evaluateFlyingHours, evaluateExamGrades, evaluateDegreeClass,
   screenApplication, scoreApplication, evaluateEssentialCriteria, EDUCATION_RANK,
   disqualifyingResponseMet, assessEligibility
 };

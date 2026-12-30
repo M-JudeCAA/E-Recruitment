@@ -25,7 +25,7 @@ async function exportMine(req, res) {
   const candidate = await prisma.candidate.findUnique({
     where: { id: req.user.id },
     include: {
-      education: true, workExperience: true, examGrades: true, certificates: true, internalProfile: true,
+      education: true, workExperience: true, examGrades: true, certificates: true, trainings: true, internalProfile: true,
       applications: {
         select: {
           id: true, status: true, createdAt: true, submittedDate: true, rejectedAt: true, withdrawalReason: true,

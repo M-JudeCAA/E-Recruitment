@@ -121,7 +121,7 @@ export default function JobDetails() {
             minimumAge={vacancy.minimumAge}
             maximumAge={vacancy.maximumAge}
             minimumFlyingHours={vacancy.minimumFlyingHours}
-            minimumCGPA={vacancy.minimumCGPA}
+            minimumDegreeClass={vacancy.minimumDegreeClass}
             requiredExamGrades={vacancy.requiredExamGrades}
             desirableRequirements={vacancy.desirableRequirements}
             generalKnowledge={vacancy.generalKnowledge}

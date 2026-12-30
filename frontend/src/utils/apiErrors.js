@@ -88,6 +88,7 @@ export const BLOCKING_ERRORS = {
   SIGNED_COPY_NEEDS_SENIOR: { title: 'A Senior HR Officer must do this', next: null },
   EMPLOYMENT_NOT_VERIFIED: { title: 'Your employment isn\'t verified yet', next: 'HR checks your UCAA employment details first. You can choose "Submit when verified" instead.' },
   EVIDENCE_REQUIRED: { title: 'Evidence is missing', next: 'Upload these on the Documents step, then submit again.' },
+  PROOF_REQUIRED: { title: 'Proof is missing on your profile', next: 'Open these on My profile, attach the proof, then submit again.' },
   REFEREES_INVALID: { title: 'Check your referees', next: 'Correct these on the Referees step, then submit again.' }
 };
 

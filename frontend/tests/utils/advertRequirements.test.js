@@ -13,9 +13,9 @@ describe('the essential requirements an advert lists', () => {
   test('what the requisition already says is said once, in its words; a check it does not mention stays', () => {
     const items = essentialRequirementItems({
       ...checks,
-      minimumCGPA: 3.0,
+      minimumDegreeClass: 'SecondLower',
       essentialRequirements: ["A Bachelor's degree in Human Resource Management", "At least 3 years' relevant experience in HR"]
     });
-    expect(items).toEqual(['Aged 40 or under', 'Minimum CGPA: 3', "A Bachelor's degree in Human Resource Management", "At least 3 years' relevant experience in HR"]);
+    expect(items).toEqual(['Aged 40 or under', 'Minimum class of degree: Second Class (Lower)', "A Bachelor's degree in Human Resource Management", "At least 3 years' relevant experience in HR"]);
   });
 });

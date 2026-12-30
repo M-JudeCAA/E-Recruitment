@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const { AppError } = require('../utils/errorResponse');
 const { levelsIn, yearsIn } = require('../utils/screeningSuggestions');
+const { MINIMUM_DEGREE_CLASS_LABELS } = require('../utils/educationOptions');
 
 // The shortlisting committee's rules - pure functions, no database.
 //
@@ -130,7 +131,7 @@ function defaultCriteria(vacancy) {
   // it reaches the committee - rating it again would only add noise.
   const hasAgeLimit = Boolean(vacancy.minimumAge || vacancy.maximumAge);
   if (vacancy.minimumFlyingHours) add('Essential', `At least ${vacancy.minimumFlyingHours} flying hours`, { autoKey: 'flyingHours' });
-  if (vacancy.minimumCGPA) add('Essential', `CGPA of at least ${vacancy.minimumCGPA}`, { autoKey: 'cgpa' });
+  if (vacancy.minimumDegreeClass) add('Essential', `A bachelor's degree of at least ${MINIMUM_DEGREE_CLASS_LABELS[vacancy.minimumDegreeClass] || vacancy.minimumDegreeClass}`, { autoKey: 'degreeClass' });
   for (const g of asList(vacancy.requiredExamGrades)) {
     add('Essential', `${g.level === 'OLevel' ? 'O-Level' : 'A-Level'} ${g.subject}: ${g.minGrade} or better`, { autoKey: `examGrade-${g.id}` });
   }

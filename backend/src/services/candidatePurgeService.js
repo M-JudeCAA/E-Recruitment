@@ -70,6 +70,8 @@ async function purgeCandidate(candidateId, { reason, requestId = null, performed
     where: { id: candidateId },
     include: {
       internalProfile: true,
+      // The proof files on profile entries.
+      education: { select: { proofUrl: true } }, certificates: { select: { proofUrl: true } }, trainings: { select: { proofUrl: true } },
       applications: {
         include: {
           documents: true, offer: { select: { status: true } },
@@ -87,6 +89,7 @@ async function purgeCandidate(candidateId, { reason, requestId = null, performed
   const applicationIds = candidate.applications.map((a) => a.id);
   const files = [
     candidate.photoUrl, candidate.internalProfile?.supportingDocumentUrl,
+    ...[...(candidate.education || []), ...(candidate.certificates || []), ...(candidate.trainings || [])].map((e) => e.proofUrl),
     ...candidate.applications.flatMap((a) => [
       a.cvUrl, a.coverLetterUrl, ...a.documents.map((d) => d.fileUrl),
       // The panel's signed score sheets name the candidate; the score and
@@ -107,7 +110,8 @@ async function purgeCandidate(candidateId, { reason, requestId = null, performed
       tx.workExperience.deleteMany({ where: { candidateId } }),
       tx.education.deleteMany({ where: { candidateId } }),
       tx.examGrade.deleteMany({ where: { candidateId } }),
-      tx.certificate.deleteMany({ where: { candidateId } })
+      tx.certificate.deleteMany({ where: { candidateId } }),
+      tx.training.deleteMany({ where: { candidateId } })
     ]);
     removed.profileEntries = counts.reduce((n, c) => n + c.count, 0);
     await tx.internalProfile.deleteMany({ where: { candidateId } });

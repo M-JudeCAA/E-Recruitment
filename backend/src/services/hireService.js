@@ -5,6 +5,7 @@ const { uploadPath, removeUploads } = require('../utils/uploadFiles');
 const { refYear } = require('../utils/jobRefGenerator');
 const { AppError } = require('../utils/errorResponse');
 const { RECORD_ORDER } = require('../utils/recordOrder');
+const { degreeClassText } = require('../utils/educationOptions');
 
 // "Mark as Hired" (FR-ATS-067 to 069, BR-ATS-11): turns an accepted offer
 // into exactly one onboarding case, with the signed appointing instrument
@@ -41,7 +42,7 @@ async function buildPackage(offerId, signed) {
           vacancy: { include: { department: { include: { directorate: true } }, position: true, reportsToPosition: true } },
           candidate: {
             include: {
-              education: RECORD_ORDER.education, workExperience: RECORD_ORDER.workExperience, certificates: RECORD_ORDER.certificates,
+              education: RECORD_ORDER.education, workExperience: RECORD_ORDER.workExperience, certificates: RECORD_ORDER.certificates, trainings: RECORD_ORDER.trainings,
               internalProfile: { select: { employeeId: true, position: true, department: true } }
             }
           }
@@ -61,9 +62,13 @@ async function buildPackage(offerId, signed) {
       districtOfOrigin: c.districtOfOrigin, residence: c.location, candidateType: c.candidateType,
       employeeId: c.internalProfile?.employeeId || null
     },
-    education: c.education.map((e) => ({ institution: e.institution, qualification: e.qualificationLevelText, level: e.qualificationLevel, fieldOfStudy: e.fieldOfStudy, yearCompleted: e.yearCompleted })),
+    education: c.education.map((e) => ({
+      institution: e.institution, qualification: e.qualificationLevelText, level: e.qualificationLevel, course: e.fieldOfStudy, fieldOfStudy: e.fieldOfStudy,
+      yearStarted: e.yearStarted, yearCompleted: e.yearCompleted, status: e.status, classOfDegree: degreeClassText(e)
+    })),
     workExperience: c.workExperience.map((w) => ({ employer: w.employer, title: w.jobTitle, startDate: w.startDate, endDate: w.endDate })),
-    certificates: c.certificates.map((x) => ({ name: x.name, issuer: x.issuingOrganization, issueDate: x.issueDate, expiryDate: x.expiryDate })),
+    certificates: c.certificates.map((x) => ({ name: x.name, issuer: x.issuingOrganization, number: x.certificationNumber, status: x.status, issueDate: x.issueDate, expiryDate: x.expiryDate })),
+    trainings: (c.trainings || []).map((t) => ({ name: t.name, provider: t.provider, yearStarted: t.yearStarted, yearCompleted: t.yearCompleted, status: t.status, duration: t.duration })),
     job: {
       jobRef: v.jobRef, title: v.title, position: v.position?.name, positionId: v.positionId, department: v.department?.name,
       directorate: v.department?.directorate?.name, reportsTo: v.reportsToPosition?.name || null, salaryScale: v.salaryScale, dutyStation: offer.dutyStation || v.location

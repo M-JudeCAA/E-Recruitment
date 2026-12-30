@@ -2,7 +2,7 @@ import React from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-vi.mock('../../src/models/apiClient', () => ({ default: { get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
+vi.mock('../../src/models/apiClient', () => ({ API_URL: '', default: { get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 // eslint-disable-next-line import/first
 import client from '../../src/models/apiClient';
 // eslint-disable-next-line import/first

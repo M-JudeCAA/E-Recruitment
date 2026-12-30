@@ -45,13 +45,15 @@ test('an entry saves itself once its required fields are filled, then updates in
   const user = userEvent.setup();
   const { onSaved } = renderEditor();
   await user.type(screen.getByLabelText(/Institution/), 'Makerere University');
-  await user.selectOptions(screen.getByLabelText(/Qualification level/), 'Bachelors');
-  await user.type(screen.getByLabelText(/Field of study/), 'Computer Science');
+  await user.selectOptions(screen.getByLabelText(/^Qualification/), 'Bachelors');
+  await user.type(screen.getByLabelText(/Course name/), 'Computer Science');
+  await user.selectOptions(screen.getByLabelText(/Status/), 'Completed');
+  await user.type(screen.getByLabelText(/Year started/), '2015');
 
   await waitFor(() => expect(sent.filter((r) => r.method === 'post')).toHaveLength(1), { timeout: 2000 });
   expect(sent[0]).toEqual(expect.objectContaining({
     url: '/api/candidates/me/education',
-    body: expect.objectContaining({ institution: 'Makerere University', qualificationLevel: 'Bachelors', fieldOfStudy: 'Computer Science' })
+    body: expect.objectContaining({ institution: 'Makerere University', qualificationLevel: 'Bachelors', fieldOfStudy: 'Computer Science', status: 'Completed', yearStarted: 2015 })
   }));
   await waitFor(() => expect(screen.getByText(/Saved/)).toBeInTheDocument());
   expect(onSaved).toHaveBeenCalled();
@@ -97,8 +99,10 @@ test('flush() sends what is still waiting', async () => {
   const user = userEvent.setup();
   const { ref } = renderEditor();
   await user.type(screen.getByLabelText(/Institution/), 'Kyambogo');
-  await user.selectOptions(screen.getByLabelText(/Qualification level/), 'Diploma');
-  await user.type(screen.getByLabelText(/Field of study/), 'Accounting');
+  await user.selectOptions(screen.getByLabelText(/^Qualification/), 'Diploma');
+  await user.type(screen.getByLabelText(/Course name/), 'Accounting');
+  await user.selectOptions(screen.getByLabelText(/Status/), 'Ongoing');
+  await user.type(screen.getByLabelText(/Year started/), '2025');
   await act(() => ref.current.flush());
   expect(sent.filter((r) => r.method === 'post' && r.url === '/api/candidates/me/education')).toHaveLength(1);
 });
@@ -254,4 +258,16 @@ test('undoCv removes every entry that import added, and only those', async () =>
   expect(sent).toContainEqual(expect.objectContaining({ method: 'delete', url: '/api/candidates/me/work-experience/100' }));
   expect(screen.queryByText('Agent')).not.toBeInTheDocument();
   expect(sent.filter((s) => s.method === 'delete')).toHaveLength(1);
+});
+
+test('a qualification still being studied says its proof is still to attach, and asks for it when opened', async () => {
+  const user = userEvent.setup();
+  renderEditor({
+    education: [{ id: 5, institution: 'Makerere University', qualificationLevel: 'Masters', fieldOfStudy: 'Aviation Management', status: 'Ongoing', yearStarted: 2025 }],
+    workExperience: [], certificates: [], trainings: []
+  });
+  expect(screen.getByText(/still to attach - open it with Edit/)).toBeInTheDocument();
+  await user.click(screen.getAllByRole('button', { name: /^Edit/ })[0]);
+  expect(screen.getByRole('button', { name: /Attach/ })).toBeInTheDocument();
+  expect(screen.queryByLabelText(/Class of degree/)).not.toBeInTheDocument();
 });

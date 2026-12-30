@@ -601,7 +601,7 @@ describe('supporting documents', () => {
 
   test('academic evidence is uploaded with the academic documents, not as separate evidence (UAT-031)', async () => {
     prisma.application.findUnique.mockResolvedValue({ id: 1, candidateId: 5, status: 'Draft', vacancyId: 10 });
-    prisma.vacancy.findUnique.mockResolvedValue({ id: 10, minimumCGPA: 3 });
+    prisma.vacancy.findUnique.mockResolvedValue({ id: 10, minimumDegreeClass: 'SecondUpper' });
     prisma.applicationDocument.findMany.mockResolvedValue([]);
     const res = mockRes();
     await applicationDraftController.addDocument({ params: { id: '1' }, user: { id: 5 }, file, body: { category: 'Evidence', evidenceKey: 'transcript' } }, res);

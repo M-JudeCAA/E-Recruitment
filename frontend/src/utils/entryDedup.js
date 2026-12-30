@@ -29,3 +29,8 @@ export function workExperienceKey({ employer, jobTitle, startDate }) {
 export function certificateKey({ name, issuingOrganization, issueDate }) {
   return [normalizeText(name), normalizeText(issuingOrganization), normalizeDate(issueDate)].join('|');
 }
+
+// A training: its name and provider (backend trainingKey).
+export function trainingKey({ name, provider }) {
+  return [normalizeText(name), normalizeText(provider)].join('|');
+}

@@ -7,7 +7,8 @@
 const RECORD_ORDER = {
   workExperience: { orderBy: [{ startDate: 'desc' }, { id: 'desc' }] },
   education: { orderBy: [{ yearCompleted: { sort: 'desc', nulls: 'first' } }, { id: 'desc' }] },
-  certificates: { orderBy: [{ issueDate: { sort: 'desc', nulls: 'last' } }, { id: 'desc' }] }
+  certificates: { orderBy: [{ issueDate: { sort: 'desc', nulls: 'last' } }, { id: 'desc' }] },
+  trainings: { orderBy: [{ yearCompleted: { sort: 'desc', nulls: 'first' } }, { id: 'desc' }] }
 };
 
 module.exports = { RECORD_ORDER };

@@ -42,6 +42,11 @@ function certificateKey({ name, issuingOrganization, issueDate }) {
 // is still the same entry, not a new one (screeningService.
 // evaluateExamGrades already picks the best grade across any duplicates
 // this leaves in place anyway).
+// A training: its name and provider - its years corrected later are still the same training.
+function trainingKey({ name, provider }) {
+  return [normalizeText(name), normalizeText(provider)].join('|');
+}
+
 function examGradeKey({ level, subject }) {
   return [normalizeText(level), normalizeText(subject)].join('|');
 }
@@ -62,4 +67,4 @@ function dedupeBy(items, keyFn) {
   return result;
 }
 
-module.exports = { educationKey, workExperienceKey, certificateKey, examGradeKey, dedupeBy };
+module.exports = { educationKey, workExperienceKey, certificateKey, examGradeKey, trainingKey, dedupeBy };

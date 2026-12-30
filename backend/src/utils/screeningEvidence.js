@@ -7,7 +7,7 @@
 //   - minimum flying hours   -> logbook pages
 //   - required exam grades   -> UCE/UACE result slips
 //   - minimum experience     -> appointment letters / certificates of service
-//   - minimum CGPA           -> the academic transcript
+//   - minimum class of degree -> the academic transcript
 //   - any screening question HR marked "needs evidence", answered Yes (or a
 //     number above 0)        -> the evidence HR described
 //
@@ -26,7 +26,7 @@ const FIXED = {
   flyingHours: { label: 'Pilot logbook - the pages showing your total flying hours', hint: 'For the minimum flying hours.' },
   examResults: { label: 'UCE / UACE result slips or certificates', hint: 'For the O-Level / A-Level grades this role requires.' },
   experience: { label: 'Proof of work experience', hint: 'Appointment letters or certificates of service covering the years of experience required.' },
-  transcript: { label: 'Academic transcript showing your CGPA', hint: 'For the minimum CGPA.' }
+  transcript: { label: 'Academic transcript showing your class of degree', hint: 'For the minimum class of degree.' }
 };
 
 const ACADEMIC_KEYS = new Set(['examResults', 'transcript']);
@@ -66,7 +66,7 @@ function fixedRequirements(vacancy) {
   if (vacancy.minimumFlyingHours != null && Number(vacancy.minimumFlyingHours) > 0) add('flyingHours');
   if (Array.isArray(vacancy.requiredExamGrades) && vacancy.requiredExamGrades.length > 0) add('examResults');
   if (vacancy.minimumExperienceYears != null && Number(vacancy.minimumExperienceYears) > 0) add('experience');
-  if (vacancy.minimumCGPA != null && Number(vacancy.minimumCGPA) > 0) add('transcript');
+  if (vacancy.minimumDegreeClass) add('transcript');
   return out;
 }
 

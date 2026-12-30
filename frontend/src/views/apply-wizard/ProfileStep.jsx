@@ -51,7 +51,7 @@ export default function ProfileStep({
 
       <div style={{ marginTop: showPersonalDetails ? 24 : 0 }}>
         <ProfileEntriesEditor ref={entriesRef} profile={profile} onSaved={onProfileChange} focus={focusEntry} kinds={entryKinds} startNew={startNew}
-          educationExtra={<ExamGradesEditor examGrades={profile?.examGrades} onChange={onProfileChange} />} />
+          educationExtra={<ExamGradesEditor profile={profile} onChange={onProfileChange} />} />
       </div>
     </div>
   );

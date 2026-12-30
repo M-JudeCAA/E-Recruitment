@@ -11,7 +11,9 @@ import DocumentLink from '../DocumentLink';
 import VacancyAdvert from '../VacancyAdvert';
 import { experienceTotal } from '../../utils/experienceYears';
 import { orgLabel } from '../../utils/orgNames';
-import { qualificationText } from '../../utils/qualificationText';
+import { qualificationText, educationDetails, studyYears } from '../../utils/qualificationText';
+import { SECONDARY_LEVELS, EXAM_SYSTEMS, systemOf, CERTIFICATION_STATUS_LABELS } from '../../utils/educationOptions';
+import { profileProofs } from '../../utils/profileProofs';
 import { documentPage, printDocument } from '../../utils/printDocument';
 import { showDateTime } from '../../utils/dates';
 
@@ -36,10 +38,14 @@ export function Profile({ applicant }) {
     <Card>
       <h3 style={{ marginTop: 0 }}>{c.fullName}</h3>
       <p style={muted}>{c.candidateType} applicant{c.location ? ` · ${c.location}` : ''}{c.flyingHours != null ? ` · ${c.flyingHours} flying hours` : ''}</p>
-      {section('Education', (c.education || []).map((e) => `${qualificationText(e)} - ${e.institution}${e.yearCompleted ? ` (${e.yearCompleted})` : ''}${e.cgpa ? `, CGPA ${e.cgpa}` : ''}`))}
+      {section('Education', (c.education || []).map((e) => `${qualificationText(e)} - ${educationDetails(e)}`))}
       {section(`Work experience${experienceTotal(c.workExperience) ? ` - ${experienceTotal(c.workExperience)}` : ''}`, (c.workExperience || []).map((w) => `${w.jobTitle}, ${w.employer} (${yearOf(w.startDate)} - ${w.endDate ? yearOf(w.endDate) : 'present'})`))}
-      {section('Exam grades', (c.examGrades || []).map((g) => `${g.level === 'OLevel' ? 'O-Level' : 'A-Level'} ${g.subject}: ${g.grade}`))}
-      {section('Certificates and licences', (c.certificates || []).map((x) => `${x.name} - ${x.issuingOrganization}`))}
+      {section('Exam grades', [
+        ...SECONDARY_LEVELS.filter((level) => systemOf(c, level) !== 'UNEB').map((level) => `${level === 'OLevel' ? 'O-Level' : 'A-Level'}: ${EXAM_SYSTEMS[level][systemOf(c, level)].label}`),
+        ...(c.examGrades || []).map((g) => `${g.level === 'OLevel' ? 'O-Level' : 'A-Level'} ${g.subject}: ${g.grade}`)
+      ])}
+      {section('Other trainings', (c.trainings || []).map((t) => [`${t.name} - ${t.provider}`, studyYears(t), t.duration].filter(Boolean).join(', ')))}
+      {section('Professional certifications', (c.certificates || []).map((x) => [`${x.name} - ${x.issuingOrganization}`, x.certificationNumber && `No. ${x.certificationNumber}`, x.status && CERTIFICATION_STATUS_LABELS[x.status]].filter(Boolean).join(', ')))}
       {section('Eligibility answers', (applicant.eligibilityAnswers || []).map((q) => `${q.text}: ${typeof q.answer === 'boolean' ? (q.answer ? 'Yes' : 'No') : q.answer}`))}
       {applicant.whyThisRole && (
         <div style={{ marginBottom: 12 }}>
@@ -59,7 +65,13 @@ export function Profile({ applicant }) {
             <Paperclip size={13} /> Cover letter
           </DocumentLink>
         )}
-        {applicant.documents.length === 0 && !applicant.coverLetterUrl && <span style={muted}>No documents attached.</span>}
+        {/* The proof attached to profile entries (a testimonial, a certification under way). */}
+        {profileProofs(c).map((p) => (
+          <DocumentLink key={p.url} url={p.url} audience="committee" name={`${c.fullName} - ${p.name}`} style={{ fontSize: 13, display: 'flex', gap: 6, alignItems: 'center' }}>
+            <Paperclip size={13} /> {p.label}
+          </DocumentLink>
+        ))}
+        {applicant.documents.length === 0 && !applicant.coverLetterUrl && profileProofs(c).length === 0 && <span style={muted}>No documents attached.</span>}
       </div>
     </Card>
   );

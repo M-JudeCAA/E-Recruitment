@@ -20,6 +20,7 @@
 // - dates are read in the usual forms ("Jan 2019 - Present", "03/2018 to
 //   date", "2015-2019", "since 2020", "12th March 1990").
 
+const { classFromCgpa, classesFor } = require('./educationOptions');
 const { educationKey, workExperienceKey, certificateKey, dedupeBy } = require('./entryDedup');
 const { splitDuties } = require('./dutyList');
 
@@ -351,6 +352,25 @@ function blocksByBlank(lines) {
 
 // ---- Education ---------------------------------------------------------------
 
+// The class of a qualification as a CV words it ("Second Class Upper",
+// "2:1", "with Distinction"), if it is one the level offers.
+const CLASS_WORDS = [
+  [/\bfirst[\s-]+class\b|\b1st\s+class\b/i, 'FirstClass'],
+  [/\b(second|2nd)[\s-]+class[\s,(-]*upper\b|\bupper[\s-]+second\b|\(2\s*[:.]\s*1\)|\b2\s*:\s*1\b/i, 'SecondUpper'],
+  [/\b(second|2nd)[\s-]+class[\s,(-]*lower\b|\blower[\s-]+second\b|\(2\s*[:.]\s*2\)|\b2\s*:\s*2\b/i, 'SecondLower'],
+  [/\b(third|3rd)[\s-]+class\b/i, 'ThirdClass'],
+  [/\bsumma\s+cum\s+laude\b/i, 'SummaCumLaude'],
+  [/\bmagna\s+cum\s+laude\b/i, 'MagnaCumLaude'],
+  [/\bcum\s+laude\b/i, 'CumLaude'],
+  [/\b(with\s+)?distinction\b/i, 'Distinction'],
+  [/\bwith\s+merit\b|\(merit\)/i, 'Merit'],
+  [/\bwith\s+credit\b|\(credit\)/i, 'Credit']
+];
+function degreeClassIn(text, level) {
+  const found = CLASS_WORDS.find(([re]) => re.test(text));
+  return found && classesFor(level).includes(found[1]) ? found[1] : null;
+}
+
 function parseEducation(lines) {
   // An entry is a block that names a qualification; a block naming more
   // than one (a list, or a table with a row each) is split per qualification.
@@ -378,12 +398,15 @@ function parseEducation(lines) {
       const years = g.flatMap((l) => datesIn(l)).map((d) => d.year).filter((y) => y <= thisYear());
       const ongoing = PRESENT_RE.test(text) && !/\bdate of\b/i.test(text);
       const cgpa = text.match(/\b(?:c\.?\s?g\.?\s?p\.?\s?a|g\.?\s?p\.?\s?a)\b\.?\s*(?:of|:|-)?\s*([0-4]\.\d{1,2}|5(?:\.0{1,2})?)\b/i);
+      const classOfDegree = degreeClassIn(text, qual.level) || (qual.level === 'Bachelors' && cgpa ? classFromCgpa(cgpa[1]) : null);
       entries.push({
         institution: recase(institutionIn(g, qualLine)),
         qualificationLevel: qual.level,
         fieldOfStudy: recase(fieldOfStudy(stripBullet(qualLine), qual)),
+        yearStarted: years.length > 1 || (ongoing && years.length) ? Math.min(...years) : null,
         yearCompleted: ongoing || !years.length ? null : Math.max(...years),
-        cgpa: cgpa ? cgpa[1] : null
+        status: ongoing ? 'Ongoing' : years.length ? 'Completed' : null,
+        classOfDegree: ongoing ? null : classOfDegree
       });
     }
   }

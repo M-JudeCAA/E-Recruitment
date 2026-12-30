@@ -11,8 +11,8 @@ const { RECORD_ORDER } = require('../utils/recordOrder');
 const CANDIDATE_SELECT = {
   id: true, fullName: true, email: true, phone: true, phoneKey: true, candidateType: true,
   location: true, districtOfOrigin: true, linkedinUrl: true, portfolioUrl: true,
-  nationalId: true, dateOfBirth: true, flyingHours: true,
-  education: RECORD_ORDER.education, workExperience: RECORD_ORDER.workExperience, examGrades: true, certificates: RECORD_ORDER.certificates,
+  nationalId: true, dateOfBirth: true, flyingHours: true, oLevelSystem: true, aLevelSystem: true,
+  education: RECORD_ORDER.education, workExperience: RECORD_ORDER.workExperience, examGrades: true, certificates: RECORD_ORDER.certificates, trainings: RECORD_ORDER.trainings,
   internalProfile: true,
   // HR's tags on the candidate (talentController).
   tags: { select: { tag: { select: { id: true, name: true } } } }

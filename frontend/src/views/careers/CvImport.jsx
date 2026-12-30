@@ -112,7 +112,7 @@ export default function CvImport({ profile, onAdded, entriesRef, links = true })
         onCertificateSuggested={take('certificates')} />
       <Alert type="error" message={error} />
       <ProfileEntriesEditor ref={editor} profile={profile} onSaved={onAdded}
-        educationExtra={<ExamGradesEditor examGrades={profile?.examGrades} onChange={() => onAdded?.()} />} />
+        educationExtra={<ExamGradesEditor profile={profile} onChange={() => onAdded?.()} />} />
     </div>
   );
 }

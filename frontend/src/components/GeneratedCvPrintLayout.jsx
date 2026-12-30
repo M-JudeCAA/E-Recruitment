@@ -1,6 +1,7 @@
 import React from 'react';
 import { experienceTotal } from '../utils/experienceYears';
-import { qualificationText } from '../utils/qualificationText';
+import { qualificationText, classWords, studyYears } from '../utils/qualificationText';
+import { CERTIFICATION_STATUS_LABELS } from '../utils/educationOptions';
 
 // A CV generated on demand for HR, straight from the same structured data
 // the candidate entered across the apply wizard (Profile step's education/
@@ -50,8 +51,8 @@ export default function GeneratedCvPrintLayout({ candidate, application, vacancy
       {(c.education || []).length === 0 && <p style={{ color: '#777' }}>None on file.</p>}
       {(c.education || []).map((e) => (
         <div key={e.id} style={rowStyle}>
-          <span><strong>{qualificationText(e)}</strong> &mdash; {e.institution}{e.cgpa ? `, CGPA ${e.cgpa}` : ''}</span>
-          <span style={{ color: '#555', whiteSpace: 'nowrap' }}>{e.yearCompleted || 'In progress'}</span>
+          <span><strong>{qualificationText(e)}</strong> &mdash; {e.institution}{classWords(e) ? `, ${classWords(e)}` : ''}</span>
+          <span style={{ color: '#555', whiteSpace: 'nowrap' }}>{studyYears(e) || 'In progress'}</span>
         </div>
       ))}
 
@@ -86,11 +87,26 @@ export default function GeneratedCvPrintLayout({ candidate, application, vacancy
 
       {(c.certificates || []).length > 0 && (
         <>
-          <h2 style={sectionHeadingStyle}>CERTIFICATES</h2>
+          <h2 style={sectionHeadingStyle}>PROFESSIONAL CERTIFICATIONS</h2>
           {c.certificates.map((cert) => (
             <div key={cert.id} style={rowStyle}>
-              <span><strong>{cert.name}</strong>{cert.issuingOrganization ? ` — ${cert.issuingOrganization}` : ''}</span>
+              <span>
+                <strong>{cert.name}</strong>{cert.issuingOrganization ? ` — ${cert.issuingOrganization}` : ''}
+                {cert.certificationNumber ? `, No. ${cert.certificationNumber}` : ''}{cert.status && cert.status !== 'Active' ? ` (${CERTIFICATION_STATUS_LABELS[cert.status].toLowerCase()})` : ''}
+              </span>
               <span style={{ color: '#555', whiteSpace: 'nowrap' }}>{formatDate(cert.issueDate) || ''}</span>
+            </div>
+          ))}
+        </>
+      )}
+
+      {(c.trainings || []).length > 0 && (
+        <>
+          <h2 style={sectionHeadingStyle}>OTHER TRAININGS</h2>
+          {c.trainings.map((t) => (
+            <div key={t.id} style={rowStyle}>
+              <span><strong>{t.name}</strong>{t.provider ? ` — ${t.provider}` : ''}{t.duration ? `, ${t.duration}` : ''}</span>
+              <span style={{ color: '#555', whiteSpace: 'nowrap' }}>{studyYears(t)}</span>
             </div>
           ))}
         </>

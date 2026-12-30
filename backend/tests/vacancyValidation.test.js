@@ -236,19 +236,17 @@ describe('validateVacancyEditableFields - minimumAge/maximumAge/minimumFlyingHou
   });
 });
 
-describe('validateVacancyEditableFields - minimumCGPA', () => {
-  test('rejects zero, negative, non-numeric, and above-scale values', () => {
-    expect(validateVacancyEditableFields({ minimumCGPA: 0 })).toContain('Minimum CGPA must be a number greater than 0 and at most 5');
-    expect(validateVacancyEditableFields({ minimumCGPA: -1 })).toContain('Minimum CGPA must be a number greater than 0 and at most 5');
-    expect(validateVacancyEditableFields({ minimumCGPA: 5.1 })).toContain('Minimum CGPA must be a number greater than 0 and at most 5');
-    expect(validateVacancyEditableFields({ minimumCGPA: 'abc' })).toContain('Minimum CGPA must be a number greater than 0 and at most 5');
+describe('validateVacancyEditableFields - minimumDegreeClass', () => {
+  test('refuses anything but the classes a minimum can be', () => {
+    for (const bad of ['ThirdClass', 'CumLaude', '3.5', 'First']) {
+      expect(validateVacancyEditableFields({ minimumDegreeClass: bad })).toEqual([expect.stringContaining('Minimum class of degree must be one of')]);
+    }
   });
 
-  test('accepts a value on the 0-5 scale, including the upper bound, and is skipped when omitted/null/empty', () => {
-    expect(validateVacancyEditableFields({ minimumCGPA: 3.5 })).toEqual([]);
-    expect(validateVacancyEditableFields({ minimumCGPA: 5 })).toEqual([]);
-    expect(validateVacancyEditableFields({ minimumCGPA: null })).toEqual([]);
-    expect(validateVacancyEditableFields({ minimumCGPA: '' })).toEqual([]);
+  test('accepts the four minimums, and is skipped when omitted/null/empty', () => {
+    for (const ok of ['FirstClass', 'SecondUpper', 'SecondLower', 'Pass', null, '']) {
+      expect(validateVacancyEditableFields({ minimumDegreeClass: ok })).toEqual([]);
+    }
     expect(validateVacancyEditableFields({})).toEqual([]);
   });
 });

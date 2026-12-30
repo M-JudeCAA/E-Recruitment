@@ -3,7 +3,7 @@ const { normalizeDisqualifyingRequirements, normalizeDesirableRequirements } = r
 
 const vacancy = {
   minimumAge: 21, maximumAge: null, minimumFlyingHours: 1500, requiredExamGrades: [{ level: 'OLevel', subject: 'English', minGrade: '6' }],
-  minimumExperienceYears: 0, minimumCGPA: null,
+  minimumExperienceYears: 0, minimumDegreeClass: null,
   disqualifyingRequirements: [
     { id: 'q1', text: 'Do you hold a valid ATPL?', requiredAnswer: 'Yes', evidenceRequired: true, evidenceLabel: 'Your ATPL licence' },
     { id: 'q2', text: 'Will you work shifts?', requiredAnswer: 'Yes' }
@@ -31,7 +31,7 @@ test('missing evidence is whatever has no Evidence document filed under it - aca
 
 describe('academic evidence is covered by the Academic documents (UAT-031)', () => {
   const degree = {
-    minimumCGPA: 3, requiredExamGrades: [{ level: 'ALevel', subject: 'Maths', minGrade: 'C' }],
+    minimumDegreeClass: 'SecondLower', requiredExamGrades: [{ level: 'ALevel', subject: 'Maths', minGrade: 'C' }],
     disqualifyingRequirements: [
       { id: 'd1', text: 'Do you hold a degree in IT?', requiredAnswer: 'Yes', evidenceRequired: true, evidenceLabel: 'Degree certificate or academic transcript' },
       { id: 'd2', text: 'Licensed?', requiredAnswer: 'Yes', evidenceRequired: true, evidenceLabel: 'Licence copy' },

@@ -5,7 +5,7 @@ const cvParseController = require('../controllers/cvParseController');
 const candidateInterviewController = require('../controllers/candidateInterviewController');
 const { authenticate, requireCandidate } = require('../middleware/auth');
 const { uploadMemory } = require('../middleware/uploadMemory');
-const { uploadPhoto } = require('../middleware/upload');
+const { uploadPhoto, uploadSupportingDocument } = require('../middleware/upload');
 const asyncHandler = require('../utils/asyncHandler');
 
 const documentController = require('../controllers/documentController');
@@ -25,8 +25,8 @@ router.put('/me', authenticate, requireCandidate, casing({ location: 'title', di
 router.post('/me/work-experience', authenticate, requireCandidate, casing({ employer: 'title', jobTitle: 'title' }), asyncHandler(controller.addWorkExperience));
 router.put('/me/work-experience/:id', authenticate, requireCandidate, casing({ employer: 'title', jobTitle: 'title' }), asyncHandler(controller.updateWorkExperience));
 router.delete('/me/work-experience/:id', authenticate, requireCandidate, asyncHandler(controller.deleteWorkExperience));
-router.post('/me/education', authenticate, requireCandidate, casing({ institution: 'title', fieldOfStudy: 'title' }), asyncHandler(controller.addEducation));
-router.put('/me/education/:id', authenticate, requireCandidate, casing({ institution: 'title', fieldOfStudy: 'title' }), asyncHandler(controller.updateEducation));
+router.post('/me/education', authenticate, requireCandidate, casing({ institution: 'title', fieldOfStudy: 'title', qualificationOther: 'title' }), asyncHandler(controller.addEducation));
+router.put('/me/education/:id', authenticate, requireCandidate, casing({ institution: 'title', fieldOfStudy: 'title', qualificationOther: 'title' }), asyncHandler(controller.updateEducation));
 router.delete('/me/education/:id', authenticate, requireCandidate, asyncHandler(controller.deleteEducation));
 router.post('/me/certificates', authenticate, requireCandidate, casing({ name: 'title', issuingOrganization: 'title' }), asyncHandler(controller.addCertificate));
 router.put('/me/certificates/:id', authenticate, requireCandidate, casing({ name: 'title', issuingOrganization: 'title' }), asyncHandler(controller.updateCertificate));
@@ -34,6 +34,15 @@ router.delete('/me/certificates/:id', authenticate, requireCandidate, asyncHandl
 router.post('/me/exam-grades', authenticate, requireCandidate, asyncHandler(controller.addExamGrade));
 router.put('/me/exam-grades/:id', authenticate, requireCandidate, asyncHandler(controller.updateExamGrade));
 router.delete('/me/exam-grades/:id', authenticate, requireCandidate, asyncHandler(controller.deleteExamGrade));
+router.put('/me/exam-systems', authenticate, requireCandidate, asyncHandler(controller.setExamSystem));
+router.post('/me/trainings', authenticate, requireCandidate, casing({ name: 'title', provider: 'title' }), asyncHandler(controller.addTraining));
+router.put('/me/trainings/:id', authenticate, requireCandidate, casing({ name: 'title', provider: 'title' }), asyncHandler(controller.updateTraining));
+router.delete('/me/trainings/:id', authenticate, requireCandidate, asyncHandler(controller.deleteTraining));
+// The proof on an entry (multipart `document`; one file, a new one replacing it).
+for (const [path, kind] of [['education', 'education'], ['certificates', 'certificate'], ['trainings', 'training']]) {
+  router.post(`/me/${path}/:id/proof`, authenticate, requireCandidate, uploadSupportingDocument.single('document'), asyncHandler(controller.attachProof(kind)));
+  router.delete(`/me/${path}/:id/proof`, authenticate, requireCandidate, asyncHandler(controller.removeProof(kind)));
+}
 router.put('/me/internal-profile', authenticate, requireCandidate, asyncHandler(controller.updateInternalProfile));
 // The departments and positions an internal candidate picks their own from.
 router.get('/me/organisation', authenticate, requireCandidate, asyncHandler(controller.organisationChoices));

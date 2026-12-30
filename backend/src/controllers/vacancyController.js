@@ -56,7 +56,7 @@ function viewerPostingType(user) {
 function buildVacancyCreateData(position, reportsToPositionId, body, createdById) {
   const { postingType, deadline, salaryScale, regulatoryDriver, category, priority,
     minimumExperienceYears, minimumEducationLevel, preferredFieldOfStudy,
-    minimumAge, maximumAge, minimumFlyingHours, minimumCGPA, requiredExamGrades,
+    minimumAge, maximumAge, minimumFlyingHours, minimumDegreeClass, requiredExamGrades,
     jobPurpose, essentialRequirements, desirableRequirements, disqualifyingRequirements,
     generalKnowledge, specialSkills, desirableQualifications,
     location, employmentCategory, internalSalaryRange, recruiterNotes,
@@ -74,7 +74,7 @@ function buildVacancyCreateData(position, reportsToPositionId, body, createdById
     minimumAge: minimumAge ? Number(minimumAge) : null,
     maximumAge: maximumAge ? Number(maximumAge) : null,
     minimumFlyingHours: minimumFlyingHours ? Number(minimumFlyingHours) : null,
-    minimumCGPA: minimumCGPA ? Number(minimumCGPA) : null,
+    minimumDegreeClass: minimumDegreeClass || null,
     requiredExamGrades: normalizeRequiredExamGrades(requiredExamGrades) ?? [],
     positionsRequired: positionsRequired !== undefined ? Number(positionsRequired) : 1,
     postingType, // required, validated by the caller - no more Open fallback
@@ -107,7 +107,7 @@ function buildVacancyCreateData(position, reportsToPositionId, body, createdById
 // edge-case review required.
 async function create(req, res) {
   const { positionId, reportsToPositionId, postingType, deadline, positionsRequired,
-    employmentCategory, minimumAge, maximumAge, minimumFlyingHours, minimumCGPA } = req.body;
+    employmentCategory, minimumAge, maximumAge, minimumFlyingHours, minimumDegreeClass } = req.body;
 
   const position = await positionModel.findById(Number(positionId));
   if (!position) {
@@ -126,7 +126,7 @@ async function create(req, res) {
   }
 
   const fieldErrors = validateVacancyEditableFields({
-    positionsRequired, postingType, deadline, employmentCategory, minimumAge, maximumAge, minimumFlyingHours, minimumCGPA
+    positionsRequired, postingType, deadline, employmentCategory, minimumAge, maximumAge, minimumFlyingHours, minimumDegreeClass
   });
   const questionError = screeningQuestionCountError(
     normalizeDesirableRequirements(req.body.desirableRequirements), normalizeDisqualifyingRequirements(req.body.disqualifyingRequirements)
@@ -232,12 +232,12 @@ async function readvertise(req, res) {
     return res.status(422).json({ error: 'Only a closed vacancy can be readvertised' });
   }
 
-  const { postingType, positionsRequired, employmentCategory, minimumAge, maximumAge, minimumFlyingHours, minimumCGPA, deadline } = req.body;
+  const { postingType, positionsRequired, employmentCategory, minimumAge, maximumAge, minimumFlyingHours, minimumDegreeClass, deadline } = req.body;
   if (!postingType) {
     return res.status(400).json({ error: 'Posting type (Internal or External) is required' });
   }
   const fieldErrors = validateVacancyEditableFields({
-    positionsRequired, postingType, deadline, employmentCategory, minimumAge, maximumAge, minimumFlyingHours, minimumCGPA
+    positionsRequired, postingType, deadline, employmentCategory, minimumAge, maximumAge, minimumFlyingHours, minimumDegreeClass
   });
   const questionError = screeningQuestionCountError(
     normalizeDesirableRequirements(req.body.desirableRequirements), normalizeDisqualifyingRequirements(req.body.disqualifyingRequirements)
@@ -324,12 +324,12 @@ async function update(req, res) {
 
   const { positionsRequired, postingType, deadline, salaryScale, regulatoryDriver, category, priority,
     minimumExperienceYears, minimumEducationLevel, preferredFieldOfStudy,
-    minimumAge, maximumAge, minimumFlyingHours, minimumCGPA, requiredExamGrades,
+    minimumAge, maximumAge, minimumFlyingHours, minimumDegreeClass, requiredExamGrades,
     jobPurpose, essentialRequirements, desirableRequirements, disqualifyingRequirements,
     generalKnowledge, specialSkills, desirableQualifications,
     location, employmentCategory, internalSalaryRange, recruiterNotes } = req.body;
   const fieldErrors = validateVacancyEditableFields({
-    positionsRequired, postingType, deadline, employmentCategory, minimumAge, maximumAge, minimumFlyingHours, minimumCGPA
+    positionsRequired, postingType, deadline, employmentCategory, minimumAge, maximumAge, minimumFlyingHours, minimumDegreeClass
   }, { partial: true });
   const countOf = (list) => (Array.isArray(list) ? list.length : 0);
   const nextDesirable = normalizeDesirableRequirements(desirableRequirements) ?? vacancy.desirableRequirements;
@@ -378,7 +378,7 @@ async function update(req, res) {
   if (minimumAge !== undefined) data.minimumAge = minimumAge ? Number(minimumAge) : null;
   if (maximumAge !== undefined) data.maximumAge = maximumAge ? Number(maximumAge) : null;
   if (minimumFlyingHours !== undefined) data.minimumFlyingHours = minimumFlyingHours ? Number(minimumFlyingHours) : null;
-  if (minimumCGPA !== undefined) data.minimumCGPA = minimumCGPA ? Number(minimumCGPA) : null;
+  if (minimumDegreeClass !== undefined) data.minimumDegreeClass = minimumDegreeClass || null;
   const normalizedExamGrades = normalizeRequiredExamGrades(requiredExamGrades);
   if (normalizedExamGrades !== undefined) data.requiredExamGrades = normalizedExamGrades;
   if (jobPurpose !== undefined) data.jobPurpose = sanitizeJobDescription(jobPurpose);

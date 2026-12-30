@@ -43,7 +43,7 @@ const vacancyToFormFields = (v) => ({
   internalSalaryRange: v.internalSalaryRange || '', recruiterNotes: v.recruiterNotes || '',
   minimumExperienceYears: v.minimumExperienceYears ?? '', minimumEducationLevel: v.minimumEducationLevel || '',
   preferredFieldOfStudy: v.preferredFieldOfStudy || '', minimumAge: v.minimumAge ?? '', maximumAge: v.maximumAge ?? '',
-  minimumFlyingHours: v.minimumFlyingHours ?? '', minimumCGPA: v.minimumCGPA ?? '', requiredExamGrades: v.requiredExamGrades || [],
+  minimumFlyingHours: v.minimumFlyingHours ?? '', minimumDegreeClass: v.minimumDegreeClass || '', requiredExamGrades: v.requiredExamGrades || [],
   jobPurpose: v.jobPurpose || '', essentialRequirements: v.essentialRequirements || [],
   desirableRequirements: v.desirableRequirements || [], disqualifyingRequirements: v.disqualifyingRequirements || [],
   generalKnowledge: v.generalKnowledge || [], specialSkills: v.specialSkills || [], desirableQualifications: v.desirableQualifications || []
@@ -59,7 +59,7 @@ const advertFrom = (v, form, extra = {}) => ({
   essentialRequirements: form.essentialRequirements, minimumEducationLevel: form.minimumEducationLevel,
   minimumExperienceYears: form.minimumExperienceYears, preferredFieldOfStudy: form.preferredFieldOfStudy,
   minimumAge: form.minimumAge, maximumAge: form.maximumAge, minimumFlyingHours: form.minimumFlyingHours,
-  minimumCGPA: form.minimumCGPA, requiredExamGrades: form.requiredExamGrades, desirableRequirements: form.desirableRequirements,
+  minimumDegreeClass: form.minimumDegreeClass || null, requiredExamGrades: form.requiredExamGrades, desirableRequirements: form.desirableRequirements,
   generalKnowledge: form.generalKnowledge, specialSkills: form.specialSkills, desirableQualifications: form.desirableQualifications,
   postingType: form.postingType,
   ...extra

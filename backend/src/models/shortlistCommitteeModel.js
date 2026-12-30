@@ -97,7 +97,13 @@ module.exports = {
   findAssignmentOwningFile: (memberId, url) => prisma.shortlistAssignment.findFirst({
     where: {
       memberId,
-      application: { OR: [{ coverLetterUrl: url }, { documents: { some: { fileUrl: url } } }] }
+      application: {
+        OR: [
+          { coverLetterUrl: url }, { documents: { some: { fileUrl: url } } },
+          // The proof on an entry of the applicant's profile.
+          { candidate: { OR: [{ education: { some: { proofUrl: url } } }, { certificates: { some: { proofUrl: url } } }, { trainings: { some: { proofUrl: url } } }] } }
+        ]
+      }
     },
     include: { application: { select: { vacancyId: true, candidateId: true } } }
   }),
@@ -166,8 +172,8 @@ module.exports = {
       documents: { select: { id: true, category: true, label: true, fileUrl: true, originalName: true }, orderBy: { uploadedAt: 'asc' } },
       candidate: {
         select: {
-          fullName: true, candidateType: true, location: true, flyingHours: true,
-          education: RECORD_ORDER.education, workExperience: RECORD_ORDER.workExperience, examGrades: true, certificates: RECORD_ORDER.certificates
+          fullName: true, candidateType: true, location: true, flyingHours: true, oLevelSystem: true, aLevelSystem: true,
+          education: RECORD_ORDER.education, workExperience: RECORD_ORDER.workExperience, examGrades: true, certificates: RECORD_ORDER.certificates, trainings: RECORD_ORDER.trainings
         }
       }
     }

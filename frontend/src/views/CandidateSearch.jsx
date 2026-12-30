@@ -12,6 +12,7 @@ import { useServerPagination, PAGE_SIZE_OPTIONS } from '../components/Pagination
 import TagEditor, { TagChips } from '../components/TagEditor';
 import DocumentLink from '../components/DocumentLink';
 import GeneratedCvLink from '../components/GeneratedCvLink';
+import { qualificationText } from '../utils/qualificationText';
 import BulkEmailComposer from '../components/BulkEmailComposer';
 import ApplicationQueue from '../components/workspace/ApplicationQueue';
 import { PageTop, Panel, Table, SidePanel, KeyValues, rankOf, ROLE_RANK } from '../components/workspace/ui';
@@ -94,7 +95,7 @@ export default function CandidateSearch() {
   const toggleTag = (id) => { setTagFilter((f) => (f.includes(id) ? f.filter((x) => x !== id) : [...f, id])); setPage(1); };
   const open = result?.data.find((c) => c.id === openId);
   const background = (c) => [
-    ...c.education.map((e) => `${e.qualificationLevelText}${e.fieldOfStudy ? ` in ${e.fieldOfStudy}` : ''}`),
+    ...c.education.map((e) => qualificationText(e)),
     ...c.workExperience.map((w) => `${w.jobTitle}, ${w.employer}`)
   ];
 

@@ -31,7 +31,7 @@ const PERSONAL = [
 const ENTRIES = [
   ['education', 'onEducationSuggested', 'qualification'],
   ['workExperience', 'onWorkExperienceSuggested', 'job'],
-  ['certificates', 'onCertificateSuggested', 'certificate']
+  ['certificates', 'onCertificateSuggested', 'certification']
 ];
 const plural = (n, noun) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 const sentence = (parts) => (parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0]);

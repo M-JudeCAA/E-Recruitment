@@ -7,8 +7,14 @@ import Button from './Button';
 import TextArea from './TextArea';
 import { splitDuties, dutiesToText } from '../utils/dutyList';
 import { useConfirm } from './ConfirmDialog';
-import { educationKey, workExperienceKey, certificateKey } from '../utils/entryDedup';
-import { today, certificateDatesError, workDatesError, yearCompletedError } from '../utils/profileValidation';
+import { educationKey, workExperienceKey, certificateKey, trainingKey } from '../utils/entryDedup';
+import { today, certificateDatesError, workDatesError, studyYearsError } from '../utils/profileValidation';
+import {
+  EDUCATION_LEVELS, EDUCATION_LEVEL_LABELS, EDUCATION_STATUSES, EDUCATION_STATUS_LABELS, TRAINING_STATUSES, DEGREE_CLASS_GROUPS, DEGREE_CLASS_LABELS,
+  classesFor, educationNeedsProof, certificationNeedsProof, CERTIFICATION_STATUSES, CERTIFICATION_STATUS_LABELS
+} from '../utils/educationOptions';
+import { qualificationText, educationDetails, studyYears } from '../utils/qualificationText';
+import EntryProof from './EntryProof';
 import { workOverlaps } from '../utils/workOverlaps';
 
 // Overlapping jobs among the editor's rows, and a pair's signature - the
@@ -49,32 +55,76 @@ const SAVE_DELAY_MS = 800;
 const day = (v) => (v ? String(v).slice(0, 10) : '');
 const month = (v) => (v ? new Date(v).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }) : '');
 
-const LEVELS = [
-  ['Certificate', 'Certificate'], ['Diploma', 'Diploma'], ['Bachelors', "Bachelor's"],
-  ['Postgraduate', 'Postgraduate'], ['Masters', "Master's"], ['PhD', 'PhD']
-];
+const LEVELS = EDUCATION_LEVELS.map((value) => [value, EDUCATION_LEVEL_LABELS[value]]);
+const year = (v) => (v ? String(v) : '');
+const yearOrNull = (v) => (v ? Number(v) : null);
+// The proof on an entry: kept with the entry's values, never sent with its fields.
+const PROOF = { proofUrl: '', proofName: '' };
+const proofOf = (e) => ({ proofUrl: e.proofUrl || '', proofName: e.proofName || '' });
+const withoutProof = ({ proofUrl, proofName, legacy, ...rest }) => rest; // eslint-disable-line no-unused-vars
 
+// `legacy` marks a saved entry from before statuses and the year started:
+// those fields are asked for on new entries only, so an old entry is not
+// opened and flagged as unfinished.
 export const ENTRY_KINDS = {
   education: {
     path: '/api/candidates/me/education',
     title: 'Education', noun: 'qualification', required: true,
     // A small subtitle under the section's heading.
-    guide: 'Qualifications from a school, college, institute or university - certificate courses included.',
-    empty: { institution: '', qualificationLevel: '', fieldOfStudy: '', yearCompleted: '', cgpa: '' },
+    guide: 'Qualifications from a school, college, institute or university - certificate courses included. Workshops and short courses go under Other trainings.',
+    // isOther: "Other" chosen as the qualification - its name is typed, and the level picked is the closest one.
+    empty: {
+      institution: '', qualificationLevel: '', isOther: '', qualificationOther: '', fieldOfStudy: '', status: '',
+      yearStarted: '', yearCompleted: '', classOfDegree: '', classOther: '', ...PROOF
+    },
     fromSaved: (e) => ({
-      institution: e.institution || '', qualificationLevel: e.qualificationLevel || '', fieldOfStudy: e.fieldOfStudy || '',
-      yearCompleted: e.yearCompleted ? String(e.yearCompleted) : '', cgpa: e.cgpa ? String(e.cgpa) : ''
+      institution: e.institution || '', qualificationLevel: e.qualificationLevel || '', isOther: e.qualificationOther ? 'yes' : '',
+      qualificationOther: e.qualificationOther || '', fieldOfStudy: e.fieldOfStudy || '', status: e.status || '',
+      yearStarted: year(e.yearStarted), yearCompleted: year(e.yearCompleted), classOfDegree: e.classOfDegree || '', classOther: e.classOther || '',
+      ...proofOf(e), ...(!e.status && !e.yearStarted ? { legacy: true } : {})
     }),
-    toPayload: (v) => ({ ...v, yearCompleted: v.yearCompleted ? Number(v.yearCompleted) : null, cgpa: v.cgpa || null }),
-    missing: (v) => [!v.institution.trim() && 'institution', !v.qualificationLevel && 'qualification level', !v.fieldOfStudy.trim() && 'field of study'].filter(Boolean),
+    toPayload: (v) => {
+      const { isOther, ...rest } = withoutProof(v);
+      return {
+        ...rest, qualificationOther: isOther ? v.qualificationOther : null, status: v.status || null,
+        yearStarted: yearOrNull(v.yearStarted), yearCompleted: yearOrNull(v.yearCompleted),
+        classOfDegree: v.status === 'Ongoing' ? null : v.classOfDegree || null, classOther: v.classOfDegree === 'Other' ? v.classOther : null
+      };
+    },
+    missing: (v) => [
+      !v.institution.trim() && 'institution',
+      v.isOther && !v.qualificationOther.trim() && 'name of the qualification',
+      !v.qualificationLevel && (v.isOther ? 'level it is closest to' : 'qualification'),
+      !v.fieldOfStudy.trim() && 'course name',
+      !v.legacy && !v.status && 'status',
+      !v.legacy && !v.yearStarted && 'year started',
+      v.classOfDegree === 'Other' && v.status !== 'Ongoing' && !v.classOther.trim() && 'class'
+    ].filter(Boolean),
     // The entry's summary line: [title, details].
-    summary: (v) => [
-      `${(LEVELS.find(([value]) => value === v.qualificationLevel) || [])[1] || v.qualificationLevel || 'Qualification'}${v.fieldOfStudy ? ` in ${v.fieldOfStudy}` : ''}`,
-      [v.institution, v.yearCompleted || 'in progress', v.cgpa && `CGPA ${v.cgpa}`].filter(Boolean).join(' · ')
-    ],
+    summary: (v) => [qualificationText(v) || 'Qualification', educationDetails(v)],
     // A problem with what was entered (backend utils/profileValidation.js), or null.
-    invalid: (v) => yearCompletedError(v.yearCompleted),
+    invalid: (v) => studyYearsError(v),
+    // The proof this entry needs, if any.
+    proof: (v) => (educationNeedsProof(v)
+      ? { label: 'Proof of study', hint: 'Your testimonial or admission letter, while you are still studying.', required: true }
+      : v.proofUrl ? { label: 'Proof of study', hint: 'No longer needed now that it is not ongoing - you can remove it.', required: false } : null),
     key: educationKey
+  },
+  trainings: {
+    path: '/api/candidates/me/trainings',
+    title: 'Other trainings', noun: 'training', required: false,
+    guide: 'Workshops, short courses and in-house trainings. A professional qualification or licence goes under Professional certifications.',
+    empty: { name: '', provider: '', status: '', yearStarted: '', yearCompleted: '', duration: '', ...PROOF },
+    fromSaved: (t) => ({
+      name: t.name || '', provider: t.provider || '', status: t.status || '', yearStarted: year(t.yearStarted),
+      yearCompleted: year(t.yearCompleted), duration: t.duration || '', ...proofOf(t)
+    }),
+    toPayload: (v) => ({ ...withoutProof(v), status: v.status || null, yearStarted: yearOrNull(v.yearStarted), yearCompleted: yearOrNull(v.yearCompleted) }),
+    missing: (v) => [!v.name.trim() && 'training', !v.provider.trim() && 'provider', !v.status && 'status'].filter(Boolean),
+    summary: (v) => [v.name || 'Training', [v.provider, studyYears(v), v.duration].filter(Boolean).join(' · ')],
+    invalid: (v) => studyYearsError(v),
+    proof: () => ({ label: 'Certificate of attendance', hint: 'Optional.', required: false }),
+    key: trainingKey
   },
   workExperience: {
     path: '/api/candidates/me/work-experience',
@@ -96,17 +146,29 @@ export const ENTRY_KINDS = {
   },
   certificates: {
     path: '/api/candidates/me/certificates',
-    title: 'Professional certificates and licences', noun: 'certificate', required: false,
-    guide: 'Professional qualifications, licences and short courses - e.g. ACCA, CPA, an ATC licence, first aid. A certificate course from a college or university goes under Education.',
-    empty: { name: '', issuingOrganization: '', issueDate: '', expiryDate: '' },
-    fromSaved: (c) => ({ name: c.name || '', issuingOrganization: c.issuingOrganization || '', issueDate: day(c.issueDate), expiryDate: day(c.expiryDate) }),
-    toPayload: (v) => ({ ...v, issueDate: v.issueDate || null, expiryDate: v.expiryDate || null }),
-    missing: (v) => [!v.name.trim() && 'certificate name', !v.issuingOrganization.trim() && 'issuing organisation'].filter(Boolean),
-    summary: (v) => [v.name || 'Certificate', [v.issuingOrganization, v.issueDate && month(v.issueDate), v.expiryDate && `expires ${month(v.expiryDate)}`].filter(Boolean).join(' · ')],
+    title: 'Professional certifications', noun: 'certification', required: false,
+    guide: 'Professional bodies and licences - e.g. ACCA, ICPAU, CIPS, an ATC licence. Workshops and short courses go under Other trainings; a certificate course from a college or university goes under Education.',
+    empty: { name: '', issuingOrganization: '', certificationNumber: '', status: '', issueDate: '', expiryDate: '', ...PROOF },
+    fromSaved: (c) => ({
+      name: c.name || '', issuingOrganization: c.issuingOrganization || '', certificationNumber: c.certificationNumber || '', status: c.status || '',
+      issueDate: day(c.issueDate), expiryDate: day(c.expiryDate), ...proofOf(c), ...(!c.status ? { legacy: true } : {})
+    }),
+    toPayload: (v) => ({ ...withoutProof(v), status: v.status || null, issueDate: v.issueDate || null, expiryDate: v.expiryDate || null }),
+    missing: (v) => [!v.name.trim() && 'certification', !v.issuingOrganization.trim() && 'issuing body', !v.legacy && !v.status && 'status'].filter(Boolean),
+    summary: (v) => [v.name || 'Certification', [
+      v.issuingOrganization, v.certificationNumber && `No. ${v.certificationNumber}`,
+      v.status && v.status !== 'Active' && CERTIFICATION_STATUS_LABELS[v.status].toLowerCase(),
+      v.issueDate && month(v.issueDate), v.expiryDate && `expires ${month(v.expiryDate)}`
+    ].filter(Boolean).join(' · ')],
     invalid: certificateDatesError,
+    proof: (v) => (certificationNeedsProof(v)
+      ? { label: 'Proof that it is under way', hint: 'A letter or statement from the body showing your certification is in progress.', required: true }
+      : { label: 'Copy of the certificate', hint: 'Optional.', required: false }),
     key: certificateKey
   }
 };
+// Entries named only by what they are, before anything is filled in.
+const GENERIC_TITLES = ['Qualification', 'Job', 'Certification', 'Training'];
 const KIND_NAMES = Object.keys(ENTRY_KINDS);
 
 let rowSeq = 0;
@@ -192,8 +254,10 @@ const ProfileEntriesEditor = forwardRef(function ProfileEntriesEditor({
     timers.current[key] = setTimeout(() => { delete timers.current[key]; save(kind, key); }, delay);
   };
 
+  // One field, or several at once (an object): a choice that clears others.
   const change = (kind, key, field, value) => {
-    patchRow(kind, key, (r) => ({ values: { ...r.values, [field]: value }, status: 'editing' }));
+    const patch = typeof field === 'object' ? field : { [field]: value };
+    patchRow(kind, key, (r) => ({ values: { ...r.values, ...patch }, status: 'editing' }));
     schedule(kind, key);
   };
 
@@ -277,7 +341,7 @@ const ProfileEntriesEditor = forwardRef(function ProfileEntriesEditor({
     const cfg = ENTRY_KINDS[kind];
     const i = rowsRef.current[kind].findIndex((r) => r.key === row.key);
     const [title, details] = cfg.summary(row.values);
-    const generic = ['Qualification', 'Job', 'Certificate'].includes(title);
+    const generic = GENERIC_TITLES.includes(title);
     // No title yet: the employer, institution or issuer, where there is one.
     const known = generic ? String(details || '').split(' · ')[0].trim() : title;
     return `${cfg.title} - ${known && known !== 'in progress' ? `“${known}” (${cfg.noun} ${i + 1})` : `${cfg.noun} ${i + 1}`}`;
@@ -417,22 +481,88 @@ const ProfileEntriesEditor = forwardRef(function ProfileEntriesEditor({
   const fieldsFor = (kind, row) => {
     const set = (field) => (e) => change(kind, row.key, field, e.target.value);
     const v = row.values;
-    if (kind === 'education') return (
-      <>
-        <TextField format="title" label="Institution" required value={v.institution} onChange={set('institution')} />
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4">
-          <Select label="Qualification level" required value={v.qualificationLevel} onChange={set('qualificationLevel')}>
-            <option value="">Select a level</option>
-            {LEVELS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </Select>
-          <TextField format="title" label="Field of study" required value={v.fieldOfStudy} onChange={set('fieldOfStudy')} />
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4">
-          <TextField label="Year completed" type="number" min="1950" max={today().slice(0, 4)} hint="Leave blank if still in progress" value={v.yearCompleted} onChange={set('yearCompleted')} />
-          <TextField label="CGPA" type="number" min="0" max="5" step="0.01" hint="Optional, 0-5 scale" value={v.cgpa} onChange={set('cgpa')} />
-        </div>
-      </>
-    );
+    if (kind === 'education') {
+      const ongoing = v.status === 'Ongoing';
+      const classes = DEGREE_CLASS_GROUPS[v.qualificationLevel] || [];
+      const thisYear = Number(today().slice(0, 4));
+      return (
+        <>
+          <TextField format="title" label="Institution" required value={v.institution} onChange={set('institution')} />
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4">
+            <Select label="Qualification" required value={v.isOther ? 'Other' : v.qualificationLevel}
+              onChange={(e) => {
+                const value = e.target.value;
+                if (value === 'Other') change(kind, row.key, { isOther: 'yes' });
+                else {
+                  // A class the new level does not offer is cleared.
+                  const keepClass = classesFor(value).includes(v.classOfDegree);
+                  change(kind, row.key, { isOther: '', qualificationOther: '', qualificationLevel: value, ...(keepClass ? {} : { classOfDegree: '', classOther: '' }) });
+                }
+              }}>
+              <option value="">Select a qualification</option>
+              {LEVELS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              <option value="Other">Other - not in this list</option>
+            </Select>
+            <TextField format="title" label="Course name" required hint="e.g. Human Resource Management" value={v.fieldOfStudy} onChange={set('fieldOfStudy')} />
+          </div>
+          {v.isOther && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4">
+              <TextField format="title" label="Name of the qualification" required hint="As it is on your certificate, e.g. Higher National Diploma" value={v.qualificationOther} onChange={set('qualificationOther')} />
+              <Select label="Level it is closest to" required hint="Used to check a vacancy's minimum qualification" value={v.qualificationLevel}
+                onChange={(e) => {
+                  const keepClass = classesFor(e.target.value).includes(v.classOfDegree);
+                  change(kind, row.key, { qualificationLevel: e.target.value, ...(keepClass ? {} : { classOfDegree: '', classOther: '' }) });
+                }}>
+                <option value="">Select a level</option>
+                {LEVELS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </Select>
+            </div>
+          )}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-x-4">
+            <Select label="Status" required={!v.legacy} value={v.status} onChange={set('status')}>
+              <option value="">Select</option>
+              {EDUCATION_STATUSES.map((s) => <option key={s} value={s}>{EDUCATION_STATUS_LABELS[s]}</option>)}
+            </Select>
+            <TextField label="Year started" type="number" required={!v.legacy} min="1950" max={thisYear} value={v.yearStarted} onChange={set('yearStarted')} />
+            <TextField label={ongoing ? 'Expected completion' : v.status === 'Discontinued' ? 'Year left' : 'Year completed'} type="number" min="1950"
+              max={ongoing ? thisYear + 10 : thisYear} hint={ongoing ? 'Optional' : undefined} value={v.yearCompleted} onChange={set('yearCompleted')} />
+          </div>
+          {classes.length > 0 && !ongoing && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4">
+              <Select label="Class of degree" hint="As awarded - optional, but a vacancy may ask for a minimum class" value={v.classOfDegree}
+                onChange={(e) => change(kind, row.key, { classOfDegree: e.target.value, ...(e.target.value === 'Other' ? {} : { classOther: '' }) })}>
+                <option value="">Select</option>
+                {classes.map(([group, values]) => (group
+                  ? <optgroup key={group} label={group}>{values.map((c) => <option key={c} value={c}>{DEGREE_CLASS_LABELS[c]}</option>)}</optgroup>
+                  : values.map((c) => <option key={c} value={c}>{DEGREE_CLASS_LABELS[c]}</option>)))}
+              </Select>
+              {v.classOfDegree === 'Other' && <TextField label="Class" required hint="As it is on your transcript" value={v.classOther} onChange={set('classOther')} />}
+            </div>
+          )}
+        </>
+      );
+    }
+    if (kind === 'trainings') {
+      const ongoing = v.status === 'Ongoing';
+      const thisYear = Number(today().slice(0, 4));
+      return (
+        <>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4">
+            <TextField format="title" label="Training" required hint="e.g. Dangerous Goods Regulations" value={v.name} onChange={set('name')} />
+            <TextField format="title" label="Provider" required hint="Who ran it" value={v.provider} onChange={set('provider')} />
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-x-4">
+            <Select label="Status" required value={v.status} onChange={set('status')}>
+              <option value="">Select</option>
+              {TRAINING_STATUSES.map((s) => <option key={s} value={s}>{EDUCATION_STATUS_LABELS[s]}</option>)}
+            </Select>
+            <TextField label="Year started" type="number" min="1950" max={thisYear} value={v.yearStarted} onChange={set('yearStarted')} />
+            <TextField label={ongoing ? 'Expected completion' : 'Year completed'} type="number" min="1950" max={ongoing ? thisYear + 10 : thisYear} value={v.yearCompleted} onChange={set('yearCompleted')} />
+            <TextField label="Duration" hint="e.g. 5 days" value={v.duration} onChange={set('duration')} />
+          </div>
+        </>
+      );
+    }
     if (kind === 'workExperience') return (
       <>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4">
@@ -458,14 +588,31 @@ const ProfileEntriesEditor = forwardRef(function ProfileEntriesEditor({
     return (
       <>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4">
-          <TextField format="title" label="Certificate name" required value={v.name} onChange={set('name')} />
-          <TextField format="title" label="Issuing organisation" required value={v.issuingOrganization} onChange={set('issuingOrganization')} />
+          <TextField format="title" label="Certification" required hint="e.g. ACCA, CPA (U), an ATC licence" value={v.name} onChange={set('name')} />
+          <TextField format="title" label="Issuing body" required value={v.issuingOrganization} onChange={set('issuingOrganization')} />
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4">
+          <TextField label="Certification or membership number" hint="Optional - if the body gives one" value={v.certificationNumber} onChange={set('certificationNumber')} />
+          <Select label="Status" required={!v.legacy} value={v.status} onChange={set('status')}>
+            <option value="">Select</option>
+            {CERTIFICATION_STATUSES.map((s) => <option key={s} value={s}>{CERTIFICATION_STATUS_LABELS[s]}</option>)}
+          </Select>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4">
           <TextField label="Issue date" type="date" max={today()} value={v.issueDate} onChange={set('issueDate')} />
           <TextField label="Expiry date" type="date" min={v.issueDate || undefined} hint="Leave blank if it does not expire" value={v.expiryDate} onChange={set('expiryDate')} />
         </div>
       </>
+    );
+  };
+
+  // The proof on an entry, under its fields (each kind says what it needs).
+  const proofFor = (kind, row) => {
+    const need = ENTRY_KINDS[kind].proof?.(row.values);
+    if (!need) return null;
+    return (
+      <EntryProof path={ENTRY_KINDS[kind].path} id={row.id} proofUrl={row.values.proofUrl} proofName={row.values.proofName} {...need}
+        onChange={(proof) => { patchRow(kind, row.key, (r) => ({ values: { ...r.values, ...proof } })); onSavedRef.current?.(); }} />
     );
   };
 
@@ -552,10 +699,11 @@ const ProfileEntriesEditor = forwardRef(function ProfileEntriesEditor({
                     <>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8, fontSize: 12, color: 'var(--color-text-muted)' }}>
                         {/* Named by what it is, not "Job 1", which read as the first job (UAT-034). */}
-                        <span>{['Qualification', 'Job', 'Certificate'].includes(title) ? `New ${cfg.noun}` : title}{row.fromCv ? ' · from your CV' : ''} {status && <>· {status}</>}</span>
+                        <span>{GENERIC_TITLES.includes(title) ? `New ${cfg.noun}` : title}{row.fromCv ? ' · from your CV' : ''} {status && <>· {status}</>}</span>
                         {actions}
                       </div>
                       {fieldsFor(kind, row)}
+                      {proofFor(kind, row)}
                       {overlapLine}
                     </>
                   ) : (
@@ -567,6 +715,11 @@ const ProfileEntriesEditor = forwardRef(function ProfileEntriesEditor({
                           <div style={{ fontSize: 12, color: 'var(--color-text-muted)', marginTop: 2 }}>
                             {row.fromCv && <span style={{ color: 'var(--color-primary)' }}>From your CV - check it, especially the dates</span>}
                             {row.status !== 'saved' && status && <>{row.fromCv && ' · '}{status}</>}
+                          </div>
+                        )}
+                        {cfg.proof?.(row.values)?.required && !row.values.proofUrl && (
+                          <div style={{ fontSize: 12, color: 'var(--color-warning)', marginTop: 2 }}>
+                            {cfg.proof(row.values).label} still to attach - open it with Edit
                           </div>
                         )}
                         {overlapLine}

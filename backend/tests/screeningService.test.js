@@ -1,7 +1,7 @@
 const {
   screenApplication, scoreApplication, evaluateEssentialCriteria,
   highestEducationLevel, matchesFieldOfStudy, computeExperienceYears,
-  computeAge, evaluateAge, evaluateFlyingHours, evaluateExamGrades, evaluateCGPA, assessEligibility
+  computeAge, evaluateAge, evaluateFlyingHours, evaluateExamGrades, evaluateDegreeClass, assessEligibility
 } = require('../src/services/screeningService');
 
 describe('highestEducationLevel', () => {
@@ -145,14 +145,34 @@ describe('screenApplication', () => {
     expect(failing.reasons).toContain('Disqualifying requirement not met: "What is your CGPA?"');
   });
 
-  test('below minimum CGPA fails screening, missing CGPA on file is reported distinctly', () => {
-    const min = { ...baseVacancy, minimumCGPA: 3 };
-    const withLowCGPA = { ...goodCandidate, education: [{ qualificationLevel: 'Bachelors', cgpa: 2.5 }] };
-    expect(screenApplication(baseApplication, withLowCGPA, min).reasons).toContain('Below minimum CGPA (requires 3, has 2.5)');
+  test('below the minimum class of degree fails screening, a class not on file is reported distinctly', () => {
+    const min = { ...baseVacancy, minimumDegreeClass: 'SecondUpper' };
+    const withLowClass = { ...goodCandidate, education: [{ qualificationLevel: 'Bachelors', status: 'Completed', classOfDegree: 'SecondLower' }] };
+    expect(screenApplication(baseApplication, withLowClass, min).reasons)
+      .toContain('Below minimum class of degree (requires Second Class (Upper), has Second Class (Lower))');
 
-    const withNoCGPA = { ...goodCandidate, education: [{ qualificationLevel: 'Bachelors' }] };
-    expect(screenApplication(baseApplication, withNoCGPA, min).reasons)
-      .toContain('CGPA not on file - could not verify minimum CGPA requirement');
+    const withNoClass = { ...goodCandidate, education: [{ qualificationLevel: 'Bachelors' }] };
+    expect(screenApplication(baseApplication, withNoClass, min).reasons)
+      .toContain('Class of degree not on file - could not verify the minimum class of degree (Second Class (Upper))');
+  });
+
+  test('a US or other class is left to HR, never refused', () => {
+    const min = { ...baseVacancy, minimumDegreeClass: 'SecondUpper' };
+    const us = { ...goodCandidate, education: [{ qualificationLevel: 'Bachelors', status: 'Completed', classOfDegree: 'CumLaude' }] };
+    expect(screenApplication(baseApplication, us, min).reasons.some((r) => /class of degree/.test(r))).toBe(false);
+    expect(evaluateEssentialCriteria(us, min).find((r) => r.key === 'degreeClass')).toMatchObject({ met: null, detail: 'Cum laude - compare by hand' });
+  });
+
+  test('a qualification still being studied does not meet the minimum level', () => {
+    const min = { ...baseVacancy, minimumEducationLevel: 'Masters' };
+    const studying = { ...goodCandidate, education: [{ qualificationLevel: 'Bachelors', status: 'Completed' }, { qualificationLevel: 'Masters', status: 'Ongoing' }] };
+    expect(screenApplication(baseApplication, studying, min).reasons).toContain('Below minimum education level (requires Masters, has Bachelors)');
+    const onlyStudying = { ...goodCandidate, education: [{ qualificationLevel: 'Masters', status: 'Ongoing' }] };
+    expect(screenApplication(baseApplication, onlyStudying, min).reasons)
+      .toContain('Below minimum education level (requires Masters; a qualification still being studied does not count)');
+    // Entries from before statuses count as they did.
+    const before = { ...goodCandidate, education: [{ qualificationLevel: 'Masters' }] };
+    expect(screenApplication(baseApplication, before, min).reasons.some((r) => /education level/.test(r))).toBe(false);
   });
 });
 
@@ -202,11 +222,11 @@ describe('scoreApplication', () => {
     expect(result.reasons).toContain('+2 met 2 desirable requirement(s)');
   });
 
-  test('credits CGPA strictly above the minimum, capped', () => {
-    const candidate = { education: [{ cgpa: 4.9 }], workExperience: [] };
-    const result = scoreApplication({ desirableResponses: [] }, candidate, { ...baseVacancy, minimumCGPA: 2 });
-    expect(result.score).toBe(2); // CGPA_SCORE_CAP - true diff (2.9) exceeds it
-    expect(result.reasons[0]).toMatch(/capped at 2/);
+  test('credits a class of degree above the minimum, capped', () => {
+    const candidate = { education: [{ qualificationLevel: 'Bachelors', classOfDegree: 'FirstClass' }], workExperience: [] };
+    const result = scoreApplication({ desirableResponses: [] }, candidate, { ...baseVacancy, minimumDegreeClass: 'Pass' });
+    expect(result.score).toBe(2); // DEGREE_CLASS_SCORE_CAP - three classes above
+    expect(result.reasons[0]).toMatch(/class of degree above the minimum/);
   });
 
   test('a number-type desirable answer at or above minValue counts as met, below it does not', () => {
@@ -271,14 +291,13 @@ describe('evaluateEssentialCriteria', () => {
     expect(result.detail).toMatch(/capped/);
   });
 
-  test('cgpa row reflects missing/below/meets/exceeds distinctly', () => {
-    const min = { ...baseVacancy, minimumCGPA: 3 };
-    expect(evaluateEssentialCriteria({ education: [], workExperience: [] }, min)[0]).toMatchObject({ key: 'cgpa', met: false, detail: 'No CGPA on file' });
-    expect(evaluateEssentialCriteria({ education: [{ cgpa: 2.5 }], workExperience: [] }, min)[0]).toMatchObject({ met: false, detail: 'Below minimum (has 2.5)' });
-    expect(evaluateEssentialCriteria({ education: [{ cgpa: 3 }], workExperience: [] }, min)[0]).toMatchObject({ met: true, detail: 'Meets minimum exactly (3)' });
-    expect(evaluateEssentialCriteria({ education: [{ cgpa: 3.5 }], workExperience: [] }, min)[0]).toMatchObject({ met: true, detail: 'Exceeds minimum (3.5) - +0.5 to shortlist score' });
-    expect(evaluateEssentialCriteria({ education: [{ cgpa: 4.9 }], workExperience: [] }, { ...baseVacancy, minimumCGPA: 2 })[0])
-      .toMatchObject({ met: true, detail: 'Exceeds minimum (4.9) - +2.0 to shortlist score, capped' });
+  test('degreeClass row reflects missing/below/meets/exceeds distinctly', () => {
+    const min = { ...baseVacancy, minimumDegreeClass: 'SecondLower' };
+    const degree = (classOfDegree) => ({ education: [{ qualificationLevel: 'Bachelors', status: 'Completed', classOfDegree }], workExperience: [] });
+    expect(evaluateEssentialCriteria({ education: [], workExperience: [] }, min)[0]).toMatchObject({ key: 'degreeClass', met: false, detail: "No class of a completed bachelor's degree on file" });
+    expect(evaluateEssentialCriteria(degree('Pass'), min)[0]).toMatchObject({ met: false, detail: 'Below minimum (has Pass)' });
+    expect(evaluateEssentialCriteria(degree('SecondLower'), min)[0]).toMatchObject({ met: true, detail: 'Meets minimum exactly (Second Class (Lower))' });
+    expect(evaluateEssentialCriteria(degree('FirstClass'), min)[0]).toMatchObject({ met: true, detail: 'Exceeds minimum (First Class) - +2 to shortlist score' });
   });
 });
 
@@ -334,24 +353,51 @@ describe('evaluateFlyingHours', () => {
   });
 });
 
-describe('evaluateCGPA', () => {
+describe('evaluateDegreeClass', () => {
+  const bachelors = (classOfDegree, extra = {}) => ({ qualificationLevel: 'Bachelors', status: 'Completed', classOfDegree, ...extra });
   test('null when the vacancy sets no minimum', () => {
-    expect(evaluateCGPA([{ cgpa: 4.5 }], null)).toBeNull();
+    expect(evaluateDegreeClass([bachelors('FirstClass')], null)).toBeNull();
   });
 
-  test('missing when the vacancy sets a minimum but no education row has a cgpa on file', () => {
-    expect(evaluateCGPA([{ cgpa: null }, {}], 3)).toMatchObject({ status: 'missing', cgpa: null });
-    expect(evaluateCGPA([], 3)).toMatchObject({ status: 'missing', cgpa: null });
+  test('missing when no completed bachelor\'s degree has a class on file', () => {
+    expect(evaluateDegreeClass([], 'SecondLower')).toMatchObject({ status: 'missing' });
+    expect(evaluateDegreeClass([bachelors(null)], 'SecondLower')).toMatchObject({ status: 'missing' });
+    expect(evaluateDegreeClass([bachelors('FirstClass', { status: 'Ongoing' })], 'SecondLower')).toMatchObject({ status: 'missing' });
+    expect(evaluateDegreeClass([{ qualificationLevel: 'Masters', status: 'Completed', classOfDegree: 'Distinction' }], 'SecondLower')).toMatchObject({ status: 'missing' });
   });
 
-  test('below/meets/exceeds compare correctly', () => {
-    expect(evaluateCGPA([{ cgpa: 2.5 }], 3)).toMatchObject({ status: 'below' });
-    expect(evaluateCGPA([{ cgpa: 3 }], 3)).toMatchObject({ status: 'meets' });
-    expect(evaluateCGPA([{ cgpa: 4.5 }], 3)).toMatchObject({ status: 'exceeds', cgpa: 4.5, diff: 1.5 });
+  test('below/meets/exceeds compare correctly, Third Class counting as a Pass', () => {
+    expect(evaluateDegreeClass([bachelors('Pass')], 'SecondLower')).toMatchObject({ status: 'below', diff: -1 });
+    expect(evaluateDegreeClass([bachelors('ThirdClass')], 'Pass')).toMatchObject({ status: 'meets' });
+    expect(evaluateDegreeClass([bachelors('SecondUpper')], 'SecondLower')).toMatchObject({ status: 'exceeds', diff: 1 });
   });
 
-  test('takes the best cgpa across multiple education rows, not just the first', () => {
-    expect(evaluateCGPA([{ cgpa: 2.1 }, { cgpa: 4.8 }, { cgpa: 3.3 }], 3)).toMatchObject({ status: 'exceeds', cgpa: 4.8 });
+  test('takes the best class across degrees, and leaves a class it cannot compare to HR', () => {
+    expect(evaluateDegreeClass([bachelors('Pass'), bachelors('FirstClass')], 'SecondUpper')).toMatchObject({ status: 'exceeds', degreeClass: 'First Class' });
+    expect(evaluateDegreeClass([bachelors('Pass'), bachelors('MagnaCumLaude')], 'SecondUpper')).toMatchObject({ status: 'check', degreeClass: 'Magna cum laude' });
+    expect(evaluateDegreeClass([bachelors('Other', { classOther: 'Honours' })], 'SecondUpper')).toMatchObject({ status: 'check', degreeClass: 'Honours' });
+  });
+});
+
+describe('evaluateExamGrades with how the examination was sat', () => {
+  const baseVacancy = { minimumEducationLevel: null, minimumExperienceYears: null, preferredFieldOfStudy: null };
+  const referee = (n) => ({ name: 'Referee ' + n, phone: '070000000' + n, email: 'r' + n + '@example.com' });
+  const baseApplication = { referees: [referee(1), referee(2), referee(3)] };
+  const goodCandidate = { education: [{ qualificationLevel: 'Bachelors' }], workExperience: [{ startDate: '2020-01-01', endDate: null }] };
+  const required = [{ id: '1', level: 'OLevel', subject: 'Mathematics', minGrade: '6' }];
+  test('UNEB (or nothing said, as before) is compared', () => {
+    expect(evaluateExamGrades([{ level: 'OLevel', subject: 'Mathematics', grade: '3' }], required, { oLevelSystem: null })[0]).toMatchObject({ status: 'meets' });
+  });
+  test('another system is left to HR; did not sit has no grade', () => {
+    expect(evaluateExamGrades([{ level: 'OLevel', subject: 'Mathematics', grade: 'B' }], required, { oLevelSystem: 'KCSE' })[0])
+      .toMatchObject({ status: 'check', candidateGrade: 'B', system: 'Kenya KCSE' });
+    expect(evaluateExamGrades([], required, { oLevelSystem: 'NotSat' })[0]).toMatchObject({ status: 'notSat' });
+    const vacancy = { ...baseVacancy, requiredExamGrades: required };
+    expect(screenApplication(baseApplication, { ...goodCandidate, oLevelSystem: 'NotSat', examGrades: [] }, vacancy).reasons)
+      .toContain('Did not sit O-Level - Mathematics grade required');
+    const kcse = { ...goodCandidate, oLevelSystem: 'KCSE', examGrades: [{ level: 'OLevel', subject: 'Mathematics', grade: 'B' }] };
+    expect(screenApplication(baseApplication, kcse, vacancy).reasons.some((r) => /O-Level/.test(r))).toBe(false);
+    expect(evaluateEssentialCriteria(kcse, vacancy).find((r) => r.key === 'examGrade-1')).toMatchObject({ met: null });
   });
 });
 

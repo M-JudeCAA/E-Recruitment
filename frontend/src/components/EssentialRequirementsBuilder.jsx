@@ -3,6 +3,7 @@ import TextField from './TextField';
 import Select from './Select';
 import Button from './Button';
 import { ageRequirementText } from '../utils/ageRequirement';
+import { MINIMUM_DEGREE_CLASSES, MINIMUM_DEGREE_CLASS_LABELS } from '../utils/educationOptions';
 
 export const EDUCATION_LEVELS = [
   { value: 'OLevel', label: 'O-Level' },
@@ -15,6 +16,8 @@ export const EDUCATION_LEVELS = [
   { value: 'PhD', label: 'PhD' }
 ];
 export const educationLabel = (value) => EDUCATION_LEVELS.find((l) => l.value === value)?.label || value;
+export const degreeClassLabel = (value) => MINIMUM_DEGREE_CLASS_LABELS[value] || value;
+const DEGREE_CLASS_OPTIONS = MINIMUM_DEGREE_CLASSES.map((value) => ({ value, label: MINIMUM_DEGREE_CLASS_LABELS[value] }));
 
 const O_LEVEL_GRADES = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 const A_LEVEL_GRADES = ['A', 'B', 'C', 'D', 'E', 'O', 'F'];
@@ -30,11 +33,11 @@ const A_LEVEL_GRADES = ['A', 'B', 'C', 'D', 'E', 'O', 'F'];
 //    since more than one can exist.
 const TYPES = [
   { key: 'minimumExperienceYears', label: 'Minimum years of experience', kind: 'scalar', field: 'minimumExperienceYears', inputType: 'number', min: '0' },
-  { key: 'minimumEducationLevel', label: 'Minimum education level', kind: 'scalar-select', field: 'minimumEducationLevel', options: EDUCATION_LEVELS },
+  { key: 'minimumEducationLevel', label: 'Minimum education level', kind: 'scalar-select', field: 'minimumEducationLevel', options: EDUCATION_LEVELS, preview: (v) => `Minimum education: ${educationLabel(v)}` },
   { key: 'minimumAge', label: 'Minimum age', kind: 'scalar', field: 'minimumAge', inputType: 'number', min: '1' },
   { key: 'maximumAge', label: 'Maximum age', kind: 'scalar', field: 'maximumAge', inputType: 'number', min: '1' },
   { key: 'minimumFlyingHours', label: 'Minimum flying hours', kind: 'scalar', field: 'minimumFlyingHours', inputType: 'number', min: '0' },
-  { key: 'minimumCGPA', label: 'Minimum CGPA', kind: 'scalar', field: 'minimumCGPA', inputType: 'number', min: '0', max: '5', step: '0.01' },
+  { key: 'minimumDegreeClass', label: 'Minimum class of degree', kind: 'scalar-select', field: 'minimumDegreeClass', options: DEGREE_CLASS_OPTIONS, preview: (v) => `Minimum class of degree: ${degreeClassLabel(v)}` },
   { key: 'examGrade', label: 'O-Level / A-Level subject & grade', kind: 'examGrade' },
   { key: 'preferredFieldOfStudy', label: 'Preferred field of study (informational only)', kind: 'scalar', field: 'preferredFieldOfStudy', inputType: 'text' },
   { key: 'custom', label: 'Other requirement (free text)', kind: 'custom' }
@@ -51,7 +54,7 @@ function previewRows(values) {
   const ageText = ageRequirementText(values.minimumAge, values.maximumAge);
   if (ageText) rows.push({ id: 'age', text: ageText, onRemove: () => ({ minimumAge: '', maximumAge: '' }) });
   if (values.minimumFlyingHours) rows.push({ id: 'minimumFlyingHours', text: `Minimum flying hours: ${values.minimumFlyingHours}`, onRemove: () => ({ minimumFlyingHours: '' }) });
-  if (values.minimumCGPA) rows.push({ id: 'minimumCGPA', text: `Minimum CGPA: ${values.minimumCGPA}`, onRemove: () => ({ minimumCGPA: '' }) });
+  if (values.minimumDegreeClass) rows.push({ id: 'minimumDegreeClass', text: `Minimum class of degree: ${degreeClassLabel(values.minimumDegreeClass)}`, onRemove: () => ({ minimumDegreeClass: '' }) });
   (values.requiredExamGrades || []).forEach((r) => rows.push({
     id: r.id, text: `${r.level === 'ALevel' ? 'A-Level' : 'O-Level'} ${r.subject}: grade ${r.minGrade} or better`,
     onRemove: () => ({ requiredExamGrades: (values.requiredExamGrades || []).filter((x) => x.id !== r.id) })
@@ -113,7 +116,7 @@ export default function EssentialRequirementsBuilder({ values, onChange }) {
             <option value="">No minimum</option>
             {type.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </Select>
-          {values[type.field] && <div style={previewStyle}>Preview: "Minimum education: {educationLabel(values[type.field])}"</div>}
+          {values[type.field] && <div style={previewStyle}>Preview: "{type.preview(values[type.field])}"</div>}
         </>
       )}
 

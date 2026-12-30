@@ -24,6 +24,7 @@ import GeneratedCvLink, { uploadedCv } from './GeneratedCvLink';
 import { useEmploymentCheckRequired } from '../models/siteStatus';
 import { experienceTotal } from '../utils/experienceYears';
 import { showDate } from '../utils/dates';
+import { profileProofs } from '../utils/profileProofs';
 
 // Matches backend/src/middleware/auth.js's 5-tier ROLE_RANK - used so
 // "Recommend for offer" (Principal HR Officer+), "Approve offer"
@@ -209,6 +210,17 @@ export default function ApplicationReviewCard({
           </div>
         );
       })}
+      {profileProofs(app.candidate).length > 0 && (
+        <div style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: '4px 0', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <span>On their profile:</span>
+          {profileProofs(app.candidate).map((p, i, all) => (
+            <span key={p.url}>
+              <DocumentLink url={p.url} name={`${p.name} - ${app.candidate?.fullName || 'applicant'}`}>{p.label}</DocumentLink>
+              {i < all.length - 1 && ','}
+            </span>
+          ))}
+        </div>
+      )}
 
       {app.status === 'Rejected' && (
         <div style={{ fontSize: 13, color: 'var(--color-danger)', margin: '6px 0' }}>
@@ -246,8 +258,9 @@ export default function ApplicationReviewCard({
               {safeJsonParse(app.essentialCriteriaResults, []).filter((r) => r.met).length} of {safeJsonParse(app.essentialCriteriaResults, []).length} met
               <ul style={{ margin: '4px 0 0', paddingLeft: 18, listStyle: 'none' }}>
                 {safeJsonParse(app.essentialCriteriaResults, []).map((r) => (
-                  <li key={r.key} style={{ color: r.met ? 'var(--color-success)' : 'var(--color-danger)' }}>
-                    {r.met ? '✓' : '✗'} {r.label} (requires {r.requirement}) &mdash; {r.detail}
+                  // met null: the system can't compare it (another exam system, a US class) - HR checks it.
+                  <li key={r.key} style={{ color: r.met ? 'var(--color-success)' : r.met === null ? 'var(--color-warning)' : 'var(--color-danger)' }}>
+                    {r.met ? '✓' : r.met === null ? '?' : '✗'} {r.label} (requires {r.requirement}) &mdash; {r.detail}
                   </li>
                 ))}
               </ul>

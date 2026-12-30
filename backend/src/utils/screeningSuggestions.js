@@ -145,7 +145,7 @@ const filled = (v) => v !== null && v !== undefined && v !== '';
 
 // Whether anything is checked when a candidate applies to this vacancy.
 function screensApplicants(vacancy) {
-  return ['minimumEducationLevel', 'minimumExperienceYears', 'minimumAge', 'maximumAge', 'minimumFlyingHours', 'minimumCGPA']
+  return ['minimumEducationLevel', 'minimumExperienceYears', 'minimumAge', 'maximumAge', 'minimumFlyingHours', 'minimumDegreeClass']
     .some((k) => filled(vacancy[k]))
     || (vacancy.requiredExamGrades || []).length > 0
     || (vacancy.disqualifyingRequirements || []).length > 0;

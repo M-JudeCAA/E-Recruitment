@@ -8,7 +8,9 @@ const { validateNationalId, normalizeNationalId } = require('../utils/validators
 const { employmentCheckRequired } = require('../utils/employmentCheck');
 const { checkAndFireCompletionEvent } = require('../services/profileCompletionService');
 const { fileUrl } = require('../middleware/upload');
-const { educationKey, workExperienceKey, certificateKey, examGradeKey } = require('../utils/entryDedup');
+const { educationKey, workExperienceKey, certificateKey, examGradeKey, trainingKey } = require('../utils/entryDedup');
+const edu = require('../utils/educationOptions');
+const { removeUploads } = require('../utils/uploadFiles');
 const { splitDuties } = require('../utils/dutyList');
 const { toPublicVacancy } = require('../utils/publicVacancy');
 const { toCandidateOffer } = require('../services/offerService');
@@ -29,7 +31,8 @@ function omitPasswordHash(candidate) {
 
 async function me(req, res) {
   const candidate = await candidateModel.findById(req.user.id, {
-    workExperience: RECORD_ORDER.workExperience, education: RECORD_ORDER.education, examGrades: true, certificates: RECORD_ORDER.certificates, internalProfile: true
+    workExperience: RECORD_ORDER.workExperience, education: RECORD_ORDER.education, examGrades: true, certificates: RECORD_ORDER.certificates,
+    trainings: RECORD_ORDER.trainings, internalProfile: true
   });
   // Whether HR's employment check is required here (off on a test server,
   // utils/employmentCheck.js) - the candidate pages word the check by it.
@@ -62,53 +65,61 @@ async function addWorkExperience(req, res) {
   res.status(201).json(entry);
 }
 
-// OLevel/ALevel deliberately excluded here even though EducationLevel's
-// enum now includes them (schema.prisma) - those belong on the dedicated
-// ExamGrade model (subject + grade pairs, see addExamGrade below), not as
-// a single-value "qualification level" on a generic Education entry.
-// Postgraduate added to match the same enum widening.
-const EDUCATION_LEVELS = ['Certificate', 'Diploma', 'Bachelors', 'Postgraduate', 'Masters', 'PhD'];
+// --- Education, trainings and certifications ---------------------------------
+// The choices and rules are in utils/educationOptions.js (mirrored in the
+// frontend). O-Level and A-Level are results (addExamGrade below), not levels.
 
-// qualificationLevel is now a controlled, ordered dropdown (Decision #13
-// in the candidate application workflow spec) rather than free text -
-// required for any "meets minimum education" screening comparison to
-// mean anything reliable. qualificationLevelText is kept alongside it,
-// set to the same value at entry time, since it's still what older,
-// unmapped rows are readable from (see scripts/migrateEducationLevels.js).
-// Optional, 0-5 scale (see Vacancy.minimumCGPA) - null is "not provided",
-// not "0.0", so an empty/undefined input is left as null rather than
-// coerced to a number.
-function parseCGPA(cgpa) {
-  if (cgpa === undefined || cgpa === null || cgpa === '') return { value: null };
-  const n = Number(cgpa);
-  if (!Number.isFinite(n) || n <= 0 || n > 5) return { error: 'CGPA must be a number greater than 0 and at most 5' };
-  return { value: n };
+const trim = (v) => (typeof v === 'string' ? v.trim() : '');
+const yearOrNull = (v) => (v === undefined || v === null || v === '' ? null : Number(v));
+const bad = (res, error, code) => res.status(400).json(code ? { error, code } : { error });
+
+// What a candidate sent for a qualification, checked - { data } or { error, code }.
+// The year started is required on a new entry only: entries from before have none.
+function readEducation(body, { creating }) {
+  const institution = trim(body.institution);
+  const fieldOfStudy = trim(body.fieldOfStudy);
+  const { qualificationLevel } = body;
+  if (!institution) return { error: 'Institution is required' };
+  if (!edu.EDUCATION_LEVELS.includes(qualificationLevel)) return { error: `Qualification level must be one of: ${edu.EDUCATION_LEVELS.join(', ')}` };
+  if (!fieldOfStudy) return { error: 'Course name is required' };
+  const qualificationOther = trim(body.qualificationOther).slice(0, 150) || null;
+  const status = body.status || null;
+  if (status !== null && !edu.EDUCATION_STATUSES.includes(status)) return { error: `Status must be one of: ${edu.EDUCATION_STATUSES.join(', ')}` };
+  if (creating && !status) return { error: 'Say whether the qualification is completed, ongoing or discontinued' };
+  if (creating && yearOrNull(body.yearStarted) === null) return { error: 'Year started is required', code: 'INVALID_DATES' };
+  const yearsError = rules.studyYearsError({ yearStarted: body.yearStarted, yearCompleted: body.yearCompleted, status });
+  if (yearsError) return { error: yearsError, code: 'INVALID_DATES' };
+  let classOfDegree = body.classOfDegree || null;
+  let classOther = null;
+  if (classOfDegree !== null) {
+    if (!edu.classesFor(qualificationLevel).includes(classOfDegree)) return { error: 'Choose a class from the list for this qualification' };
+    if (classOfDegree === 'Other') {
+      classOther = trim(body.classOther).slice(0, 100) || null;
+      if (!classOther) return { error: 'Type the class of the qualification' };
+    }
+  }
+  // No class for a qualification still being studied.
+  if (status === 'Ongoing') classOfDegree = classOther = null;
+  return {
+    data: {
+      institution, qualificationLevelText: qualificationOther || qualificationLevel, qualificationLevel, qualificationOther, fieldOfStudy,
+      yearStarted: yearOrNull(body.yearStarted), yearCompleted: yearOrNull(body.yearCompleted), status, classOfDegree, classOther
+    }
+  };
 }
 
 async function addEducation(req, res) {
-  const { institution, qualificationLevel, fieldOfStudy, yearCompleted, cgpa } = req.body;
-  if (!EDUCATION_LEVELS.includes(qualificationLevel)) {
-    return res.status(400).json({ error: `Qualification level must be one of: ${EDUCATION_LEVELS.join(', ')}` });
-  }
-  const parsedCGPA = parseCGPA(cgpa);
-  if (parsedCGPA.error) return res.status(400).json({ error: parsedCGPA.error });
-  const yearError = rules.yearCompletedError(yearCompleted);
-  if (yearError) return res.status(400).json({ error: yearError, code: 'INVALID_DATES' });
+  const read = readEducation(req.body, { creating: true });
+  if (read.error) return bad(res, read.error, read.code);
 
-  // Idempotent - see addWorkExperience's comment above; same reasoning.
+  // Idempotent: re-submitting an entry equivalent to one already on file
+  // returns the existing row (see addWorkExperience and entryDedup.js).
   const existing = await profileEntriesModel.findEducationForCandidate(req.user.id);
-  const key = educationKey({ institution, qualificationLevel, fieldOfStudy });
+  const key = educationKey(read.data);
   const duplicate = existing.find((e) => educationKey(e) === key);
   if (duplicate) return res.status(200).json(duplicate);
 
-  const entry = await profileEntriesModel.createEducation({
-    candidateId: req.user.id, institution,
-    qualificationLevelText: qualificationLevel,
-    qualificationLevel,
-    fieldOfStudy,
-    yearCompleted: yearCompleted ? Number(yearCompleted) : null,
-    cgpa: parsedCGPA.value
-  });
+  const entry = await profileEntriesModel.createEducation({ candidateId: req.user.id, ...read.data });
   await checkAndFireCompletionEvent(req.user.id);
   res.status(201).json(entry);
 }
@@ -116,19 +127,9 @@ async function addEducation(req, res) {
 async function updateEducation(req, res) {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid education id' });
-  const { institution, qualificationLevel, fieldOfStudy, yearCompleted, cgpa } = req.body;
-  if (!EDUCATION_LEVELS.includes(qualificationLevel)) {
-    return res.status(400).json({ error: `Qualification level must be one of: ${EDUCATION_LEVELS.join(', ')}` });
-  }
-  const parsedCGPA = parseCGPA(cgpa);
-  if (parsedCGPA.error) return res.status(400).json({ error: parsedCGPA.error });
-  const yearError = rules.yearCompletedError(yearCompleted);
-  if (yearError) return res.status(400).json({ error: yearError, code: 'INVALID_DATES' });
-  const result = await profileEntriesModel.updateEducation(id, req.user.id, {
-    institution, qualificationLevelText: qualificationLevel, qualificationLevel, fieldOfStudy,
-    yearCompleted: yearCompleted ? Number(yearCompleted) : null,
-    cgpa: parsedCGPA.value
-  });
+  const read = readEducation(req.body, { creating: false });
+  if (read.error) return bad(res, read.error, read.code);
+  const result = await profileEntriesModel.updateEducation(id, req.user.id, read.data);
   if (result.count === 0) return res.status(404).json({ error: 'Education entry not found' });
   await checkAndFireCompletionEvent(req.user.id);
   res.json({ message: 'Education entry updated' });
@@ -137,8 +138,10 @@ async function updateEducation(req, res) {
 async function deleteEducation(req, res) {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid education id' });
+  const entry = await profileEntriesModel.findEducationEntry(id, req.user.id);
   const result = await profileEntriesModel.deleteEducation(id, req.user.id);
   if (result.count === 0) return res.status(404).json({ error: 'Education entry not found' });
+  if (entry?.proofUrl) await removeUploads(entry.proofUrl);
   res.json({ message: 'Education entry deleted' });
 }
 
@@ -166,46 +169,44 @@ async function deleteWorkExperience(req, res) {
   res.json({ message: 'Work experience entry deleted' });
 }
 
-// Optional - unlike education/work experience, never checked by
-// profileCompleteness.js, and adding one never fires checkAndFireCompletionEvent.
-async function addCertificate(req, res) {
-  const { name, issuingOrganization, issueDate, expiryDate } = req.body;
-  if (!name || !issuingOrganization) {
-    return res.status(400).json({ error: 'Certificate name and issuing organization are required' });
-  }
-  const datesError = rules.certificateDatesError({ issueDate, expiryDate });
-  if (datesError) return res.status(400).json({ error: datesError, code: 'INVALID_DATES' });
+// A professional certification - optional, never part of profile completeness.
+function readCertificate(body) {
+  const name = trim(body.name);
+  const issuingOrganization = trim(body.issuingOrganization);
+  if (!name || !issuingOrganization) return { error: 'Certification and issuing body are required' };
+  const status = body.status || null;
+  if (status !== null && !edu.CERTIFICATION_STATUSES.includes(status)) return { error: `Status must be one of: ${edu.CERTIFICATION_STATUSES.join(', ')}` };
+  const datesError = rules.certificateDatesError({ issueDate: body.issueDate, expiryDate: body.expiryDate });
+  if (datesError) return { error: datesError, code: 'INVALID_DATES' };
+  return {
+    data: {
+      name, issuingOrganization, status,
+      certificationNumber: trim(body.certificationNumber).slice(0, 100) || null,
+      issueDate: body.issueDate ? new Date(body.issueDate) : null,
+      expiryDate: body.expiryDate ? new Date(body.expiryDate) : null
+    }
+  };
+}
 
-  // Idempotent - see addWorkExperience's comment above; same reasoning.
-  // expiryDate is left out of the key so correcting/adding it later
-  // doesn't spawn a duplicate row.
+async function addCertificate(req, res) {
+  const read = readCertificate(req.body);
+  if (read.error) return bad(res, read.error, read.code);
+  // Idempotent - see addWorkExperience. expiryDate is left out of the key so
+  // correcting/adding it later doesn't spawn a duplicate row.
   const existing = await profileEntriesModel.findCertificatesForCandidate(req.user.id);
-  const key = certificateKey({ name, issuingOrganization, issueDate });
+  const key = certificateKey(read.data);
   const duplicate = existing.find((c) => certificateKey(c) === key);
   if (duplicate) return res.status(200).json(duplicate);
-
-  const entry = await profileEntriesModel.createCertificate({
-    candidateId: req.user.id, name, issuingOrganization,
-    issueDate: issueDate ? new Date(issueDate) : null,
-    expiryDate: expiryDate ? new Date(expiryDate) : null
-  });
+  const entry = await profileEntriesModel.createCertificate({ candidateId: req.user.id, ...read.data });
   res.status(201).json(entry);
 }
 
 async function updateCertificate(req, res) {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid certificate id' });
-  const { name, issuingOrganization, issueDate, expiryDate } = req.body;
-  if (!name || !issuingOrganization) {
-    return res.status(400).json({ error: 'Certificate name and issuing organization are required' });
-  }
-  const datesError = rules.certificateDatesError({ issueDate, expiryDate });
-  if (datesError) return res.status(400).json({ error: datesError, code: 'INVALID_DATES' });
-  const result = await profileEntriesModel.updateCertificate(id, req.user.id, {
-    name, issuingOrganization,
-    issueDate: issueDate ? new Date(issueDate) : null,
-    expiryDate: expiryDate ? new Date(expiryDate) : null
-  });
+  const read = readCertificate(req.body);
+  if (read.error) return bad(res, read.error, read.code);
+  const result = await profileEntriesModel.updateCertificate(id, req.user.id, read.data);
   if (result.count === 0) return res.status(404).json({ error: 'Certificate entry not found' });
   res.json({ message: 'Certificate entry updated' });
 }
@@ -213,51 +214,141 @@ async function updateCertificate(req, res) {
 async function deleteCertificate(req, res) {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid certificate id' });
+  const entry = await profileEntriesModel.findCertificateEntry(id, req.user.id);
   const result = await profileEntriesModel.deleteCertificate(id, req.user.id);
   if (result.count === 0) return res.status(404).json({ error: 'Certificate entry not found' });
+  if (entry?.proofUrl) await removeUploads(entry.proofUrl);
   res.json({ message: 'Certificate entry deleted' });
 }
 
-const SECONDARY_LEVELS = ['OLevel', 'ALevel'];
-const O_LEVEL_GRADES = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
-const A_LEVEL_GRADES = ['A', 'B', 'C', 'D', 'E', 'O', 'F'];
-
-function validateExamGradeInput({ level, subject, grade }) {
-  if (!SECONDARY_LEVELS.includes(level)) return `Level must be one of: ${SECONDARY_LEVELS.join(', ')}`;
-  if (!subject) return 'Subject is required';
-  const validGrades = level === 'OLevel' ? O_LEVEL_GRADES : A_LEVEL_GRADES;
-  if (!validGrades.includes(grade)) return `Grade must be one of: ${validGrades.join(', ')}`;
-  return null;
+// Another training - optional, like certifications.
+function readTraining(body, { creating }) {
+  const name = trim(body.name);
+  const provider = trim(body.provider);
+  if (!name || !provider) return { error: 'Training and provider are required' };
+  const status = body.status || null;
+  if (status !== null && !edu.TRAINING_STATUSES.includes(status)) return { error: `Status must be one of: ${edu.TRAINING_STATUSES.join(', ')}` };
+  if (creating && !status) return { error: 'Say whether the training is completed or ongoing' };
+  const yearsError = rules.studyYearsError({ yearStarted: body.yearStarted, yearCompleted: body.yearCompleted, status });
+  if (yearsError) return { error: yearsError, code: 'INVALID_DATES' };
+  return {
+    data: {
+      name, provider, status, duration: trim(body.duration).slice(0, 50) || null,
+      yearStarted: yearOrNull(body.yearStarted), yearCompleted: yearOrNull(body.yearCompleted)
+    }
+  };
 }
 
-// Optional, same as Certificate above - never part of
-// profileCompleteness's required fields, so no checkAndFireCompletionEvent
-// call here either.
+async function addTraining(req, res) {
+  const read = readTraining(req.body, { creating: true });
+  if (read.error) return bad(res, read.error, read.code);
+  const existing = await profileEntriesModel.findTrainingsForCandidate(req.user.id);
+  const key = trainingKey(read.data);
+  const duplicate = existing.find((t) => trainingKey(t) === key);
+  if (duplicate) return res.status(200).json(duplicate);
+  const entry = await profileEntriesModel.createTraining({ candidateId: req.user.id, ...read.data });
+  res.status(201).json(entry);
+}
+
+async function updateTraining(req, res) {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid training id' });
+  const read = readTraining(req.body, { creating: false });
+  if (read.error) return bad(res, read.error, read.code);
+  const result = await profileEntriesModel.updateTraining(id, req.user.id, read.data);
+  if (result.count === 0) return res.status(404).json({ error: 'Training entry not found' });
+  res.json({ message: 'Training entry updated' });
+}
+
+async function deleteTraining(req, res) {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid training id' });
+  const entry = await profileEntriesModel.findTrainingEntry(id, req.user.id);
+  const result = await profileEntriesModel.deleteTraining(id, req.user.id);
+  if (result.count === 0) return res.status(404).json({ error: 'Training entry not found' });
+  if (entry?.proofUrl) await removeUploads(entry.proofUrl);
+  res.json({ message: 'Training entry deleted' });
+}
+
+// The proof on an entry - a testimonial for a qualification being studied, a
+// letter for a certification under way, an attendance certificate - one file
+// per entry, a new one replacing it. POST multipart `document`; DELETE removes it.
+const PROOF_KINDS = {
+  education: { find: 'findEducationEntry', set: 'setEducationProof', noun: 'Education entry' },
+  certificate: { find: 'findCertificateEntry', set: 'setCertificateProof', noun: 'Certificate entry' },
+  training: { find: 'findTrainingEntry', set: 'setTrainingProof', noun: 'Training entry' }
+};
+
+function attachProof(kind) {
+  const cfg = PROOF_KINDS[kind];
+  return async (req, res) => {
+    const id = Number(req.params.id);
+    const uploaded = req.file ? fileUrl(req.file) : null;
+    if (!Number.isInteger(id)) { await removeUploads(uploaded); return res.status(400).json({ error: 'Invalid entry id' }); }
+    if (!uploaded) return res.status(400).json({ error: 'Choose a file to attach', code: 'FILE_REQUIRED' });
+    const entry = await profileEntriesModel[cfg.find](id, req.user.id);
+    if (!entry) { await removeUploads(uploaded); return res.status(404).json({ error: `${cfg.noun} not found` }); }
+    const proofName = String(req.file.originalname || 'Proof').slice(0, 190);
+    await profileEntriesModel[cfg.set](id, req.user.id, { proofUrl: uploaded, proofName });
+    if (entry.proofUrl && entry.proofUrl !== uploaded) await removeUploads(entry.proofUrl);
+    res.json({ proofUrl: uploaded, proofName });
+  };
+}
+
+function removeProof(kind) {
+  const cfg = PROOF_KINDS[kind];
+  return async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid entry id' });
+    const entry = await profileEntriesModel[cfg.find](id, req.user.id);
+    if (!entry) return res.status(404).json({ error: `${cfg.noun} not found` });
+    await profileEntriesModel[cfg.set](id, req.user.id, { proofUrl: null, proofName: null });
+    if (entry.proofUrl) await removeUploads(entry.proofUrl);
+    res.json({ message: 'Proof removed' });
+  };
+}
+
+// --- O-Level and A-Level --------------------------------------------------------
+// The candidate first says how they sat each level (setExamSystem); grades are
+// checked against that system's grading.
+
+async function examSystemFor(candidateId, level) {
+  const candidate = await candidateModel.findById(candidateId);
+  return edu.systemOf(candidate, level);
+}
+
+function validateExamGradeInput({ level, subject, grade }, system) {
+  if (!edu.SECONDARY_LEVELS.includes(level)) return `Level must be one of: ${edu.SECONDARY_LEVELS.join(', ')}`;
+  if (!trim(subject)) return 'Subject is required';
+  return edu.examGradeError(level, system, grade);
+}
+
+// Optional, same as certifications - never part of profile completeness.
 async function addExamGrade(req, res) {
-  const { level, subject, grade } = req.body;
-  const validationError = validateExamGradeInput({ level, subject, grade });
+  const { level, subject } = req.body;
+  const grade = trim(req.body.grade);
+  const validationError = validateExamGradeInput({ level, subject, grade }, edu.SECONDARY_LEVELS.includes(level) ? await examSystemFor(req.user.id, level) : null);
   if (validationError) return res.status(400).json({ error: validationError });
 
-  // Idempotent - see addWorkExperience's comment above; same reasoning.
-  // grade is excluded from the key (see examGradeKey), so a corrected
-  // grade for the same subject/level is a job for the "edit" action, not
-  // a second add.
+  // Idempotent - see addWorkExperience. grade is excluded from the key (see
+  // examGradeKey), so a corrected grade is a job for the "edit" action.
   const existing = await profileEntriesModel.findExamGradesForCandidate(req.user.id);
   const key = examGradeKey({ level, subject });
   const duplicate = existing.find((g) => examGradeKey(g) === key);
   if (duplicate) return res.status(200).json(duplicate);
 
-  const entry = await profileEntriesModel.createExamGrade({ candidateId: req.user.id, level, subject, grade });
+  const entry = await profileEntriesModel.createExamGrade({ candidateId: req.user.id, level, subject: trim(subject), grade });
   res.status(201).json(entry);
 }
 
 async function updateExamGrade(req, res) {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid exam grade id' });
-  const { level, subject, grade } = req.body;
-  const validationError = validateExamGradeInput({ level, subject, grade });
+  const { level, subject } = req.body;
+  const grade = trim(req.body.grade);
+  const validationError = validateExamGradeInput({ level, subject, grade }, edu.SECONDARY_LEVELS.includes(level) ? await examSystemFor(req.user.id, level) : null);
   if (validationError) return res.status(400).json({ error: validationError });
-  const result = await profileEntriesModel.updateExamGrade(id, req.user.id, { level, subject, grade });
+  const result = await profileEntriesModel.updateExamGrade(id, req.user.id, { level, subject: trim(subject), grade });
   if (result.count === 0) return res.status(404).json({ error: 'Exam grade entry not found' });
   res.json({ message: 'Exam grade entry updated' });
 }
@@ -268,6 +359,23 @@ async function deleteExamGrade(req, res) {
   const result = await profileEntriesModel.deleteExamGrade(id, req.user.id);
   if (result.count === 0) return res.status(404).json({ error: 'Exam grade entry not found' });
   res.json({ message: 'Exam grade entry deleted' });
+}
+
+// PUT /api/candidates/me/exam-systems { level, system } - how they sat O-Level
+// or A-Level. The grades on file for that level were given for the previous
+// system, so a change removes them (the page asks first); so does "did not sit".
+async function setExamSystem(req, res) {
+  const { level, system } = req.body;
+  if (!edu.SECONDARY_LEVELS.includes(level)) return res.status(400).json({ error: `Level must be one of: ${edu.SECONDARY_LEVELS.join(', ')}` });
+  if (!edu.EXAM_SYSTEMS[level][system]) return res.status(400).json({ error: `System must be one of: ${Object.keys(edu.EXAM_SYSTEMS[level]).join(', ')}` });
+  const current = await examSystemFor(req.user.id, level);
+  const field = level === 'OLevel' ? 'oLevelSystem' : 'aLevelSystem';
+  if (current === system) return res.json({ [field]: system, removedGrades: 0 });
+  const [removed] = await prisma.$transaction([
+    prisma.examGrade.deleteMany({ where: { candidateId: req.user.id, level } }),
+    prisma.candidate.update({ where: { id: req.user.id }, data: { [field]: system } })
+  ]);
+  res.json({ [field]: system, removedGrades: removed.count });
 }
 
 
@@ -502,6 +610,7 @@ module.exports = {
   me, addWorkExperience, addEducation, updateProfile, updateInternalProfile, myApplications,
   updateEducation, deleteEducation, updateWorkExperience, deleteWorkExperience,
   addCertificate, updateCertificate, deleteCertificate,
-  addExamGrade, updateExamGrade, deleteExamGrade,
+  addExamGrade, updateExamGrade, deleteExamGrade, setExamSystem,
+  addTraining, updateTraining, deleteTraining, attachProof, removeProof,
   updatePhoto, removePhoto, organisationChoices
 };

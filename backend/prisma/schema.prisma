@@ -588,8 +588,12 @@ model Vacancy {
   minimumAge             Int?
   maximumAge             Int?
   minimumFlyingHours     Int?
-  minimumCGPA            Float? // 0-5 scale, checked against the candidate's best
-  // Education.cgpa (see screeningService.evaluateCGPA)
+  // No longer used: replaced by minimumDegreeClass (migration
+  // 20261230090000 converted it). Kept for the record.
+  minimumCGPA            Float?
+  // The minimum class of a completed bachelor's degree: FirstClass,
+  // SecondUpper, SecondLower or Pass (screeningService.evaluateDegreeClass).
+  minimumDegreeClass     String?
   // [{ id, level: 'OLevel'|'ALevel', subject, minGrade }] - each checked
   // against the candidate's best ExamGrade row for that subject+level
   // (a retake shouldn't count against them). `id` kept stable across
@@ -789,11 +793,16 @@ model Candidate {
   // Goes up when the password is reset: every session issued before (its
   // JWT carries the number as `tv`) stops working at once (middleware/auth.js).
   tokenVersion                Int       @default(0)
+  // How they sat O-Level and A-Level (utils/educationOptions.js EXAM_SYSTEMS:
+  // UNEB, UNEBNew, Cambridge, KCSE, Other, NotSat). Null is UNEB.
+  oLevelSystem                String?
+  aLevelSystem                String?
 
   workExperience     WorkExperience[]
   education          Education[]
   examGrades         ExamGrade[]
   certificates       Certificate[]
+  trainings          Training[]
   applications       Application[]
   internalProfile    InternalProfile?
   verificationTokens VerificationToken[]
@@ -829,12 +838,35 @@ model Education {
   qualificationLevelText String // original free text - kept readable until every
   // unmapped row has been manually corrected
   qualificationLevel     EducationLevel? // the controlled, ordered value screening actually reads
+  // The course name (shown as "Course name"; was "Field of study").
   fieldOfStudy           String
+  // The qualification's own name when the candidate chose "Other" - the
+  // level above is then the one it is closest to, which screening reads.
+  qualificationOther     String?
+  yearStarted            Int?
+  // While Ongoing: the expected year of completion.
   yearCompleted          Int?
-  cgpa                   Float? // optional, self-declared on a 0-5 scale (matches the
-  // reference "Create Job" form's Minimum CGPA field) -
-  // backs Vacancy.minimumCGPA (see
-  // screeningService.evaluateCGPA)
+  // Completed / Ongoing / Discontinued (utils/educationOptions.js). Null on
+  // entries from before, which count as they did. Only a completed one meets
+  // a vacancy's minimum level or class of degree.
+  status                 EducationStatus?
+  // In place of the CGPA: a value of DEGREE_CLASS_LABELS, the choices
+  // depending on the level; classOther is what was typed for "Other".
+  classOfDegree          String?
+  classOther             String?
+  // No longer asked. Entries from before keep it; migration
+  // 20261230090000 turned a bachelor's CGPA into its class.
+  cgpa                   Float?
+  // Proof of study while Ongoing (a testimonial or admission letter):
+  // served through /api/files, removed with the entry.
+  proofUrl               String?
+  proofName              String?
+}
+
+enum EducationStatus {
+  Completed
+  Ongoing
+  Discontinued
 }
 
 // One row per subject - a UCE/UACE transcript is several subject grades,
@@ -864,10 +896,44 @@ model Certificate {
   id                  Int       @id @default(autoincrement())
   candidateId         Int
   candidate           Candidate @relation(fields: [candidateId], references: [id])
+  // Shown as "Certification".
   name                String
   issuingOrganization String
+  // The certification or membership number, where the body gives one.
+  certificationNumber String?
+  // Active / InProgress / Expired; null on entries from before.
+  status              CertificationStatus?
   issueDate           DateTime?
   expiryDate          DateTime?
+  // Proof the certification is under way (required while InProgress).
+  proofUrl            String?
+  proofName           String?
+}
+
+enum CertificationStatus {
+  Active
+  InProgress
+  Expired
+}
+
+// Other trainings - workshops, short courses, in-house trainings - kept apart
+// from education and professional certifications. Optional on the profile; a
+// vacancy that needs one asks with a Disqualifying question.
+model Training {
+  id            Int              @id @default(autoincrement())
+  candidateId   Int
+  candidate     Candidate        @relation(fields: [candidateId], references: [id])
+  name          String
+  provider      String
+  yearStarted   Int?
+  yearCompleted Int?
+  status        EducationStatus?
+  // As written: "3 days", "2 weeks".
+  duration      String?
+  proofUrl      String?
+  proofName     String?
+
+  @@index([candidateId])
 }
 
 model InternalProfile {

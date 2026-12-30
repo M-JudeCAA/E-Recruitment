@@ -24,7 +24,7 @@ export default function VacancyAdvert({
   location, employmentCategory,
   jobPurpose, essentialRequirements,
   minimumEducationLevel, minimumExperienceYears, preferredFieldOfStudy,
-  minimumAge, maximumAge, minimumFlyingHours, minimumCGPA, requiredExamGrades,
+  minimumAge, maximumAge, minimumFlyingHours, minimumDegreeClass, requiredExamGrades,
   desirableQualifications, generalKnowledge, specialSkills,
   readvertised, hideTitle = false, howToApply, postingType
 }) {
@@ -50,7 +50,7 @@ export default function VacancyAdvert({
   // at a numeric 0 (from .length on an empty array), and `{0 && <div>}"`
   // in JSX renders the literal text "0" instead of nothing.
   const hasEssential = Boolean(essentialRequirements?.length || minimumEducationLevel || minimumExperienceYears ||
-    preferredFieldOfStudy || minimumAge || maximumAge || minimumFlyingHours || minimumCGPA || requiredExamGrades?.length);
+    preferredFieldOfStudy || minimumAge || maximumAge || minimumFlyingHours || minimumDegreeClass || requiredExamGrades?.length);
 
   return (
     <div>
@@ -94,7 +94,7 @@ export default function VacancyAdvert({
           <ul style={{ marginTop: 6, marginBottom: 0, paddingLeft: 20, fontSize: 13 }}>
             {/* Once each: a check the requisition's wording already states isn't repeated. */}
             {essentialRequirementItems({
-              minimumEducationLevel, minimumExperienceYears, minimumAge, maximumAge, minimumFlyingHours, minimumCGPA,
+              minimumEducationLevel, minimumExperienceYears, minimumAge, maximumAge, minimumFlyingHours, minimumDegreeClass,
               requiredExamGrades, preferredFieldOfStudy, essentialRequirements
             }).map((text, i) => <li key={i}>{text}</li>)}
           </ul>

@@ -108,7 +108,8 @@ module.exports = {
       candidate: {
         select: {
           fullName: true, candidateType: true, location: true,
-          education: RECORD_ORDER.education, workExperience: RECORD_ORDER.workExperience, certificates: RECORD_ORDER.certificates
+          education: RECORD_ORDER.education, workExperience: RECORD_ORDER.workExperience, certificates: RECORD_ORDER.certificates,
+          trainings: RECORD_ORDER.trainings
         }
       }
     }
@@ -118,7 +119,12 @@ module.exports = {
   findRoundOwningFile: (panelId, url) => prisma.interviewRound.findFirst({
     where: {
       panelId, ...LIVE_ROUND,
-      application: { OR: [{ coverLetterUrl: url }, { documents: { some: { fileUrl: url } } }] }
+      application: {
+        OR: [
+          { coverLetterUrl: url }, { documents: { some: { fileUrl: url } } },
+          { candidate: { OR: [{ education: { some: { proofUrl: url } } }, { certificates: { some: { proofUrl: url } } }, { trainings: { some: { proofUrl: url } } }] } }
+        ]
+      }
     },
     select: { id: true, applicationId: true, application: { select: { vacancyId: true, candidateId: true } } }
   })

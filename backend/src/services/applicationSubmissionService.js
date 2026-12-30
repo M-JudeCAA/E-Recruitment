@@ -16,6 +16,7 @@ const {
   assertPostingTypeEligible, assertVacancyAcceptingApplications, assertBeforeDeadline
 } = require('../utils/applicationEligibility');
 const { isProfileComplete } = require('../utils/profileCompleteness');
+const { missingProof } = require('../utils/educationOptions');
 const { broadcastDashboardEvent } = require('../realtime/dashboardSocket');
 const { refereeProblems } = require('../utils/referees');
 const { notifyCandidate } = require('./candidateNotificationService');
@@ -92,6 +93,15 @@ async function check(application, { candidateId, candidateType, consent, mode })
   if (ownEmailIssues.length) refuse(400, { error: ownEmailIssues.join(' '), code: 'REFEREES_INVALID', problems: ownEmailIssues });
   if (!isProfileComplete(candidate)) {
     refuse(422, { error: 'Please complete your profile before submitting an application' });
+  }
+  // A qualification still being studied, or a certification in progress,
+  // needs its proof on the profile entry.
+  const proofMissing = missingProof(candidate);
+  if (proofMissing.length) {
+    refuse(400, {
+      error: `Attach the proof on your profile for: ${proofMissing.join('; ')}`,
+      code: 'PROOF_REQUIRED', missing: proofMissing
+    });
   }
   // An internal candidate applies only once HR has verified their UCAA
   // employment details (utils/employmentCheck.js) - or queues it to go in

@@ -5,130 +5,153 @@ import Select from './Select';
 import Button from './Button';
 import { useConfirm } from './ConfirmDialog';
 import client from '../models/apiClient';
+import { EXAM_SYSTEMS, SECONDARY_LEVELS, systemOf, examGradeError } from '../utils/educationOptions';
 
-const O_LEVEL_GRADES = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
-const A_LEVEL_GRADES = ['A', 'B', 'C', 'D', 'E', 'O', 'F'];
-const emptyGrade = { level: 'OLevel', subject: '', grade: '' };
+const LEVEL_LABEL = { OLevel: 'O-Level', ALevel: 'A-Level' };
 
-// Self-contained CRUD editor for O-Level/A-Level exam grades, backing
-// real machine-checked screening (Vacancy.requiredExamGrades - see
-// screeningService.evaluateExamGrades) instead of a self-declared answer.
-// It manages its own API calls, so every page that shows the education
-// form uses it the same way.
+// Self-contained editor for O-Level/A-Level results, backing real
+// machine-checked screening (Vacancy.requiredExamGrades - see
+// screeningService.evaluateExamGrades). Each level first asks how it was
+// sat (UNEB, the new UNEB curriculum, Cambridge, KCSE, another examination,
+// or not at all - utils/educationOptions.js EXAM_SYSTEMS); the grades offered
+// follow that system, and only UNEB results are compared automatically.
+// It manages its own API calls; `profile` is the candidate (/api/candidates/me).
 // Shown inside the Education section (ProfileEntriesEditor educationExtra):
 // O-Level and A-Level results are part of a candidate's education.
-export default function ExamGradesEditor({ examGrades, onChange }) {
+export default function ExamGradesEditor({ profile, onChange }) {
+  return (
+    <div>
+      <h4 style={{ fontSize: 14, margin: '0 0 4px' }}>O-Level and A-Level results</h4>
+      <p style={{ fontSize: 13, color: 'var(--color-text-muted)', marginTop: 0 }}>Optional - only needed if a role asks for particular grades.</p>
+      {SECONDARY_LEVELS.map((level) => (
+        <LevelResults key={level} level={level} system={systemOf(profile, level)}
+          grades={(profile?.examGrades || []).filter((g) => g.level === level)} onChange={onChange} />
+      ))}
+    </div>
+  );
+}
+
+function LevelResults({ level, system, grades, onChange }) {
   const confirm = useConfirm();
-  const [newGrade, setNewGrade] = useState(emptyGrade);
+  const blank = { subject: '', grade: '' };
+  const [newGrade, setNewGrade] = useState(blank);
   const [editingId, setEditingId] = useState(null);
-  const [editForm, setEditForm] = useState(emptyGrade);
+  const [editForm, setEditForm] = useState(blank);
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState({});
-  const isBusy = (key) => !!busy[key];
-  const runBusy = async (key, fn) => {
-    setBusy((b) => ({ ...b, [key]: true }));
-    try {
-      await fn();
-    } finally {
-      setBusy((b) => ({ ...b, [key]: false }));
-    }
+  const [busy, setBusy] = useState('');
+  const run = async (key, fn) => {
+    setBusy(key);
+    try { await fn(); } finally { setBusy(''); }
   };
+  const def = EXAM_SYSTEMS[level][system];
+  const label = LEVEL_LABEL[level];
 
-  const gradesFor = (level) => (level === 'ALevel' ? A_LEVEL_GRADES : O_LEVEL_GRADES);
-  const levelLabel = (level) => (level === 'ALevel' ? 'A-Level' : 'O-Level');
-
-  const addGrade = async () => {
-    if (!newGrade.subject || !newGrade.grade) {
-      setError('Subject and grade are required');
-      return;
-    }
+  const changeSystem = async (next) => {
+    if (next === system) return;
+    if (grades.length && !(await confirm(
+      `Your ${label} grades were given for ${def.label}. Changing how you sat ${label} removes them - you can then add them again.`,
+      { title: `Change how you sat ${label}`, confirmLabel: 'Change and remove the grades', danger: true }
+    ))) return;
     setError('');
     try {
-      await client.post('/api/candidates/me/exam-grades', newGrade);
-      setNewGrade(emptyGrade);
-      onChange();
+      await client.put('/api/candidates/me/exam-systems', { level, system: next });
+      onChange?.();
     } catch (err) {
-      setError(err.response?.data?.error || 'Could not add exam grade');
+      setError(err.response?.data?.error || 'Could not save that');
     }
   };
 
-  const startEdit = (g) => {
-    setEditingId(g.id);
-    setEditForm({ level: g.level, subject: g.subject, grade: g.grade });
+  const problemWith = (form) => (!form.subject.trim() ? 'Subject is required' : examGradeError(level, system, form.grade));
+  const addGrade = async () => {
+    const problem = problemWith(newGrade);
+    if (problem) { setError(problem); return; }
+    setError('');
+    try {
+      await client.post('/api/candidates/me/exam-grades', { level, ...newGrade });
+      setNewGrade(blank);
+      onChange?.();
+    } catch (err) {
+      setError(err.response?.data?.error || 'Could not add the grade');
+    }
   };
   const saveEdit = async () => {
-    if (!editForm.subject || !editForm.grade) {
-      setError('Subject and grade are required');
-      return;
-    }
+    const problem = problemWith(editForm);
+    if (problem) { setError(problem); return; }
     setError('');
     try {
-      await client.put(`/api/candidates/me/exam-grades/${editingId}`, editForm);
+      await client.put(`/api/candidates/me/exam-grades/${editingId}`, { level, ...editForm });
       setEditingId(null);
-      onChange();
+      onChange?.();
     } catch (err) {
-      setError(err.response?.data?.error || 'Could not update exam grade');
+      setError(err.response?.data?.error || 'Could not update the grade');
     }
   };
   const deleteGrade = async (id) => {
-    if (!(await confirm('Delete this exam grade? This cannot be undone.', { title: 'Delete exam grade', confirmLabel: 'Delete', danger: true }))) return;
+    if (!(await confirm('Delete this grade? This cannot be undone.', { title: 'Delete grade', confirmLabel: 'Delete', danger: true }))) return;
     setError('');
     try {
       await client.delete(`/api/candidates/me/exam-grades/${id}`);
-      onChange();
+      onChange?.();
     } catch (err) {
-      setError(err.response?.data?.error || 'Could not delete exam grade');
+      setError(err.response?.data?.error || 'Could not delete the grade');
     }
   };
 
+  // The grade box: a list for a system with set grades, typed for another examination.
+  const gradeField = (form, setForm) => (def.grades === null
+    ? <TextField label="Grade" placeholder="As on your certificate" value={form.grade} onChange={(e) => setForm({ ...form, grade: e.target.value })} />
+    : (
+      <Select label="Grade" value={form.grade} onChange={(e) => setForm({ ...form, grade: e.target.value })}>
+        <option value="">Select</option>
+        {def.grades.map((gr) => <option key={gr} value={gr}>{gr}</option>)}
+      </Select>
+    ));
+
   return (
-    <div>
-      <h4 style={{ fontSize: 14, margin: '0 0 8px' }}>O-Level and A-Level results</h4>
-      {(examGrades || []).length === 0 && (
-        <p style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>No exam grades on file yet (optional, only needed if a role requires one).</p>
-      )}
-      {(examGrades || []).map((g) => editingId === g.id ? (
-        <div key={g.id} style={{ marginTop: 12, marginBottom: 12, padding: 12, border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)' }}>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-x-4" style={{ maxWidth: 640 }}>
-            <Select label="Level" value={editForm.level} onChange={(e) => setEditForm({ ...editForm, level: e.target.value, grade: '' })}>
-              <option value="OLevel">O-Level</option>
-              <option value="ALevel">A-Level</option>
-            </Select>
-            <TextField label="Subject" value={editForm.subject} onChange={(e) => setEditForm({ ...editForm, subject: e.target.value })} />
-            <Select label="Grade" value={editForm.grade} onChange={(e) => setEditForm({ ...editForm, grade: e.target.value })}>
-              <option value="">Select</option>
-              {gradesFor(editForm.level).map((gr) => <option key={gr} value={gr}>{gr}</option>)}
-            </Select>
-          </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <Button type="button" loading={isBusy('editGrade')} loadingText="Saving..." onClick={() => runBusy('editGrade', saveEdit)}>Save changes</Button>
-            <Button type="button" variant="ghost" disabled={isBusy('editGrade')} onClick={() => setEditingId(null)}>Cancel</Button>
-          </div>
-        </div>
-      ) : (
-        <div key={g.id} style={{ fontSize: 13, padding: '6px 0', borderBottom: '1px solid var(--color-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-          <span>{levelLabel(g.level)} <strong>{g.subject}</strong> - grade {g.grade}</span>
-          <span style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
-            <Button type="button" variant="ghost" onClick={() => startEdit(g)}>Edit</Button>
-            <Button type="button" variant="ghost" loading={isBusy(`delete-grade-${g.id}`)} loadingText="Deleting..." onClick={() => runBusy(`delete-grade-${g.id}`, () => deleteGrade(g.id))}>Delete</Button>
-          </span>
-        </div>
-      ))}
-      <div style={{ marginTop: 12 }}>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-x-4" style={{ maxWidth: 640 }}>
-          <Select label="Level" value={newGrade.level} onChange={(e) => setNewGrade({ ...newGrade, level: e.target.value, grade: '' })}>
-            <option value="OLevel">O-Level</option>
-            <option value="ALevel">A-Level</option>
-          </Select>
-          <TextField label="Subject" placeholder="e.g. Mathematics" value={newGrade.subject} onChange={(e) => setNewGrade({ ...newGrade, subject: e.target.value })} />
-          <Select label="Grade" value={newGrade.grade} onChange={(e) => setNewGrade({ ...newGrade, grade: e.target.value })}>
-            <option value="">Select</option>
-            {gradesFor(newGrade.level).map((gr) => <option key={gr} value={gr}>{gr}</option>)}
-          </Select>
-        </div>
-        <Button type="button" variant="ghost" loading={isBusy('addGrade')} loadingText="Adding..." onClick={() => runBusy('addGrade', addGrade)}><Plus size={14} /> Add exam grade</Button>
+    <div style={{ marginTop: 12, paddingTop: 8, borderTop: '1px solid var(--color-border)' }}>
+      <div style={{ maxWidth: 420 }}>
+        <Select label={`How did you sit ${label}?`} value={system} onChange={(e) => changeSystem(e.target.value)}>
+          {Object.entries(EXAM_SYSTEMS[level]).map(([value, s]) => <option key={value} value={value}>{s.label}</option>)}
+        </Select>
       </div>
-      {error && <p style={{ fontSize: 13, color: 'var(--color-danger)', marginTop: 12 }}>{error}</p>}
+      {system === 'NotSat' ? (
+        <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: 0 }}>No {label} results are asked for. A role that requires {label} grades can't be applied for.</p>
+      ) : (
+        <>
+          {system !== 'UNEB' && (
+            <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: '0 0 8px' }}>
+              HR compares these grades with a role's requirements themselves - only UNEB grades are compared automatically.
+            </p>
+          )}
+          {grades.length === 0 && <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: '0 0 8px' }}>No {label} grades yet.</p>}
+          {grades.map((g) => (editingId === g.id ? (
+            <div key={g.id} style={{ marginBottom: 12, padding: 12, border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)' }}>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4" style={{ maxWidth: 520 }}>
+                <TextField label="Subject" value={editForm.subject} onChange={(e) => setEditForm({ ...editForm, subject: e.target.value })} />
+                {gradeField(editForm, setEditForm)}
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <Button type="button" loading={busy === 'edit'} loadingText="Saving..." onClick={() => run('edit', saveEdit)}>Save changes</Button>
+                <Button type="button" variant="ghost" disabled={busy === 'edit'} onClick={() => setEditingId(null)}>Cancel</Button>
+              </div>
+            </div>
+          ) : (
+            <div key={g.id} style={{ fontSize: 13, padding: '6px 0', borderBottom: '1px solid var(--color-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <span><strong>{g.subject}</strong> - grade {g.grade}</span>
+              <span style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                <Button type="button" variant="ghost" onClick={() => { setEditingId(g.id); setEditForm({ subject: g.subject, grade: g.grade }); }}>Edit</Button>
+                <Button type="button" variant="ghost" loading={busy === `delete-${g.id}`} loadingText="Deleting..." onClick={() => run(`delete-${g.id}`, () => deleteGrade(g.id))}>Delete</Button>
+              </span>
+            </div>
+          )))}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4" style={{ maxWidth: 520, marginTop: 8 }}>
+            <TextField label="Subject" placeholder="e.g. Mathematics" value={newGrade.subject} onChange={(e) => setNewGrade({ ...newGrade, subject: e.target.value })} />
+            {gradeField(newGrade, setNewGrade)}
+          </div>
+          <Button type="button" variant="ghost" loading={busy === 'add'} loadingText="Adding..." onClick={() => run('add', addGrade)}><Plus size={14} /> Add a {label} grade</Button>
+        </>
+      )}
+      {error && <p role="alert" style={{ fontSize: 13, color: 'var(--color-danger)', marginTop: 8 }}>{error}</p>}
     </div>
   );
 }

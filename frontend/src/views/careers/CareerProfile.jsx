@@ -18,7 +18,8 @@ import CvImport from './CvImport';
 import { SITE, CareerShell, useCareer, profileGaps, employmentCheck, HrComment, formatDay } from './careers';
 import { safeHref } from '../../utils/profileValidation';
 import { experienceTotal } from '../../utils/experienceYears';
-import { qualificationText } from '../../utils/qualificationText';
+import { qualificationText, educationDetails, studyYears } from '../../utils/qualificationText';
+import { SECONDARY_LEVELS, EXAM_SYSTEMS, systemOf, educationNeedsProof, certificationNeedsProof, CERTIFICATION_STATUS_LABELS } from '../../utils/educationOptions';
 
 // A link the candidate gave, opened in a new tab - only an http(s) address;
 // anything else (an older entry) is shown as plain text.
@@ -32,15 +33,15 @@ function ExternalLink({ url }) {
 // side panel, instead of one long form. On Internal Careers employment shows
 // whether HR has verified it (changing it sends it back to HR); on the
 // public site the photo and links are here. "Fill in from your CV" is on both.
-// Education (with the O-Level and A-Level results), work experience and
-// certificates each open their own form: "+ Add" starts a new entry of that
+// Education (with the O-Level and A-Level results), other trainings, work
+// experience and certifications each open their own form: "+ Add" starts a new entry of that
 // kind, a row's Edit opens that entry (a job with its duties) and Delete
 // removes it after a confirmation.
 const TITLES = {
   employment: 'UCAA employment', personal: 'Personal details', photo: 'Profile photo', cv: 'Fill in from your CV',
-  education: 'Education', workExperience: 'Work experience', certificates: 'Professional certificates and licences'
+  education: 'Education', trainings: 'Other trainings', workExperience: 'Work experience', certificates: 'Professional certifications'
 };
-const ENTRY_PANELS = ['education', 'workExperience', 'certificates'];
+const ENTRY_PANELS = ['education', 'trainings', 'workExperience', 'certificates'];
 const levelName = (level) => (level === 'ALevel' ? 'A-Level' : level === 'OLevel' ? 'O-Level' : level);
 
 export default function CareerProfile() {
@@ -157,14 +158,18 @@ export default function CareerProfile() {
         {section('Education', 'education', null, (
           <>
             <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: '0 0 8px' }}>Qualifications from a school, college, institute or university - certificate courses included.</p>
-            {list((me.education || []).map((e) => [e.id,
-              qualificationText(e),
-              `${e.institution}${e.yearCompleted ? ` · ${e.yearCompleted}` : ''}${e.cgpa ? ` · CGPA ${e.cgpa}` : ''}`]), 'No qualifications yet.', 'education')}
+            {list((me.education || []).map((e) => [e.id, qualificationText(e), educationDetails(e),
+              educationNeedsProof(e) && !e.proofUrl && <div className="ws-duties none">Proof of study still to attach - add it with Edit</div>]), 'No qualifications yet.', 'education')}
             <h3 className="ws-subhead">O-Level and A-Level results</h3>
+            {SECONDARY_LEVELS.map((level) => systemOf(me, level) !== 'UNEB' && (
+              <div key={level} className="ws-note" style={{ marginBottom: 4 }}>{levelName(level)}: {EXAM_SYSTEMS[level][systemOf(me, level)].label}</div>
+            ))}
             {list((me.examGrades || []).map((g) => [g.id, `${levelName(g.level)} ${g.subject}`, `Grade ${g.grade}`]),
               'None on file. Only needed when a vacancy asks for them.', 'examGrades')}
           </>
         ), '+ Add', () => addEntry('education'))}
+        {section(TITLES.trainings, 'trainings', null, list((me.trainings || []).map((t) => [t.id, t.name,
+          [t.provider, studyYears(t), t.duration].filter(Boolean).join(' · ')]), 'None on file. Workshops, short courses and in-house trainings go here.', 'trainings'), '+ Add', () => addEntry('trainings'))}
         {section('Work experience', 'workExperience', experienceTotal(me.workExperience) ? <Pill tone="info">{experienceTotal(me.workExperience)}</Pill> : null, (me.workExperience || []).length
           ? list(me.workExperience.map((w) => {
             // How many duties are on file, so the candidate sees they were captured too.
@@ -174,7 +179,10 @@ export default function CareerProfile() {
           }), '', 'workExperience')
           : <Alert type="warning" message="No jobs added yet. Most vacancies ask for years of experience, so add your work history." />, '+ Add', () => addEntry('workExperience'))}
         {section(TITLES.certificates, 'certificates', null, list((me.certificates || []).map((c) => [c.id, c.name,
-          `${c.issuingOrganization}${c.issueDate ? ` · ${formatDay(c.issueDate)}` : ''}${c.expiryDate ? ` · expires ${formatDay(c.expiryDate)}` : ''}`]), 'None on file. Professional qualifications, licences and short courses (e.g. ACCA, CPA, an ATC licence) go here - a certificate course from a college goes under Education.', 'certificates'), '+ Add', () => addEntry('certificates'))}
+          [c.issuingOrganization, c.certificationNumber && `No. ${c.certificationNumber}`, c.status && CERTIFICATION_STATUS_LABELS[c.status],
+            c.issueDate && formatDay(c.issueDate), c.expiryDate && `expires ${formatDay(c.expiryDate)}`].filter(Boolean).join(' · '),
+          certificationNeedsProof(c) && !c.proofUrl && <div className="ws-duties none">Proof that it is under way still to attach - add it with Edit</div>]),
+          'None on file. Professional bodies and licences (e.g. ACCA, ICPAU, CIPS, an ATC licence) go here - short courses go under Other trainings.', 'certificates'), '+ Add', () => addEntry('certificates'))}
         <Panel title="Email notifications"><EmailNotificationsCard /></Panel>
         <Panel title="Your data"><YourDataCard bare /></Panel>
       </div>

@@ -205,7 +205,7 @@ function SupportingDocumentsSection({
 // documents are required (submit refuses an application without one); other
 // documents are optional.
 //
-// Academic evidence (a transcript for a CGPA, result slips for exam grades,
+// Academic evidence (a transcript for a class of degree, result slips for exam grades,
 // a degree certificate for a "Do you hold ...?" question) isn't uploaded a
 // second time (UAT-031): it is listed under Academic documents, whose
 // descriptions say which of it each document is. "Evidence for this role"
@@ -242,7 +242,7 @@ export default function DocumentsStep({
             </ul>
             <span style={{ color: 'var(--color-text-muted)' }}>
               Make sure your academic documents include these, and describe each one by what it is - for example
-              “BSc Computer Science transcript (CGPA 3.8)” or “UCE and UACE result slips” - so HR and the shortlisting
+              “BSc Computer Science transcript (Second Class Upper)” or “UCE and UACE result slips” - so HR and the shortlisting
               committee can match it to the requirement.
             </span>
           </div>

@@ -33,7 +33,7 @@ const emptyForm = {
   // Real, machine-checked criteria against structured candidate data
   // (age, flying hours, O-Level/A-Level subject grades) - see
   // Vacancy.minimumAge/maximumAge/minimumFlyingHours/requiredExamGrades.
-  minimumAge: '', maximumAge: '', minimumFlyingHours: '', minimumCGPA: '', requiredExamGrades: [],
+  minimumAge: '', maximumAge: '', minimumFlyingHours: '', minimumDegreeClass: '', requiredExamGrades: [],
   jobPurpose: '', essentialRequirements: [],
   desirableRequirements: [], disqualifyingRequirements: [], generalKnowledge: [], specialSkills: [],
   desirableQualifications: []
@@ -256,7 +256,7 @@ export default function CreateVacancyListing() {
       minimumEducationLevel: form.minimumEducationLevel, minimumExperienceYears: form.minimumExperienceYears,
       preferredFieldOfStudy: form.preferredFieldOfStudy,
       minimumAge: form.minimumAge, maximumAge: form.maximumAge,
-      minimumFlyingHours: form.minimumFlyingHours, minimumCGPA: form.minimumCGPA, requiredExamGrades: form.requiredExamGrades,
+      minimumFlyingHours: form.minimumFlyingHours, minimumDegreeClass: form.minimumDegreeClass || null, requiredExamGrades: form.requiredExamGrades,
       desirableRequirements: form.desirableRequirements,
       generalKnowledge: form.generalKnowledge, specialSkills: form.specialSkills, desirableQualifications: form.desirableQualifications,
       postingType: form.postingType

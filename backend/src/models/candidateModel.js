@@ -27,11 +27,17 @@ module.exports = {
   // flyingHours need no include, they're plain scalars on Candidate itself.
   findByIdWithRecords: (id) => prisma.candidate.findUnique({
     where: { id },
-    include: { education: RECORD_ORDER.education, workExperience: RECORD_ORDER.workExperience, internalProfile: true, examGrades: true }
+    include: { education: RECORD_ORDER.education, workExperience: RECORD_ORDER.workExperience, internalProfile: true, examGrades: true, certificates: true }
   }),
   // Mirrors applicationModel.findOwnedByCandidate's role in
   // fileController.serve - lets a candidate be authorized to view their
   // own profile photo, which (unlike a cvUrl/coverLetterUrl) isn't
   // attached to any Application row.
-  findOwnedByCandidate: (candidateId, url) => prisma.candidate.findFirst({ where: { id: candidateId, photoUrl: url } })
+  findOwnedByCandidate: (candidateId, url) => prisma.candidate.findFirst({ where: { id: candidateId, photoUrl: url } }),
+  // The candidate whose profile entry (a qualification, certification or
+  // training) carries this proof file, or null.
+  findProofOwner: (url) => prisma.candidate.findFirst({
+    where: { OR: [{ education: { some: { proofUrl: url } } }, { certificates: { some: { proofUrl: url } } }, { trainings: { some: { proofUrl: url } } }] },
+    select: { id: true }
+  })
 };

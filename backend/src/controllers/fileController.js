@@ -48,6 +48,10 @@ async function mayOpen(req, res) {
     // candidate data.
     const application = await applicationModel.findByFileUrl(relativeUrl);
     const scoredFor = application ? null : await applicationModel.findByScoreSheetUrl(relativeUrl);
+    const proofOf = application || scoredFor ? null : await candidateModel.findProofOwner(relativeUrl);
+    if (proofOf) {
+      await accessLog.record(req, { action: 'Opened a proof document on a profile', candidateIds: [proofOf.id], detail: { document: filename } });
+    }
     if (application || scoredFor) {
       const a = application || scoredFor;
       await accessLog.record(req, {
@@ -67,7 +71,8 @@ async function mayOpen(req, res) {
     // either is sufficient.
     const ownsApplicationFile = await applicationModel.findOwnedByCandidate(req.user.id, relativeUrl);
     const ownsPhoto = await candidateModel.findOwnedByCandidate(req.user.id, relativeUrl);
-    if (!ownsApplicationFile && !ownsPhoto) {
+    const ownsProof = !ownsApplicationFile && !ownsPhoto && (await candidateModel.findProofOwner(relativeUrl))?.id === req.user.id;
+    if (!ownsApplicationFile && !ownsPhoto && !ownsProof) {
       res.status(403).json({ error: 'You do not have access to this file' });
       return false;
     }

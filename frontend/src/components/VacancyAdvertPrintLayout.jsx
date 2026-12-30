@@ -59,7 +59,7 @@ export default function VacancyAdvertPrintLayout({
   location, employmentCategory,
   jobPurpose, essentialRequirements,
   minimumEducationLevel, minimumExperienceYears, preferredFieldOfStudy,
-  minimumAge, maximumAge, minimumFlyingHours, minimumCGPA, requiredExamGrades,
+  minimumAge, maximumAge, minimumFlyingHours, minimumDegreeClass, requiredExamGrades,
   desirableRequirements, desirableQualifications, generalKnowledge, specialSkills, postingType
 }) {
   // The requisition's own desirable items, then HR's Qualifying questions.
@@ -77,7 +77,7 @@ export default function VacancyAdvertPrintLayout({
   // table reads as one coherent list.
   // (Once each: a check the requisition's wording already states isn't repeated - utils/advertRequirements.js.)
   const essentialItems = essentialRequirementItems({
-    minimumEducationLevel, minimumExperienceYears, minimumAge, maximumAge, minimumFlyingHours, minimumCGPA,
+    minimumEducationLevel, minimumExperienceYears, minimumAge, maximumAge, minimumFlyingHours, minimumDegreeClass,
     requiredExamGrades, preferredFieldOfStudy, essentialRequirements
   });
 
