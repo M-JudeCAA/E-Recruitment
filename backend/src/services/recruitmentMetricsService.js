@@ -85,6 +85,7 @@ async function load(f, excludeVacancyIds) {
         where: { status: { not: 'Draft' } },
         select: {
           id: true, status: true, submittedDate: true, createdAt: true, source: true, shortlistProposedAt: true, shortlistApprovedAt: true,
+          rejectedAt: true, statusBeforeRejection: true,
           excoApprovalId: true, meritApprovedAt: true, candidate: { select: { fullName: true } },
           interviewRounds: { select: { status: true, scheduledDate: true } },
           offer: { select: { status: true, approvedDate: true, decidedAt: true } },
@@ -272,6 +273,60 @@ async function completionRate(vacancies) {
   };
 }
 
+// The director's remarks (31 Dec 2026): the dashboard also shows the
+// applications rejected and the ones started but never submitted.
+const STATUS_WORDS = {
+  Submitted: 'Applied', UnderReview: 'Under review', ShortlistProposed: 'Shortlist proposed', Shortlisted: 'Shortlisted',
+  InterviewScheduled: 'Interview booked', Interviewed: 'Interviewed', Offered: 'Offered'
+};
+const showDay = (d) => (d ? new Date(d).toISOString().slice(0, 10) : null);
+
+function rejectedApplications(vacancies) {
+  const rows = vacancies.flatMap((v) => v.applications.filter((a) => a.status === 'Rejected').map((a) => ({
+    candidate: a.candidate?.fullName || '', jobRef: v.jobRef, title: v.title,
+    stage: STATUS_WORDS[a.statusBeforeRejection] || a.statusBeforeRejection || '-',
+    rejectedOn: showDay(a.rejectedAt)
+  })));
+  const applicants = vacancies.reduce((n, v) => n + v.applications.filter((a) => a.submittedDate).length, 0);
+  const byStage = new Map();
+  rows.forEach((r) => byStage.set(r.stage, (byStage.get(r.stage) || 0) + 1));
+  const top = [...byStage].sort((a, b) => b[1] - a[1])[0];
+  return {
+    key: 'rejectedApplications', label: 'Rejected applications', value: rows.length, unit: 'rejected',
+    summary: applicants ? `${pct(rows.length, applicants)}% of ${applicants} applicants${top ? `; most at ${top[0].toLowerCase()}` : ''}` : 'No applicants yet',
+    formula: 'Submitted applications now rejected - by the committee result, EXCO, a cut-off stage, the interview, HR, or a recruitment ended - with the stage each had reached.',
+    source: 'Application.status, statusBeforeRejection, rejectedAt',
+    columns: [['candidate', 'Candidate'], ['jobRef', 'Job ref'], ['title', 'Job'], ['stage', 'Stage reached'], ['rejectedOn', 'Rejected on']],
+    rows: rows.sort((a, b) => String(b.rejectedOn).localeCompare(String(a.rejectedOn)))
+  };
+}
+
+async function notCompleted(vacancies, now) {
+  const ids = vacancies.map((v) => v.id);
+  const drafts = ids.length ? await prisma.application.findMany({
+    where: { vacancyId: { in: ids }, status: 'Draft' },
+    select: { vacancyId: true, createdAt: true, submitWhenVerifiedAt: true, candidate: { select: { fullName: true } } }
+  }) : [];
+  const byId = new Map(vacancies.map((v) => [v.id, v]));
+  const rows = drafts.map((d) => {
+    const v = byId.get(d.vacancyId);
+    const closed = v.deadline && new Date(v.deadline) < now;
+    return {
+      candidate: d.candidate?.fullName || '', jobRef: v.jobRef, title: v.title, started: showDay(d.createdAt),
+      state: d.submitWhenVerifiedAt ? 'Waiting for the employment check' : closed ? 'Deadline passed' : 'Still open'
+    };
+  }).sort((a, b) => String(b.started).localeCompare(String(a.started)));
+  const lapsed = rows.filter((r) => r.state === 'Deadline passed').length;
+  return {
+    key: 'notCompleted', label: 'Not completed', value: rows.length, unit: 'drafts',
+    summary: `${lapsed} past the deadline, ${rows.length - lapsed} still able to submit`,
+    formula: 'Applications a candidate started and never submitted (drafts), and whether the vacancy\'s deadline has passed. A draft the candidate deleted is not counted.',
+    source: 'Application rows with status Draft, Vacancy.deadline',
+    columns: [['candidate', 'Candidate'], ['jobRef', 'Job ref'], ['title', 'Job'], ['started', 'Started'], ['state', 'Now']],
+    rows
+  };
+}
+
 async function requisitionAging(f, excludeVacancyIds, now) {
   const waiting = await prisma.vacancy.findMany({
     where: { ...orgWhere(f), status: { in: ['PendingApproval', 'Returned'] }, ...(excludeVacancyIds.length ? { id: { notIn: excludeVacancyIds } } : {}) },
@@ -387,13 +442,24 @@ async function compute(query, excludeVacancyIds = [], now = new Date()) {
   const vacancies = await load(f, excludeVacancyIds);
   const metrics = [
     timeToHire(vacancies), sourceOfHire(vacancies), pipelineHealth(vacancies), applicantsPerPosition(vacancies), selectionRatio(vacancies),
-    await openPositions(f, excludeVacancyIds), await completionRate(vacancies),
+    await openPositions(f, excludeVacancyIds), await completionRate(vacancies), rejectedApplications(vacancies), await notCompleted(vacancies, now),
     await requisitionAging(f, excludeVacancyIds, now), approvalTurnaround(vacancies), bottlenecks(vacancies),
     committeeParticipation(vacancies), offerOutcomes(vacancies)
   ].map((m) => ({ ...m, refresh: REFRESH, columns: m.columns.map(([key, label]) => ({ key, label })) }));
+  // Where every application started in the range ended up, for the
+  // dashboard's chart (the director's remarks, 31 Dec 2026).
+  const submitted = vacancies.flatMap((v) => v.applications.filter((a) => a.submittedDate));
+  const hired = submitted.filter(HIRED).length;
+  const rejected = submitted.filter((a) => a.status === 'Rejected').length;
+  const withdrawn = submitted.filter((a) => a.status === 'Withdrawn').length;
+  const applicationOutcomes = {
+    Hired: hired, 'In progress': submitted.length - hired - rejected - withdrawn,
+    'Not completed': metrics.find((m) => m.key === 'notCompleted').value, Rejected: rejected, Withdrawn: withdrawn
+  };
   return {
     generatedAt: now, vacancies: vacancies.length,
     filters: { ...query },
+    applicationOutcomes,
     metrics
   };
 }

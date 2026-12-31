@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   ChevronDown, ChevronUp, Info, Printer, Timer, Megaphone, Filter, Users, Percent, Briefcase, FileCheck2,
-  Hourglass, Stamp, Gauge, UsersRound, Handshake
+  Hourglass, Stamp, Gauge, UsersRound, Handshake, UserX, FilePen
 } from 'lucide-react';
 import staffClient from '../models/staffApiClient';
 import { useAuth } from '../models/AuthContext';
@@ -45,6 +45,8 @@ const LOOKS = {
   selectionRatio: { icon: Percent, tone: 'violet' },
   openPositions: { icon: Briefcase, tone: 'brand' },
   completionRate: { icon: FileCheck2, good: 70, fair: 40 },
+  rejectedApplications: { icon: UserX, tone: 'neutral' },
+  notCompleted: { icon: FilePen, tone: 'warn' },
   requisitionAging: { icon: Hourglass, tone: 'warn' },
   approvalTurnaround: { icon: Stamp, tone: 'info' },
   bottlenecks: { icon: Gauge, tone: 'warn' },
@@ -65,17 +67,20 @@ function lookOf(m) {
 
 // Offer outcomes in the order validated for neighbouring colours (red and
 // green never touch; theme/chartPalette.js).
+// Where applications ended, in the same order (31 Dec 2026).
+const APPLICATION_COLORS = [['Hired', STATUS_FILL.good], ['In progress', STATUS_FILL.info], ['Not completed', STATUS_FILL.waiting], ['Rejected', STATUS_FILL.bad], ['Withdrawn', STATUS_FILL.neutral]];
 const OUTCOME_COLORS = [['Accepted', STATUS_FILL.good], ['Waiting', STATUS_FILL.info], ['Expired', STATUS_FILL.waiting], ['Declined', STATUS_FILL.bad], ['Withdrawn', STATUS_FILL.neutral]];
 
 // The charts at the top, each drawn from a metric's own rows; clicking one
 // opens that metric's figures and records below.
-function DashboardCharts({ metrics, onOpen }) {
+function DashboardCharts({ metrics, applicationOutcomes = {}, onOpen }) {
   const m = Object.fromEntries(metrics.map((x) => [x.key, x]));
   const pipeline = (m.pipelineHealth?.rows || []).map((r) => ({
     key: r.stage, label: r.stage, value: r.reached,
     note: r.fromPrevious != null ? `${r.fromPrevious}% of the stage before` : undefined,
     color: r.stage === 'Hired' ? STATUS_FILL.good : STATUS_FILL.info
   }));
+  const ended = APPLICATION_COLORS.map(([key, color]) => ({ key, label: key, color, value: applicationOutcomes[key] || 0 }));
   const outcomes = OUTCOME_COLORS.map(([key, color]) => ({ key, label: key, color, value: m.offerOutcomes?.rows.find((r) => r.outcome === key)?.offers || 0 }));
   // Sources by applicants, in a fixed order of hue; past seven they share "Other".
   const sources = [...(m.sourceOfHire?.rows || [])].sort((a, b) => b.applicants - a.applicants);
@@ -101,6 +106,10 @@ function DashboardCharts({ metrics, onOpen }) {
       </Panel>
       <Panel title="How long each step takes" note="Average days per vacancy; the slowest in red">
         <BarList rows={stepRows} formatValue={(v) => `${v} d`} onSelect={() => onOpen('bottlenecks')} emptyText="Not enough history yet." />
+      </Panel>
+      <Panel style={{ gridColumn: '1 / -1' }} title="Where applications ended" note="Every application started - including the rejected and the never submitted">
+        <DonutChart data={ended} centerLabel="applications"
+          onSelect={(d) => onOpen(d?.key === 'Not completed' ? 'notCompleted' : 'rejectedApplications')} emptyText="No applications in this range." />
       </Panel>
     </div>
   );
@@ -257,7 +266,7 @@ export default function RecruitmentDashboard() {
         </Card>
 
         {!report && !error && <LoadingState label="Working out the figures..." />}
-        {report && <DashboardCharts metrics={report.metrics} onOpen={(key) => {
+        {report && <DashboardCharts metrics={report.metrics} applicationOutcomes={report.applicationOutcomes} onOpen={(key) => {
           setOpen(key);
           setTimeout(() => document.getElementById(`metric-${key}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0);
         }} />}
