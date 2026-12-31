@@ -11,7 +11,7 @@ import Avatar from './Avatar';
 import StatusBadge from './StatusBadge';
 import LoadingState from './LoadingState';
 import InterviewRoundPanel from './interviews/InterviewRoundPanel';
-import OfferComposer from './offers/OfferComposer';
+import OfferRecorder from './offers/OfferRecorder';
 import OfferSummary from './offers/OfferSummary';
 import CsvDownloadButton from './CsvDownloadButton';
 import OfferActions from './offers/OfferActions';
@@ -133,7 +133,7 @@ export default function MeritListBoard({ vacancy, staffRole, reloadKey, onChange
   const [dragging, setDragging] = useState(null);
   const [dragOver, setDragOver] = useState(null);
   const [openRoundId, setOpenRoundId] = useState(null);
-  // Application whose offer is being drafted (OfferComposer).
+  // { applicationId, candidateName } whose offer is being recorded (OfferRecorder).
   const [composeFor, setComposeFor] = useState(null);
 
   const load = useCallback(() => {
@@ -394,14 +394,14 @@ export default function MeritListBoard({ vacancy, staffRole, reloadKey, onChange
                         </div>
                       )}
                       {!row.offer && primary && board.state === 'Approved' && !dirty && row.status === 'Interviewed' && !canRecommend && (
-                        <div style={{ ...hintText, marginTop: 6 }}>Ready for an offer - a Principal HR Officer drafts it.</div>
+                        <div style={{ ...hintText, marginTop: 6 }}>Ready for an offer - a Principal HR Officer records it once made.</div>
                       )}
                     </div>
                     <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
                       {canRecommend && (
                         <Button style={{ padding: '4px 10px', fontSize: 12 }} disabled={!!busy}
-                          onClick={() => setComposeFor(row.applicationId)}>
-                          <Award size={13} /> Draft offer
+                          onClick={() => setComposeFor({ applicationId: row.applicationId, candidateName: row.candidateName })}>
+                          <Award size={13} /> Record offer
                         </Button>
                       )}
                       {movable && (
@@ -475,8 +475,8 @@ export default function MeritListBoard({ vacancy, staffRole, reloadKey, onChange
         <InterviewRoundPanel roundId={openRoundId} onClose={() => setOpenRoundId(null)} onChanged={() => { load(); onChanged?.(); }} />
       )}
       {composeFor && (
-        <OfferComposer applicationId={composeFor} onClose={() => setComposeFor(null)}
-          onSaved={() => { setMessage('Offer sent for approval. A Manager checks it and a Director approves it before the candidate is told.'); afterOfferChange(); }} />
+        <OfferRecorder applicationId={composeFor.applicationId} candidateName={composeFor.candidateName} onClose={() => setComposeFor(null)}
+          onSaved={(outcome) => { setMessage({ Waiting: 'Offer recorded. Record the candidate\'s answer on it once you have it.', Accepted: 'Offer and acceptance recorded. Mark them hired once the appointing instrument is signed.', Declined: 'Offer and decline recorded. The next reserve, if any, is now Primary.' }[outcome] || 'Offer recorded.'); afterOfferChange(); }} />
       )}
     </div>
   );

@@ -63,6 +63,10 @@ describe('the offer as the candidate sees it', () => {
     expect(offerAwaitingAnswer({ status: 'Approved', responseDeadline: past })).toBe(false);
     expect(offerAwaitingAnswer({ status: 'Accepted', responseDeadline: future })).toBe(false);
   });
+
+  test('an offer made outside the system is never answered here (31 Dec 2026)', () => {
+    expect(offerAwaitingAnswer({ status: 'Approved', responseDeadline: null, recordedOutside: true })).toBe(false);
+  });
 });
 
 describe('time left to answer', () => {

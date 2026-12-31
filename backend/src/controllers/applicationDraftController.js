@@ -259,7 +259,7 @@ async function notifyHrOfWithdrawal(application, reason, result) {
         : null,
       result.wasPrimary
         ? (result.promoted
-          ? `They were Primary on the merit list: the next reserve (application #${result.promoted.id}) has moved up - recommend an offer when ready.`
+          ? `They were Primary on the merit list: the next reserve (application #${result.promoted.id}) has moved up - record the offer to them once it is made.`
           : 'They were Primary on the merit list, and no reserve was available to move up.')
         : null
     ];

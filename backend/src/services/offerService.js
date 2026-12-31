@@ -172,6 +172,81 @@ async function draftContext(applicationId, now = new Date()) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Offers made outside the system (31 Dec 2026, the director's remarks): HR
+// writes the letter and the candidate answers it outside. A Principal HR
+// Officer+ records the offer once made - the letter as sent, the day - and
+// the candidate's answer once in. The offer then goes the same way as one
+// made in the system (Approved -> Accepted | Declined | Withdrawn), with no
+// approval chain and no response deadline.
+// ---------------------------------------------------------------------------
+const ANSWERS = ['Accepted', 'Declined'];
+
+// A calendar day (YYYY-MM-DD, or a date) not in the future - noon UTC, so it
+// stays that day in Kampala. null when empty; throws when wrong.
+function parsePastDay(value, label, now = new Date()) {
+  if (value == null || value === '') return null;
+  const day = String(value).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(new Date(`${day}T12:00:00Z`).getTime())) {
+    throw new AppError(`${label} must be a date`, 400);
+  }
+  if (day > localDay(now)) throw new AppError(`${label} can't be in the future`, 400);
+  return new Date(`${day}T12:00:00Z`);
+}
+
+function parseStartDate(value) {
+  if (value == null || value === '') return null;
+  const day = String(value).slice(0, 10);
+  const date = new Date(`${day}T12:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(date.getTime())) throw new AppError('Start date must be a date', 400);
+  return date;
+}
+
+/**
+ * Records an offer HR made outside the system: { offeredOn, startDate? }
+ * and the letter as sent ({ url, name }). Only for a Primary candidate on
+ * the approved merit list, as before.
+ */
+async function recordOutside(applicationId, body, letter, staffId, now = new Date()) {
+  const application = await prisma.application.findUnique({ where: { id: applicationId }, include: { interviewRounds: true } });
+  if (!application) throw new AppError('Application not found', 404);
+  const blocker = recommendBlocker(application);
+  if (blocker) throw new AppError(blocker, 422);
+  if (!letter) throw new AppError('Attach the offer letter as it was sent to the candidate', 400, 'LETTER_REQUIRED');
+  const offeredOn = parsePastDay(body.offeredOn, 'The day the offer was made', now);
+  if (!offeredOn) throw new AppError('Say on which day the offer was made', 400);
+  const startDate = parseStartDate(body.startDate);
+  let offer;
+  try {
+    offer = await prisma.offer.create({
+      data: {
+        applicationId, status: 'Approved', recordedOutside: true,
+        recommendedById: staffId, recommendedDate: now, approvedById: staffId, approvedDate: offeredOn,
+        startDate, responseDeadline: null, letterUrl: letter.url, letterName: letter.name,
+        meritRankAtOffer: application.meritRank ?? null,
+        interviewScoreAtOffer: meritList.interviewOutcome(application)?.score ?? null
+      }
+    });
+  } catch (err) {
+    throw new AppError('An offer has already been recorded for this application', 409);
+  }
+  await prisma.application.update({ where: { id: applicationId }, data: { status: 'Offered' } });
+  return offer;
+}
+
+/** The candidate's answer as HR records it: { outcome, answeredOn, declineReason }. */
+function parseAnswer(body = {}, offer, now = new Date()) {
+  const outcome = body.outcome;
+  if (!ANSWERS.includes(outcome)) throw new AppError('Say whether the candidate accepted or declined the offer', 400);
+  const answeredOn = parsePastDay(body.answeredOn, 'The day the candidate answered', now);
+  if (!answeredOn) throw new AppError('Say on which day the candidate answered', 400);
+  if (offer?.approvedDate && answeredOn < new Date(`${localDay(offer.approvedDate)}T00:00:00Z`)) {
+    throw new AppError('The candidate can\'t have answered before the offer was made', 400);
+  }
+  const declineReason = outcome === 'Declined' ? cleanText(body.declineReason, 1000) : null;
+  return { outcome, answeredOn, declineReason };
+}
+
 /** Principal HR Officer+ recommends an offer, with its terms. */
 async function recommend(applicationId, body, recommendedById) {
   const application = await prisma.application.findUnique({ where: { id: applicationId }, include: { interviewRounds: true } });
@@ -371,6 +446,13 @@ async function list({ status, vacancyId, expiringSoon, skip, take, excludeVacanc
  */
 function toCandidateOffer(offer) {
   if (!offer || !offer.approvedDate) return null;
+  // Made outside the system: they have the letter; nothing to answer here.
+  if (offer.recordedOutside) {
+    return {
+      id: offer.id, recordedOutside: true, status: offer.status, issuedAt: offer.approvedDate, startDate: offer.startDate,
+      decidedAt: offer.decidedAt, conditions: [], withdrawalReason: null
+    };
+  }
   return {
     id: offer.id,
     status: offer.status === 'Extended' ? 'Approved' : offer.status,
@@ -408,7 +490,7 @@ async function notifyPositionReleased(taskType, offerId, vacancy, applicationId,
     await notifyAllWithRole('Principal_HR_Officer', taskType, offerId,
       `An offer for ${where} ${what} (application #${applicationId}). `
       + (promoted
-        ? `The next reserve candidate (application #${promoted.id}) has been moved to Primary - recommend an offer for them when ready.`
+        ? `The next reserve candidate (application #${promoted.id}) has been moved to Primary - record the offer to them once it is made.`
         : 'There are no reserve candidates left on this vacancy\'s merit list.'));
   } catch (err) {
     console.error(`Failed to send ${taskType} notification for ${where}:`, err);
@@ -418,5 +500,6 @@ async function notifyPositionReleased(taskType, offerId, vacancy, applicationId,
 module.exports = {
   EMPLOYMENT_CATEGORIES, SALARY_PERIODS, MIN_RESPONSE_DAYS, MAX_RESPONSE_DAYS, DEFAULT_RESPONSE_DAYS, OPEN_STATUSES, DEFAULT_CONDITIONS,
   TERM_FIELDS, termsOf, parseTerms, hasTerms, recommendBlocker, draftContext, recommend, revise, check, approve, returnForRevision,
+  recordOutside, parseAnswer, parsePastDay, ANSWERS,
   findDueForReminder, findOverdue, list, toCandidateOffer, describeSalary, notifyPositionReleased
 };

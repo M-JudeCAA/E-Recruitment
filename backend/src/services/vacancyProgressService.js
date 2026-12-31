@@ -163,7 +163,10 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
     // Closed to applications: the furthest step any application has reached.
     const recommended = offers.filter((o) => o.status === 'Recommended');
     const returned = offers.filter((o) => o.status === 'Returned');
-    const withCandidate = offers.filter((o) => ['Approved', 'Extended'].includes(o.status));
+    // Offers made outside the system (31 Dec 2026) wait for HR to record the
+    // answer; the rest for the candidate to give it here.
+    const answerToRecord = offers.filter((o) => o.status === 'Approved' && o.recordedOutside);
+    const withCandidate = offers.filter((o) => ['Approved', 'Extended'].includes(o.status) && !o.recordedOutside);
     const primaryNoOffer = apps.filter((a) => a.meritStatus === 'Approved' && a.meritListStatus === 'Primary' && !a.offer && a.status === 'Interviewed');
     const meritApproved = apps.some((a) => a.meritStatus === 'Approved');
     const meritProposed = apps.filter((a) => a.meritStatus === 'Proposed');
@@ -194,11 +197,15 @@ function computeProgress(vacancy, facts = {}, now = new Date()) {
           `${names(returned.map((o) => o.app))}’s offer was returned by the approver. Revise it.`, 'revise offer', 'merit');
       } else if (primaryNoOffer.length) {
         next = step('draftOffer', 'Principal_HR_Officer',
-          `${names(primaryNoOffer)} ${primaryNoOffer.length === 1 ? 'is' : 'are'} Primary on the merit list with no offer yet. Draft the offer.`, 'draft offer', 'merit');
+          `${names(primaryNoOffer)} ${primaryNoOffer.length === 1 ? 'is' : 'are'} Primary on the merit list with no offer yet. Make the offer outside the system and record it here.`, 'record offer', 'merit');
       } else if (apps.some((a) => a.offer?.status === 'Accepted' && !a.hire)) {
         const toHire = apps.filter((a) => a.offer?.status === 'Accepted' && !a.hire);
         next = step('markHired', 'Principal_HR_Officer',
           `${names(toHire)} accepted. Mark them as hired with the signed appointing instrument.`, 'mark as hired', 'merit');
+      } else if (answerToRecord.length) {
+        next = step('recordAnswer', 'Principal_HR_Officer',
+          `${names(answerToRecord.map((o) => o.app))} ${answerToRecord.length === 1 ? 'has' : 'have'} the offer. Record the answer once you have it.`,
+          'candidate’s answer', 'merit');
       } else if (withCandidate.length) {
         const first = withCandidate[0];
         next = step('withCandidate', null,
@@ -354,7 +361,7 @@ async function loadFacts(vacancyIds, now = new Date()) {
         id: true, vacancyId: true, status: true, excoApprovalId: true, shortlistProposedById: true, committeeBand: true,
         meritStatus: true, meritListStatus: true, meritProposedById: true, meritProposedAt: true,
         candidate: { select: { fullName: true } },
-        offer: { select: { id: true, status: true, recommendedById: true, recommendedDate: true, checkedById: true, checkedAt: true, responseDeadline: true } },
+        offer: { select: { id: true, status: true, recommendedById: true, recommendedDate: true, checkedById: true, checkedAt: true, responseDeadline: true, recordedOutside: true } },
         hire: { select: { id: true } },
         _count: { select: { interviewRounds: true } }
       }

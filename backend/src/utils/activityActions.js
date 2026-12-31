@@ -29,6 +29,8 @@ const ACTIONS = {
 
   // Offers and hires
   'POST /api/applications/:id/recommend-offer': 'Offer recommended',
+  'POST /api/applications/:id/offer-record': 'Offer recorded (made outside the system)',
+  'PATCH /api/applications/offers/:offerId/answer': 'Candidate\'s answer to an offer recorded',
   'PATCH /api/applications/offers/:offerId': 'Offer revised',
   'PATCH /api/applications/offers/:offerId/approve': 'Offer approved and issued',
   'PATCH /api/applications/offers/:offerId/return': 'Offer returned for revision',

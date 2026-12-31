@@ -84,6 +84,8 @@ const candidateOfferLetter = wrap(async (req, res) => {
   if (!offerId) return res.status(400).json({ error: 'Invalid id' });
   const offer = await prisma.offer.findUnique({ where: { id: offerId }, include: { application: true } });
   if (!offer || offer.application.candidateId !== req.user.id || !offer.approvedDate) return res.status(404).json({ error: 'Offer not found' });
+  // Made outside the system (31 Dec 2026): the candidate has the letter HR sent.
+  if (offer.recordedOutside) return res.status(404).json({ error: 'Your offer letter was sent to you directly by HR', code: 'OFFER_OUTSIDE_SYSTEM' });
   const doc = await documents.offerLetter(offerId);
   if (!offer.viewedAt) await prisma.offer.updateMany({ where: { id: offerId, viewedAt: null }, data: { viewedAt: new Date() } });
   res.json({ title: doc.title, html: doc.html });

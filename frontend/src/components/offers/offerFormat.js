@@ -49,8 +49,9 @@ export function candidateOfferStatus(offer, now = new Date()) {
   return issued ? 'Approved' : offer.status;
 }
 
-/** An issued offer the candidate can still accept or decline. */
-export const offerAwaitingAnswer = (offer) => candidateOfferStatus(offer) === 'Approved';
+/** An issued offer the candidate can still accept or decline here - not one
+ * made outside the system (31 Dec 2026), which they answer as its letter says. */
+export const offerAwaitingAnswer = (offer) => candidateOfferStatus(offer) === 'Approved' && !offer.recordedOutside;
 
 // "3 days left", "5 hours left", "expired" - and how urgent that is.
 export function deadlineInfo(deadline, now = new Date()) {

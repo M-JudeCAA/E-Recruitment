@@ -66,7 +66,8 @@ function trackOf(app, me) {
   if (app.offer) {
     const s = candidateOfferStatus(app.offer);
     t.push(s === 'Accepted' ? ['done', 'Offer accepted', formatDay(app.offer.decidedAt)]
-      : s === 'Approved' ? ['now', 'Offer', app.offer.responseDeadline ? `Answer by ${formatDay(app.offer.responseDeadline)}` : 'Accept or decline it']
+      : s === 'Approved' ? ['now', 'Offer', app.offer.recordedOutside ? 'Answer it as your offer letter says'
+        : app.offer.responseDeadline ? `Answer by ${formatDay(app.offer.responseDeadline)}` : 'Accept or decline it']
         : ['done', `Offer ${s.toLowerCase()}`, '']);
   } else t.push(['todo', 'Offer']);
   return t;

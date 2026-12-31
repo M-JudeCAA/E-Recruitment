@@ -216,6 +216,6 @@ describe('codes, editing and deleting', () => {
     prisma.position.findMany.mockResolvedValue([{ id: 5, name: 'CWG Officer', _count: { vacancies: 2, vacanciesReportingHere: 1 } }]);
     const res = mockRes();
     await positionController.listAllForAdmin({}, res);
-    expect(res.json).toHaveBeenCalledWith([{ id: 5, name: 'CWG Officer', vacancyCount: 2, reportingVacancyCount: 1 }]);
+    expect(res.json).toHaveBeenCalledWith([{ id: 5, name: 'CWG Officer', vacancyCount: 2, reportingVacancyCount: 1, advertised: 0, notAdvertised: null }]);
   });
 });

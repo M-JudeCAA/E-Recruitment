@@ -1731,6 +1731,16 @@ model Offer {
   withdrawnById          Int?
   withdrawnBy            StaffUser?          @relation("OfferWithdrawnBy", fields: [withdrawnById], references: [id])
   withdrawalReason       String?             @db.Text
+  // Made outside the system (31 Dec 2026, the director's remarks): HR wrote
+  // the letter and the candidate answered it outside; HR recorded the offer
+  // (approvedDate = the day it was made, the letter as sent) and the answer
+  // (decidedAt, the signed acceptance if any). No approval chain, no
+  // response deadline, nothing for the candidate to do in the system.
+  recordedOutside        Boolean             @default(false)
+  letterUrl              String?             @db.VarChar(191)
+  letterName             String?             @db.VarChar(191)
+  acceptanceUrl          String?             @db.VarChar(191)
+  acceptanceName         String?             @db.VarChar(191)
 }
 
 model VerificationToken {
