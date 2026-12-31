@@ -38,6 +38,8 @@ router.post('/vacancies/:vacancyId/sheet/lock', ...write, vacancy, controller.lo
 router.delete('/vacancies/:vacancyId/sheet/lock', ...write, vacancy, controller.lockSheet);
 router.post('/vacancies/:vacancyId/open', ...write, vacancy, controller.openScoring);
 router.put('/vacancies/:vacancyId/rounds/:roundId/assessments/:assessmentId', ...record, vacancy, uploadSupportingDocument.single('sheet'), controller.recordAssessment);
+// HR enters a panelist's oral interview marks from the signed sheets when the secretary can't (31 Dec 2026).
+router.put('/vacancies/:vacancyId/rounds/:roundId/panelists/:panelistId/marks', ...record, vacancy, uploadSupportingDocument.single('sheet'), controller.recordPanelistMarks);
 router.post('/vacancies/:vacancyId/close', ...write, vacancy, controller.close);
 // EXCO's decision on the interview report (approve, with changes, or reject).
 router.post('/vacancies/:vacancyId/exco-decision', ...record, vacancy, ...excoDecisions.uploads, controller.decideExco);

@@ -30,19 +30,37 @@ const recommendedOffer = (overrides = {}) => ({
   ...overrides
 });
 
-describe('recommendOffer', () => {
+describe('recording an offer made outside the system (31 Dec 2026)', () => {
   // An approved-merit-list Primary candidate - the only kind an offer can be
-  // recommended for. Tests override what they need.
+  // made to. Tests override what they need.
   const primary = (overrides = {}) => ({
     id: 1, status: 'Interviewed', meritStatus: 'Approved', meritListStatus: 'Primary',
     interviewRounds: [{ id: 1, roundNumber: 1, status: 'Completed', score: 78, recommendation: 'Shortlist' }],
     ...overrides
   });
-  const run = async () => {
+  const letter = { filename: 'offer-letter.pdf', originalname: 'Offer letter.pdf' };
+  const run = async (body = { offeredOn: '2026-12-20' }, files = { letter: [letter] }) => {
     const res = mockRes();
-    await offerController.recommend({ params: { id: '1' }, body: TERMS, user: { id: 5 } }, res);
+    await offerController.recordOffer({ method: 'POST', params: { id: '1' }, body, files, user: { id: 5 } }, res);
     return res;
   };
+  beforeEach(() => { prisma.offer.findUnique.mockResolvedValue(recommendedOffer({ id: 10, status: 'Approved', recordedOutside: true })); });
+
+  test('a new recommendation in the system is refused - offers are recorded', async () => {
+    const res = mockRes();
+    await offerController.recommend({ params: { id: '1' }, body: TERMS, user: { id: 5 } }, res);
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'OFFERS_RECORDED_OUTSIDE' }));
+    expect(prisma.offer.create).not.toHaveBeenCalled();
+  });
+
+  test('needs the letter as sent and the day it was made, not in the future', async () => {
+    prisma.application.findUnique.mockResolvedValue(primary());
+    expect((await run({ offeredOn: '2026-12-20' }, {})).json).toHaveBeenCalledWith(expect.objectContaining({ code: 'LETTER_REQUIRED' }));
+    expect((await run({})).status).toHaveBeenCalledWith(400);
+    expect((await run({ offeredOn: '2999-01-01' })).status).toHaveBeenCalledWith(400);
+    expect(prisma.offer.create).not.toHaveBeenCalled();
+  });
 
   test('rejects when the application has no scored interview yet', async () => {
     prisma.application.findUnique.mockResolvedValue(primary({ interviewRounds: [{ id: 1, roundNumber: 1, score: null, recommendation: null }] }));
@@ -121,17 +139,17 @@ describe('recommendOffer', () => {
     expect(res.status).toHaveBeenCalledWith(201);
   });
 
-  test('creates a Recommended offer and moves the application to Offered for a Primary candidate', async () => {
+  test('records an issued offer with no deadline, and moves the application to Offered, for a Primary candidate', async () => {
     prisma.application.findUnique.mockResolvedValue(primary());
-    prisma.offer.create.mockResolvedValue({ id: 10, applicationId: 1, status: 'Recommended' });
+    prisma.offer.create.mockResolvedValue({ id: 10, applicationId: 1, status: 'Approved', approvedDate: new Date('2026-12-20T12:00:00Z'), letterName: 'Offer letter.pdf' });
 
-    const res = await run();
+    const res = await run({ offeredOn: '2026-12-20', startDate: '2027-02-01' });
 
     expect(prisma.offer.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
-        applicationId: 1, status: 'Recommended', recommendedById: 5, recommendedDate: expect.any(Date),
-        salaryAmount: 4500000, employmentCategory: 'Secondment', startDate: new Date('2099-01-15'), responseDays: 10,
-        conditions: ['Medical fitness'], interviewScoreAtOffer: 78
+        applicationId: 1, status: 'Approved', recordedOutside: true, recommendedById: 5, approvedById: 5,
+        approvedDate: new Date('2026-12-20T12:00:00Z'), startDate: new Date('2027-02-01T12:00:00Z'), responseDeadline: null,
+        letterUrl: '/api/files/offer-letter.pdf', letterName: 'Offer letter.pdf', interviewScoreAtOffer: 78
       })
     });
     expect(prisma.application.update).toHaveBeenCalledWith({
@@ -140,7 +158,7 @@ describe('recommendOffer', () => {
     expect(res.status).toHaveBeenCalledWith(201);
   });
 
-  test('returns 409 rather than a duplicate offer if one was already recommended', async () => {
+  test('returns 409 rather than a duplicate offer if one was already recorded', async () => {
     prisma.application.findUnique.mockResolvedValue(primary());
     prisma.offer.create.mockRejectedValue(new Error('Unique constraint failed'));
     const res = await run();

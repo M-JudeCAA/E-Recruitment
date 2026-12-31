@@ -34,6 +34,17 @@ function Term({ label, value }) {
 
 function trail(offer) {
   const steps = [];
+  // Made outside the system (31 Dec 2026): recorded by HR after the fact.
+  if (offer.recordedOutside) {
+    steps.push(`Offer made ${formatDate(offer.approvedDate)} outside the system, recorded${offer.recommendedBy?.name ? ` by ${offer.recommendedBy.name}` : ''}`);
+    if (offer.decidedAt && ['Accepted', 'Declined', 'Withdrawn'].includes(offer.status)) {
+      let end = `${offer.status.toLowerCase()} ${formatDate(offer.decidedAt)}`;
+      if (offer.status === 'Declined' && offer.declineReason) end += `: "${offer.declineReason}"`;
+      if (offer.status === 'Withdrawn' && offer.withdrawalReason) end += `: "${offer.withdrawalReason}"`;
+      steps.push(end);
+    } else if (offer.status === 'Approved') steps.push('waiting for the candidate\'s answer');
+    return steps.join(' · ');
+  }
   if (offer.recommendedDate) steps.push(`Recommended ${formatDate(offer.recommendedDate)}${offer.recommendedBy?.name ? ` by ${offer.recommendedBy.name}` : ''}`);
   if (offer.checkedAt) steps.push(`checked and forwarded ${formatDate(offer.checkedAt)}${offer.checkedBy?.name ? ` by ${offer.checkedBy.name}` : ''}`);
   if (offer.returnedAt) steps.push(`returned ${formatDate(offer.returnedAt)}${offer.returnedBy?.name ? ` by ${offer.returnedBy.name}` : ''}: "${offer.returnReason}"`);
@@ -73,7 +84,12 @@ export default function OfferSummary({ offer, compact = false }) {
   return (
     <div style={{ border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)', padding: '10px 12px', background: 'var(--color-bg)' }}>
       {header}
-      {salary ? (
+      {offer.recordedOutside ? (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10, marginTop: 10 }}>
+          <Term label="Offer made" value={formatDate(offer.approvedDate)} />
+          <Term label="Start date" value={formatDate(offer.startDate)} />
+        </div>
+      ) : salary ? (
         <>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10, marginTop: 10 }}>
             <Term label="Salary" value={salary} />

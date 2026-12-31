@@ -16,4 +16,10 @@ const MAX_PHOTO_SIZE = 3 * 1024 * 1024; // 3MB
 // scanned or photographed rather than saved as PDF.
 const ALLOWED_SUPPORTING_DOC_MIME = [...ALLOWED_MIME, 'image/jpeg', 'image/png'];
 
-module.exports = { ALLOWED_MIME, MAX_FILE_SIZE, ALLOWED_IMAGE_MIME, MAX_PHOTO_SIZE, ALLOWED_SUPPORTING_DOC_MIME };
+// Everything a candidate uploads to one application together (the director's
+// remarks, 31 Dec 2026) - mirrored in frontend utils/fileValidation.js.
+const MAX_APPLICATION_UPLOAD_BYTES = 20 * 1024 * 1024; // 20MB
+
+module.exports = {
+  ALLOWED_MIME, MAX_FILE_SIZE, ALLOWED_IMAGE_MIME, MAX_PHOTO_SIZE, ALLOWED_SUPPORTING_DOC_MIME, MAX_APPLICATION_UPLOAD_BYTES
+};

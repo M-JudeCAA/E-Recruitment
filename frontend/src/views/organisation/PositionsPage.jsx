@@ -124,6 +124,8 @@ function Headcount({ position, editable, onSaved }) {
       <h3 style={{ fontSize: 14, margin: '20px 0 8px' }}>Positions and vacancies</h3>
       <p className="ws-note" style={{ marginTop: 0 }}>
         Positions: how many people this job is approved for. Filled: how many hold it now. Vacancies: the positions not filled.
+        Advertised: vacancies on adverts raised for this title (waiting for approval or advertised) and not yet filled - knocked off
+        what is left to advertise.
         A recruitment asking for more people than there are vacancies not already being recruited for needs a reason and a
         Director's authorisation. Leave Positions empty where it isn't known - nothing is checked then. Mark as Hired adds one to Filled.
       </p>
@@ -216,6 +218,8 @@ export default function PositionsPage() {
     { header: 'Positions', value: (p) => p.headcount ?? '' },
     { header: 'Filled', value: (p) => p.occupied },
     { header: 'Vacancies', value: (p) => vacanciesOf(p) ?? '' },
+    { header: 'Advertised', value: (p) => p.advertised ?? 0 },
+    { header: 'Not yet advertised', value: (p) => p.notAdvertised ?? '' },
     { header: 'Adverts raised', value: (p) => p.vacancyCount },
     { header: 'Status', value: (p) => p.status }
   ], shown);
@@ -276,6 +280,10 @@ export default function PositionsPage() {
                 { key: 'headcount', label: 'Positions', align: 'right', className: 'ws-num', render: (p) => p.headcount ?? <span className="s">—</span> },
                 { key: 'occupied', label: 'Filled', align: 'right', className: 'ws-num', render: (p) => (p.headcount == null ? <span className="s">—</span> : p.occupied) },
                 { key: 'vacancies', label: 'Vacancies', align: 'right', className: 'ws-num', render: (p) => vacanciesOf(p) ?? <span className="s">—</span> },
+                // Knocked off as they are advertised (the director's remarks, 31 Dec 2026):
+                // posts on vacancies raised for the title and not yet filled.
+                { key: 'advertised', label: 'Advertised', align: 'right', className: 'ws-num', render: (p) => p.advertised || <span className="s">—</span> },
+                { key: 'notAdvertised', label: 'Not yet advertised', align: 'right', className: 'ws-num', render: (p) => p.notAdvertised ?? <span className="s">—</span> },
                 { key: 'adverts', label: 'Adverts', align: 'right', className: 'ws-num', render: (p) => p.vacancyCount },
                 {
                   key: 'status', label: 'Status', render: (p) => (

@@ -312,8 +312,8 @@ function nextWords(kind, source, from, to) {
         ? '<p>Scoring hasn\'t opened yet. Your link shows the score sheet, which the secretary locks before the chair opens scoring.</p>'
         : '<p>Scoring hasn\'t opened yet - we will email you your link when it does.</p>';
     }
-    if (to.isSecretary) return '<p>As secretary you don\'t score: you enter the candidates\' other assessment marks and can close the panel at the end.</p>';
-    return `<p>Marks ${before} submitted stand. Score each candidate they had not - and for any interview you did not sit in on, stand down for that candidate on your link.</p>`;
+    if (to.isSecretary) return '<p>As secretary you don\'t score: you enter the panelists\' marks from their signed sheets and the candidates\' other assessment marks, and can close the panel at the end.</p>';
+    return `<p>Marks ${before} gave stand. Score each candidate they had not on the paper score sheet - the secretary enters your marks, and you confirm them on your link.</p>`;
   }
   return `<p>Results ${before} submitted stand. Record the others on your link.</p>`;
 }

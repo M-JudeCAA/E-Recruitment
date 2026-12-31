@@ -141,7 +141,7 @@ export function stageOf(app) {
   if (app.offer) {
     const s = candidateOfferStatus(app.offer);
     if (s === 'Accepted') return { label: 'Offer accepted', tone: 'ok' };
-    if (s === 'Approved') return { label: 'Offer to answer', tone: 'warn' };
+    if (s === 'Approved') return { label: app.offer.recordedOutside ? 'Offer made' : 'Offer to answer', tone: 'warn' };
     return { label: s === 'Declined' ? 'Offer declined' : s === 'Expired' ? 'Offer expired' : 'Offer withdrawn', tone: 'neutral' };
   }
   if (app.status === 'InterviewScheduled') return { label: 'Interview', tone: 'brand' };

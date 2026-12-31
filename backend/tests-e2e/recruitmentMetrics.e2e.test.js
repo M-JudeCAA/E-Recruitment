@@ -37,7 +37,7 @@ beforeEach(async () => {
   const hired = await make(1, { status: 'Offered', submittedDate: ago(40), source: 'LinkedIn', shortlistApprovedAt: ago(25), meritApprovedAt: ago(15) });
   await prisma.interviewRound.create({ data: { applicationId: hired.id, roundNumber: 1, scheduledDate: ago(20), status: 'Completed' } });
   await prisma.offer.create({ data: { applicationId: hired.id, status: 'Accepted', approvedDate: ago(12), decidedAt: ago(10) } });
-  await make(2, { status: 'Rejected', submittedDate: ago(40), source: 'LinkedIn' });
+  await make(2, { status: 'Rejected', submittedDate: ago(40), source: 'LinkedIn', statusBeforeRejection: 'UnderReview', rejectedAt: ago(28) });
   await make(3, { status: 'UnderReview', submittedDate: ago(39), source: 'Newspaper' });
   await make(4, { status: 'Draft' });
 });
@@ -85,6 +85,11 @@ test('works out every metric with its formula and rows', async () => {
   expect(m.openPositions.value).toBe(50); // 2 of 4 approved posts vacant
   expect(m.completionRate.value).toBe(75); // 3 of 4 started were submitted
   expect(m.requisitionAging.rows).toHaveLength(1);
+  // The director's remarks (31 Dec 2026): rejected and never submitted.
+  expect(m.rejectedApplications.value).toBe(1);
+  expect(m.rejectedApplications.rows).toEqual([expect.objectContaining({ candidate: 'Applicant 2', stage: 'Under review' })]);
+  expect(m.notCompleted.value).toBe(1);
+  expect(m.notCompleted.rows).toEqual([expect.objectContaining({ candidate: 'Applicant 4', state: 'Deadline passed' })]);
   expect(m.offerOutcomes.value).toBe(100);
   expect(m.bottlenecks.rows.find((r) => r.stage === 'Raised to approved').averageDays).toBe(10);
 });

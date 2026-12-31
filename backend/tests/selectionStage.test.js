@@ -196,3 +196,28 @@ describe('an assessor\'s place handed over (17 Dec 2026)', () => {
     expect(prisma.selectionStageMark.upsert).not.toHaveBeenCalled();
   });
 });
+
+describe('a report attached to the stage (31 Dec 2026)', () => {
+  const file = { filename: 'r.pdf', path: '/nowhere/r.pdf', originalname: 'Examiner report.pdf' };
+
+  test('HR attaches one while results are recorded or once closed - audited on the vacancy', async () => {
+    prisma.selectionStage.findUnique.mockResolvedValue(stage({ status: 'Closed' }));
+    prisma.selectionStage.updateMany.mockResolvedValue({ count: 1 });
+    await call(stages.attachReport, { params: { stageId: '7' }, file });
+    expect(prisma.selectionStage.updateMany).toHaveBeenCalledWith({
+      where: { id: 7, status: { in: ['Recording', 'Closed'] } },
+      data: expect.objectContaining({ reportUrl: '/api/files/r.pdf', reportName: 'Examiner report.pdf', reportUploadedById: 50 })
+    });
+    expect(prisma.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ entityType: 'Vacancy', entityId: 3, action: 'Written test report attached: Examiner report.pdf' }) });
+  });
+
+  test('not before results are recorded, nor once EXCO has decided; a file is needed', async () => {
+    prisma.selectionStage.findUnique.mockResolvedValue(stage({ status: 'Decided' }));
+    expect((await call(stages.attachReport, { params: { stageId: '7' }, file })).status).toHaveBeenCalledWith(422);
+    prisma.selectionStage.findUnique.mockResolvedValue(stage({ status: 'Recording' }));
+    const res = await call(stages.attachReport, { params: { stageId: '7' } });
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'REPORT_REQUIRED' }));
+    expect(prisma.selectionStage.updateMany).not.toHaveBeenCalled();
+  });
+});

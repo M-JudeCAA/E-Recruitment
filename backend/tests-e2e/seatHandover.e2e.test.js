@@ -153,8 +153,12 @@ test('an interview panelist hands over: submitted marks stay in the seat, drafts
   const sueLink = link('interview', 'interview-panel', sue);
   const view = expectStatus(await sueLink.get(''), 200).body;
   expect(view.candidates.map((c) => c.state)).toEqual(['submitted', 'notStarted']);
-  expect(expectStatus(await sueLink.post(`/candidates/${rounds[0].id}/submit`, { marks: { a: 10, b: 10 } }), 409).body.code).toBe('SEAT_ALREADY_SCORED');
-  expectStatus(await sueLink.post(`/candidates/${rounds[1].id}/submit`, { marks: { a: 40, b: 30 } }), 200);
+  // Panelists score on paper; HR enters Sue's marks (31 Dec 2026) - never over what Pam submitted for the seat.
+  const enter = (round, marks) => request(app).put(`/api/interview-panels/vacancies/${vacancy.id}/rounds/${round.id}/panelists/${sue.id}/marks`)
+    .set('Authorization', `Bearer ${tokens.hro}`).field('marks', JSON.stringify(marks))
+    .attach('sheet', Buffer.from('%PDF-1.4 sheets'), { filename: 'sheets.pdf', contentType: 'application/pdf' });
+  expect(expectStatus(await enter(rounds[0], { a: 10, b: 10 }), 409).body.code).toBe('SEAT_ALREADY_SCORED');
+  expectStatus(await enter(rounds[1], { a: 40, b: 30 }), 200);
 
   // HR's panel: the seat counts the marks Pam submitted; she is listed as handed over.
   const hr = expectStatus(await api(tokens.hro).get(`/api/interview-panels/vacancies/${vacancy.id}`), 200).body.panel;

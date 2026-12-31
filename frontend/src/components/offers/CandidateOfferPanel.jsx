@@ -30,7 +30,9 @@ export default function CandidateOfferPanel({ offer, jobTitle, busy, onRespond }
   const [reason, setReason] = useState('');
   const deadline = deadlineInfo(offer.responseDeadline);
   const status = candidateOfferStatus(offer);
-  const open = status === 'Approved';
+  // Made outside the system (31 Dec 2026): they have the letter and answer it as it says.
+  const outside = Boolean(offer.recordedOutside);
+  const open = status === 'Approved' && !outside;
   const [letterError, setLetterError] = useState('');
   const letter = async () => {
     setLetterError('');
@@ -90,13 +92,18 @@ export default function CandidateOfferPanel({ offer, jobTitle, busy, onRespond }
             The deadline to respond passed on {formatDate(offer.responseDeadline)}, so this offer has lapsed. Please contact HR if you believe this is a mistake.
           </p>
         )}
+        {outside && status === 'Approved' && (
+          <p style={{ margin: '8px 0 0', fontSize: 14 }}>
+            HR sent you this offer on {formatDate(offer.issuedAt)}. Please answer it as your offer letter says - HR records your answer here once they have it.
+          </p>
+        )}
         {offer.status === 'Withdrawn' && (
           <p style={{ margin: '8px 0 0', fontSize: 14, color: 'var(--color-text-muted)' }}>
             This offer was withdrawn{offer.decidedAt ? ` on ${formatDate(offer.decidedAt)}` : ''}.{offer.withdrawalReason ? ` Reason: ${offer.withdrawalReason}` : ''}
           </p>
         )}
 
-        {offer.status !== 'Withdrawn' && (
+        {offer.status !== 'Withdrawn' && !outside && (
           <div style={{ marginTop: 8 }}>
             <Button variant="ghost" style={{ padding: '4px 10px', fontSize: 13 }} onClick={letter}><Download size={14} /> Offer letter (print or save as PDF)</Button>
             {letterError && <div style={{ color: 'var(--color-danger)', fontSize: 12 }}>{letterError}</div>}

@@ -29,6 +29,7 @@ router.post('/:stageId/assessors/:assessorId/link', ...write, stage, controller.
 router.post('/:stageId/invite', ...write, stage, controller.invite);
 router.put('/:stageId/results/:applicationId', ...record, stage, uploadSupportingDocument.single('sheet'), controller.recordResult);
 router.post('/:stageId/close', ...write, stage, controller.close);
+router.put('/:stageId/report', ...record, stage, uploadSupportingDocument.single('document'), controller.attachReport);
 router.post('/:stageId/exco-decision', ...record, stage, ...excoDecisions.uploads, controller.decideExco);
 
 module.exports = router;

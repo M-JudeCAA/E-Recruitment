@@ -17,6 +17,7 @@ import { ReportButton } from './ReportViewer';
 import SheetLock from './SheetLock';
 import SheetSection from './SheetSection';
 import SeatHandovers from './SeatHandovers';
+import PanelistMarksEntry from './interviews/PanelistMarksEntry';
 import {
   sheetTotal, overTotalAt, formatScore, finalScore, finalScoreLine, assessmentsProblem, TOTAL_MARKS, MAX_COMPETENCY_WEIGHT, MAX_ASSESSMENTS
 } from '../utils/interviewPanel';
@@ -126,7 +127,7 @@ function Panelists({ panel, editable, canManage, busy, onAdd, onRemove, onChair,
       <span style={sectionLabel}>Panel</span>
       <p style={{ ...hintText, marginTop: 0 }}>
         Anyone at UCAA - but not an applicant for this vacancy; someone from outside UCAA only as a special case, with the reason. At least three panelists
-        score; the secretary doesn't score: they prepare and lock the score sheet, and with the chair can close the panel from their link. The chair opens scoring. Once the DHRA approves the panel, the chair and secretary get their links. The secretary can only be changed before scoring opens. UCAA staff sign in with Microsoft, others with a code emailed to them.
+        score - on paper: the secretary enters each panelist's marks from the signed sheets, and each panelist confirms theirs on their link. The secretary prepares and locks the score sheet, and with the chair can close the panel from their link. The chair opens scoring. Once the DHRA approves the panel, the chair and secretary get their links. The secretary can only be changed before scoring opens. UCAA staff sign in with Microsoft, others with a code emailed to them.
       </p>
       {panel.panelists.map((p) => (
         <div key={p.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '6px 0', borderTop: '1px solid var(--color-border)', flexWrap: 'wrap' }}>
@@ -137,7 +138,14 @@ function Panelists({ panel, editable, canManage, busy, onAdd, onRemove, onChair,
             {p.externalReason && <span style={{ display: 'block', ...hintText }}><strong>From outside UCAA:</strong> {p.externalReason}</span>}
             {p.tookOverFrom && <span style={{ display: 'block', ...hintText }}>Took over from {p.tookOverFrom}</span>}
           </span>
-          {panel.status !== 'Setup' && (!p.isSecretary || p.scored > 0) && <span style={hintText}>{p.scored} scored</span>}
+          {panel.status !== 'Setup' && (!p.isSecretary || p.scored > 0) && (
+            <span style={hintText}>
+              {p.scored} scored
+              {panel.status === 'Scoring' && !p.isSecretary && (p.marksQuery
+                ? <span style={{ display: 'block', color: 'var(--color-danger)' }}>Says their marks are wrong: &quot;{p.marksQuery}&quot;</span>
+                : <span style={{ display: 'block' }}>{p.marksConfirmedAt ? `Confirmed their marks ${showDate(p.marksConfirmedAt)}` : 'Marks not confirmed yet'}</span>)}
+            </span>
+          )}
           {canManage && panel.status !== 'Closed' && !p.isChair && (panel.status === 'Setup' || !p.isSecretary) && <button type="button" style={chipStyle(false)} onClick={() => onChair(p)} disabled={busy}><Crown size={12} /> Make chair</button>}
           {canManage && panel.status === 'Setup' && !p.isChair && (
             <button type="button" style={chipStyle(false)} onClick={() => onSecretary(p, !p.isSecretary)} disabled={busy}><PenLine size={12} /> {p.isSecretary ? 'Not secretary' : 'Make secretary'}</button>
@@ -231,6 +239,8 @@ export function AssessmentEntry({ candidateName, assessment, mark, sheet, url, c
 }
 
 function ResultsTable({ panel, base, canRecord, onSaved, reportError }) {
+  // HR enters a panelist's oral marks from the signed sheets when the secretary can't (31 Dec 2026).
+  const [entryFor, setEntryFor] = useState(null);
   const rows = [...panel.rounds].sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999) || new Date(a.scheduledDate) - new Date(b.scheduledDate));
   const assessments = panel.assessments || [];
   const share = assessments.reduce((sum, a) => sum + a.weight, 0);
@@ -248,7 +258,8 @@ function ResultsTable({ panel, base, canRecord, onSaved, reportError }) {
             const pending = r.final ?? (r.oral != null ? finalScore(r.oral, r.assessmentMarks, assessments) : null);
             const entering = canRecord && panel.status === 'Scoring' && (r.roundStatus === 'Scheduled' || (panel.reopenedAt && r.roundStatus === 'Completed'));
             return (
-              <tr key={r.roundId}>
+              <React.Fragment key={r.roundId}>
+              <tr>
                 <td style={cell}>{r.rank ?? '-'}</td>
                 <td style={cell}>
                   <strong>{r.candidateName}</strong>
@@ -261,7 +272,14 @@ function ResultsTable({ panel, base, canRecord, onSaved, reportError }) {
                       {r.stoodDown.map((s) => <span key={s.name} style={{ display: 'block', ...hintText }}>{s.name}: stood down ({s.reason})</span>)}
                     </>
                   ) : (
-                    <span style={hintText}>{r.counted} of {panel.panelists.filter((p) => !p.isSecretary).length} submitted{r.submitted.length ? ` (${r.submitted.join(', ')})` : ''}</span>
+                    <span style={hintText}>{r.counted} of {panel.panelists.filter((p) => !p.isSecretary).length} entered{r.submitted.length ? ` (${r.submitted.join(', ')})` : ''}</span>
+                  )}
+                  {r.scoreSheetUrl && <span style={{ display: 'block' }}><DocumentLink url={r.scoreSheetUrl} name={r.scoreSheetName || 'Signed score sheets'}>signed sheets</DocumentLink></span>}
+                  {entering && r.entries && (
+                    <button type="button" style={{ ...chipStyle(false), marginTop: 4 }} onClick={() => setEntryFor(entryFor === r.roundId ? null : r.roundId)}
+                      aria-label={`Enter the panelists' marks for ${r.candidateName}`}>
+                      {entryFor === r.roundId ? 'Hide' : 'Enter marks'}
+                    </button>
                   )}
                 </td>
                 <td style={cell}>
@@ -285,6 +303,17 @@ function ResultsTable({ panel, base, canRecord, onSaved, reportError }) {
                     : pending != null ? (pending >= 70 ? 'Passing' : 'Below 70') : '-'}
                 </td>
               </tr>
+              {entering && entryFor === r.roundId && r.entries && (
+                <tr>
+                  <td colSpan={6 + assessments.length} style={{ ...cell, background: 'var(--color-bg-subtle, #f7f7f7)' }}>
+                    <PanelistMarksEntry candidateName={r.candidateName} criteria={panel.criteria} entries={r.entries}
+                      sheetName={r.scoreSheetName} sheetUrl={r.scoreSheetUrl}
+                      urlFor={(panelistId) => `${base}/rounds/${r.roundId}/panelists/${panelistId}/marks`}
+                      client={staffClient} onSaved={onSaved} reportError={reportError} />
+                  </td>
+                </tr>
+              )}
+              </React.Fragment>
             );
           })}
         </tbody>
@@ -438,6 +467,12 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged, onPanel 
         if (await confirm(`${err.response.data.error}. Close the panel anyway?`, { title: 'Marks not submitted', confirmLabel: 'Close panel', danger: true })) closePanel(true);
         return;
       }
+      // Panelists who haven't confirmed the marks entered for them (31 Dec 2026): HR may close anyway.
+      if (err.response?.data?.code === 'MARKS_NOT_CONFIRMED') {
+        setBusy(false);
+        if (await confirm(`${err.response.data.error} Close the panel anyway?`, { title: 'Marks not confirmed', confirmLabel: 'Close panel', danger: true })) closePanel(true);
+        return;
+      }
       setError(reportError(err, 'Could not close the panel'));
     } finally {
       setBusy(false);
@@ -459,6 +494,11 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged, onPanel 
     b.notScored.length && `Not scored yet: ${b.notScored.join(', ')} - or mark the interview as a no-show, or cancel it.`,
     b.tooFew.length && `Scored by fewer than two panelists: ${b.tooFew.join(', ')}.`,
     b.assessments?.length && `Assessment marks still to enter: ${b.assessments.join('; ')}.`
+  ].filter(Boolean) : [];
+  // Not a bar for HR, who may close over them - but said first.
+  const unconfirmed = b ? [
+    b.unconfirmed?.length && `Still to confirm the marks entered for them: ${b.unconfirmed.join(', ')}.`,
+    b.queried?.length && `Say something is wrong with their marks: ${b.queried.join('; ')}.`
   ].filter(Boolean) : [];
 
   return (
@@ -526,7 +566,7 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged, onPanel 
         <>
           <span style={sectionLabel}>Candidates</span>
           <p style={{ ...hintText, marginTop: 0 }}>
-            Panelists score any candidate on the list at any time - the booked time doesn&apos;t matter. Each panelist&apos;s marks show here once the whole panel has scored that candidate.
+            Panelists score on paper; the secretary enters each panelist&apos;s marks from the signed sheets (or you can, with &quot;Enter marks&quot;), at any time - the booked time doesn&apos;t matter - and each panelist confirms theirs on their link.
           </p>
           <ResultsTable panel={panel} base={base} canRecord={canRecord} onSaved={load} reportError={reportError} />
         </>
@@ -535,6 +575,7 @@ export default function InterviewPanel({ vacancy, staffRole, onChanged, onPanel 
       {panel.status === 'Scoring' && (
         <div style={{ marginTop: 16 }}>
           {blockers.length > 0 && <Alert type="info" message={<>Before the panel can close:<ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{blockers.map((t) => <li key={t}>{t}</li>)}</ul></>} />}
+          {blockers.length === 0 && unconfirmed.length > 0 && <Alert type="warning" message={<>Panelists&apos; marks:<ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{unconfirmed.map((t) => <li key={t}>{t}</li>)}</ul></>} />}
           {canEdit && <Button onClick={() => closePanel(false)} disabled={blockers.length > 0} loading={busy}>Close the panel and record the results</Button>}
         </div>
       )}

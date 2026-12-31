@@ -29,6 +29,8 @@ const ACTIONS = {
 
   // Offers and hires
   'POST /api/applications/:id/recommend-offer': 'Offer recommended',
+  'POST /api/applications/:id/offer-record': 'Offer recorded (made outside the system)',
+  'PATCH /api/applications/offers/:offerId/answer': 'Candidate\'s answer to an offer recorded',
   'PATCH /api/applications/offers/:offerId': 'Offer revised',
   'PATCH /api/applications/offers/:offerId/approve': 'Offer approved and issued',
   'PATCH /api/applications/offers/:offerId/return': 'Offer returned for revision',
@@ -168,6 +170,7 @@ const ACTIONS = {
   'POST /api/selection-stages/:stageId/invite': 'Candidates invited to a cut-off stage',
   'PUT /api/selection-stages/:stageId/results/:applicationId': 'Cut-off stage result recorded',
   'POST /api/selection-stages/:stageId/close': 'Cut-off stage closed',
+  'PUT /api/selection-stages/:stageId/report': 'Report attached to a cut-off stage',
   'POST /api/selection-stages/:stageId/exco-decision': 'EXCO decision on a cut-off stage recorded',
   'POST /api/stage-panel/:token/code': 'Cut-off stage assessor asked for a sign-in code',
   'POST /api/stage-panel/:token/verify': 'Cut-off stage assessor entered a sign-in code',
@@ -186,6 +189,10 @@ const ACTIONS = {
   'POST /api/interview-panels/vacancies/:vacancyId/panelists/:panelistId/link': 'Interview panelist link re-sent',
   'POST /api/interview-panels/vacancies/:vacancyId/open': 'Interview panel scoring opened',
   'PUT /api/interview-panels/vacancies/:vacancyId/rounds/:roundId/assessments/:assessmentId': 'Interview assessment mark recorded',
+  'PUT /api/interview-panels/vacancies/:vacancyId/rounds/:roundId/panelists/:panelistId/marks': 'Panelist\'s interview marks entered by HR',
+  'PUT /api/interview-panel/:token/candidates/:roundId/panelists/:panelistId/marks': 'Panelist\'s interview marks entered by the secretary',
+  'POST /api/interview-panel/:token/marks/confirm': 'Panelist confirmed the interview marks entered for them',
+  'POST /api/interview-panel/:token/marks/query': 'Panelist said the interview marks entered for them are wrong',
   'PUT /api/interview-panel/:token/candidates/:roundId/assessments/:assessmentId': 'Interview assessment mark recorded by the panel secretary',
   'POST /api/interview-panels/vacancies/:vacancyId/close': 'Interview panel closed',
   'POST /api/interview-panels/vacancies/:vacancyId/exco-approval': 'EXCO approval of the interview report attached',

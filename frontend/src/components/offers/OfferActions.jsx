@@ -5,6 +5,8 @@ import Button from '../Button';
 import Modal from '../Modal';
 import TextArea from '../TextArea';
 import OfferComposer from './OfferComposer';
+import { AnswerRecorder } from './OfferRecorder';
+import DocumentLink from '../DocumentLink';
 import { errorMessage } from '../../utils/interviews';
 import { OPEN_OFFER_STATUSES } from './offerFormat';
 import { printFromApi } from '../../utils/printDocument';
@@ -45,8 +47,12 @@ export default function OfferActions({ offer, applicationId, staffRole, onChange
   const canWithdraw = (rank >= ROLE_RANK.Principal_HR_Officer && OPEN_OFFER_STATUSES.includes(offer.status))
     || (rank >= ROLE_RANK.Manager && accepted && hire === null);
   const reasonNeeded = accepted ? 10 : 0;
-  const hasLetters = offer.salaryAmount != null && offer.status !== 'Withdrawn';
-  if (!canRevise && !canDecide && !canWithdraw && !hasLetters && offer.status !== 'Accepted') return null;
+  // Made outside the system (31 Dec 2026): the letter as sent, and the
+  // candidate's answer for HR to record.
+  const outside = Boolean(offer.recordedOutside);
+  const canRecordAnswer = outside && offer.status === 'Approved' && rank >= ROLE_RANK.Principal_HR_Officer;
+  const hasLetters = (offer.salaryAmount != null || outside) && offer.status !== 'Withdrawn';
+  if (!canRevise && !canDecide && !canWithdraw && !hasLetters && !canRecordAnswer && offer.status !== 'Accepted') return null;
 
   const act = async (key, fn, done) => {
     setBusy(key); setError(''); setNotice('');
@@ -73,7 +79,20 @@ export default function OfferActions({ offer, applicationId, staffRole, onChange
   return (
     <div>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-        {offer.salaryAmount != null && offer.status !== 'Withdrawn' && (
+        {outside && offer.letterUrl && (
+          <DocumentLink url={offer.letterUrl} name={offer.letterName || 'Offer letter'} style={{ fontSize: 12 }}>Offer letter as sent</DocumentLink>
+        )}
+        {outside && offer.acceptanceUrl && (
+          <DocumentLink url={offer.acceptanceUrl} name={offer.acceptanceName || 'Reply'} style={{ fontSize: 12 }}>
+            {offer.status === 'Declined' ? 'Their reply' : 'Signed acceptance'}
+          </DocumentLink>
+        )}
+        {canRecordAnswer && (
+          <Button style={small} disabled={!!busy} onClick={() => setModal('answer')}>
+            <CheckCircle2 size={13} /> Record answer
+          </Button>
+        )}
+        {!outside && offer.salaryAmount != null && offer.status !== 'Withdrawn' && (
           <Button variant="ghost" style={small} onClick={() => print('offer-letter')} title="Print or save the offer letter as PDF">
             <Printer size={13} /> Offer letter
           </Button>
@@ -116,6 +135,11 @@ export default function OfferActions({ offer, applicationId, staffRole, onChange
       {error && !modal && <div style={{ color: 'var(--color-danger)', fontSize: 12, marginTop: 4 }}>{error}</div>}
       {notice && <div style={{ color: 'var(--color-success)', fontSize: 12, marginTop: 4 }}>{notice}</div>}
 
+      {modal === 'answer' && (
+        <AnswerRecorder offer={offer} onClose={() => setModal(null)}
+          onSaved={(res) => { setNotice(res.status === 'Accepted' ? 'Acceptance recorded. Mark them hired once the appointing instrument is signed.'
+            : res.promotedApplicationId ? `Decline recorded. The next reserve (application #${res.promotedApplicationId}) is now Primary.` : 'Decline recorded.'); onChanged?.(); }} />
+      )}
       {modal === 'revise' && (
         <OfferComposer applicationId={applicationId} onClose={() => setModal(null)} onSaved={onChanged} />
       )}
@@ -149,6 +173,8 @@ export default function OfferActions({ offer, applicationId, staffRole, onChange
           <p style={{ fontSize: 13, color: 'var(--color-text-muted)', marginTop: 0 }}>
             {accepted
               ? 'The candidate accepted this offer. Withdraw it only if they will not be taking up the post; they will be told, with your reason. '
+              : offer.status === 'Approved' && outside
+                ? 'This offer was made outside the system - tell the candidate yourself that it is withdrawn. '
               : offer.status === 'Approved'
                 ? 'The candidate has already been sent this offer and will be told it is withdrawn, with your reason. '
                 : 'The candidate was never told about this offer. '}

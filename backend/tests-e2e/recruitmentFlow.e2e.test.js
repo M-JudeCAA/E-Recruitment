@@ -5,6 +5,15 @@ const {
   attachExcoApproval,
   addAdvertEvidence, bookedBeforePanelRule
 } = require('./helpers');
+const offerService = require('../src/services/offerService');
+
+// Since 31 Dec 2026 offers are made outside the system and recorded; the
+// recommend/check/approve path below still finishes offers recommended before
+// then, so those offers are made here as the old recommend-offer route made them.
+const recommendedBefore = (applicationId, recommender) => offerService.recommend(applicationId, OFFER_TERMS, recommender.id);
+const recordOffer = (applicationId) => request(app).post(`/api/applications/${applicationId}/offer-record`).set('Authorization', `Bearer ${tokens.phro}`)
+  .field('offeredOn', new Date().toISOString().slice(0, 10))
+  .attach('letter', Buffer.from('%PDF-1.4 offer letter'), { filename: 'offer-letter.pdf', contentType: 'application/pdf' });
 
 // The whole recruitment lifecycle through the real API and a real database:
 // vacancy creation and approval, applications, screening, the interview
@@ -119,7 +128,9 @@ test('carries a vacancy from creation to an accepted hire', async () => {
     [a.applicationId, null, 'Primary'], [b.applicationId, null, null]
   ]);
 
-  expectStatus(await api(tokens.phro).post(`/api/applications/${a.applicationId}/recommend-offer`, OFFER_TERMS), 201);
+  // Recommending is refused now; an offer recommended before finishes as it did.
+  expect(expectStatus(await api(tokens.phro).post(`/api/applications/${a.applicationId}/recommend-offer`, OFFER_TERMS), 409).body.code).toBe('OFFERS_RECORDED_OUTSIDE');
+  await recommendedBefore(a.applicationId, staff.phro);
   const offer = await prisma.offer.findUnique({ where: { applicationId: a.applicationId } });
   // Recommended is HR's business - the candidate still sees Interviewed and no offer.
   const before = expectStatus(await api(a.token).get('/api/candidates/me/applications'), 200).body;
@@ -188,7 +199,7 @@ test('nobody checks an offer they recommended, or approves one they checked', as
   await shortlistAndInterview(vacancy.id, [a.applicationId]);
 
   // A Manager meets both the recommend tier and the approve tier.
-  expectStatus(await api(tokens.manager).post(`/api/applications/${a.applicationId}/recommend-offer`, OFFER_TERMS), 201);
+  await recommendedBefore(a.applicationId, staff.manager);
   const offer = await prisma.offer.findUnique({ where: { applicationId: a.applicationId } });
 
   const selfCheck = await api(tokens.manager).patch(`/api/applications/offers/${offer.id}/check`);
@@ -212,7 +223,7 @@ test('declining an offer promotes the reserve and tells every Principal HR Offic
   const a = await applyAs(alice, vacancy.id);
   const b = await applyAs(bob, vacancy.id);
   await shortlistAndInterview(vacancy.id, [a.applicationId, b.applicationId]);
-  expectStatus(await api(tokens.phro).post(`/api/applications/${a.applicationId}/recommend-offer`, OFFER_TERMS), 201);
+  await recommendedBefore(a.applicationId, staff.phro);
   const offer = await prisma.offer.findUnique({ where: { applicationId: a.applicationId } });
   expectStatus(await api(tokens.manager).patch(`/api/applications/offers/${offer.id}/check`), 200);
   expectStatus(await api(tokens.director).patch(`/api/applications/offers/${offer.id}/approve`), 200);
@@ -226,8 +237,8 @@ test('declining an offer promotes the reserve and tells every Principal HR Offic
   expect(res.body).toEqual({ message: 'Offer declined' });
 
   expect((await prisma.application.findUnique({ where: { id: b.applicationId } })).meritListStatus).toBe('Primary');
-  // The promoted reserve can now be recommended.
-  expectStatus(await api(tokens.phro).post(`/api/applications/${b.applicationId}/recommend-offer`, OFFER_TERMS), 201);
+  // The promoted reserve's offer can now be recorded.
+  expectStatus(await recordOffer(b.applicationId), 201);
   const notices = await prisma.notification.findMany({ where: { taskType: 'OfferDeclined', channel: 'InApp' } });
   expect(notices.map((n) => n.recipientId).sort()).toEqual([staff.phro.id, staff.phro2.id].sort());
   expect(notices[0].message).toMatch(new RegExp(`application #${b.applicationId}\\) has been moved to Primary`));
@@ -243,7 +254,7 @@ test('offers wait for an approved merit list, which its proposer cannot approve'
   await shortlistAndInterview(vacancy.id, [a.applicationId, b.applicationId], undefined, { merit: false });
 
   // Interviewed, but no merit list yet.
-  const early = await api(tokens.phro).post(`/api/applications/${a.applicationId}/recommend-offer`, OFFER_TERMS);
+  const early = await recordOffer(a.applicationId);
   expect(early.status).toBe(422);
   expect(early.body.error).toMatch(/merit list/);
 
@@ -263,8 +274,8 @@ test('offers wait for an approved merit list, which its proposer cannot approve'
   expectStatus(await api(tokens.phro2).post(`/api/applications/vacancies/${vacancy.id}/merit-list/approve`), 200);
 
   // Bob was ranked first, so Bob is Primary and Alice is on reserve.
-  expect((await api(tokens.phro).post(`/api/applications/${a.applicationId}/recommend-offer`, OFFER_TERMS)).status).toBe(422);
-  expectStatus(await api(tokens.phro).post(`/api/applications/${b.applicationId}/recommend-offer`, OFFER_TERMS), 201);
+  expect((await recordOffer(a.applicationId)).status).toBe(422);
+  expectStatus(await recordOffer(b.applicationId), 201);
 });
 
 test('hides vacancies from the wrong audience but keeps them open to their own applicants', async () => {

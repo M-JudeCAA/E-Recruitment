@@ -66,7 +66,6 @@ export default function CareerApply() {
   const [desirable, setDesirable] = useState({});
   const [disqualifying, setDisqualifying] = useState({});
   const [referees, setReferees] = useState([{ ...emptyReferee }, { ...emptyReferee }, { ...emptyReferee }]);
-  const [coverLetter, setCoverLetter] = useState(null);
   const [documents, setDocuments] = useState([]);
   const [employmentOk, setEmploymentOk] = useState(false);
   const [step, setStep] = useState(0);
@@ -123,7 +122,6 @@ export default function CareerApply() {
   const saveDraft = async () => {
     const form = new FormData();
     form.append('vacancyId', vacancyId);
-    if (coverLetter) form.append('coverLetter', coverLetter);
     Object.entries(questions).forEach(([k, v]) => form.append(k, v));
     form.append('desirableResponses', JSON.stringify(toList(desirable)));
     form.append('disqualifyingResponses', JSON.stringify(toList(disqualifying)));
@@ -248,13 +246,13 @@ export default function CareerApply() {
                 setReferee={(i, k) => (e) => setReferees(referees.map((r, idx) => (idx === i ? { ...r, [k]: e.target.value } : r)))} />
             )}
             {stepKey === 'documents' && (
-              <DocumentsStep coverLetter={coverLetter} setCoverLetter={setCoverLetter} applicationId={application?.id}
+              <DocumentsStep applicationId={application?.id}
                 documents={documents} onDocumentsChange={setDocuments} evidence={evidence} />
             )}
             {stepKey === 'submit' && (
               <>
                 {!decided && (
-                  <ReviewStep profile={me} coverLetter={coverLetter} documents={documents} referees={referees} vacancy={vacancy} evidence={evidence}
+                  <ReviewStep profile={me} documents={documents} referees={referees} vacancy={vacancy} evidence={evidence}
                     profileDetails={me} questions={questions} internalProfile={me.internalProfile || {}} candidateType={me.candidateType}
                     goTo={(i) => setStep(i)} stepIndexes={{ profile: STEP_INDEX.check, documents: STEP_INDEX.documents, referees: STEP_INDEX.referees, questions: STEP_INDEX.questions, ...(SITE.internal ? { internal: STEP_INDEX.employment } : {}) }}
                     desirableRequirements={vacancy.desirableRequirements} desirableAnswers={desirable}

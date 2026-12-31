@@ -17,23 +17,17 @@ import ViewSwitcher from '../components/ViewSwitcher';
 import DataTable from '../components/DataTable';
 import BoardView from '../components/BoardView';
 import LoadMoreControl from '../components/LoadMoreControl';
+import { delegateRoles } from '../utils/delegation';
 import { showDate } from '../utils/dates';
 
 const PAGE_SIZE = 10;
 
 // Matches backend/src/middleware/auth.js's 5-tier ROLE_RANK.
 const ROLE_RANK = { HR_Officer: 1, Senior_HR_Officer: 2, Principal_HR_Officer: 3, Manager: 4, Director: 5 };
-const ROLE_BY_RANK = Object.fromEntries(Object.entries(ROLE_RANK).map(([role, rank]) => [rank, role]));
 
 const emptyDelegationForm = { delegateId: '', startDate: '', endDate: '', reason: '' };
 
-// The role exactly one tier below the given one, or null (matches
-// delegationController.js's tierBelow - an HR Officer has nobody below
-// them, which is why the Delegations section is gated to Senior HR
-// Officer+ same as before).
-function tierBelow(role) {
-  return ROLE_BY_RANK[(ROLE_RANK[role] || 0) - 1] || null;
-}
+const roleWords = (r) => r.replace(/_/g, ' ');
 
 function fmt(dateStr) {
   return showDate(dateStr);
@@ -56,7 +50,7 @@ function delegationPhase(d) {
 // further role gate is needed within the section itself.
 function DelegationsSection({ view }) {
   const { staff } = useAuth();
-  const delegateRole = tierBelow(staff?.role);
+  const delegateRolesAllowed = delegateRoles(staff?.role);
   // Principal HR Officer+ gets the full cross-team history from the
   // API; everyone else only ever receives their own delegations - the
   // heading just reflects what the backend already scoped.
@@ -99,7 +93,8 @@ function DelegationsSection({ view }) {
     }
   };
 
-  const eligibleDelegates = staffList.filter((s) => s.role === delegateRole);
+  const eligibleDelegates = staffList.filter((s) => delegateRolesAllowed.includes(s.role))
+    .sort((a, b) => (ROLE_RANK[b.role] - ROLE_RANK[a.role]) || a.name.localeCompare(b.name));
 
   return (
     <section>
@@ -115,13 +110,13 @@ function DelegationsSection({ view }) {
         <h4 style={{ marginTop: 0 }}>Delegate your authority</h4>
         <p style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>
           While active, the person you choose can act with your permissions in addition to their own - you
-          do not lose access yourself. You can only delegate to a {delegateRole ? delegateRole.replace(/_/g, ' ') : '(no eligible tier)'}.
+          do not lose access yourself. You can delegate to {delegateRolesAllowed.length ? `a ${delegateRolesAllowed.map(roleWords).join(' or ')}` : '(no eligible tier)'}.
         </p>
         <form onSubmit={submit}>
           <Select label="Delegate to" value={form.delegateId}
             onChange={(e) => setForm({ ...form, delegateId: e.target.value })} required>
             <option value="">Select a staff member</option>
-            {eligibleDelegates.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            {eligibleDelegates.map((s) => <option key={s.id} value={s.id}>{s.name} - {roleWords(s.role)}</option>)}
           </Select>
           <TextField label="Start date" type="date" value={form.startDate}
             onChange={(e) => setForm({ ...form, startDate: e.target.value })} required />

@@ -114,7 +114,7 @@ describe('computeProgress', () => {
     }, NOW);
     expect(draft.next).toMatchObject({ kind: 'draftOffer', role: 'Principal_HR_Officer' });
     expect(draft.next.text).toMatch(/Kenneth Ssali/);
-    expect(draft.waitingOn).toBe('Principal HR Officer · draft offer');
+    expect(draft.waitingOn).toBe('Principal HR Officer · record offer');
   });
 
   test('a filled vacancy asks for the accepted candidates to be marked hired', () => {

@@ -79,6 +79,11 @@ router.patch('/offers/:offerId/approve', authenticate, requireStaffRole('Directo
 router.patch('/offers/:offerId/return', authenticate, requireStaffRole('Manager'), guardVacancy(vacancyFrom.offer('offerId')), offerController.returnForRevision);
 router.patch('/offers/:offerId/accept', authenticate, requireCandidate, offerController.accept);
 router.patch('/offers/:offerId/decline', authenticate, requireCandidate, offerController.decline);
+// Offers made outside the system (31 Dec 2026): HR records the offer, with
+// the letter as sent, and the candidate's answer once in.
+const offerFiles = uploadSupportingDocument.fields([{ name: 'letter', maxCount: 1 }, { name: 'acceptance', maxCount: 1 }]);
+router.post('/:id/offer-record', authenticate, requireStaffRole('Principal_HR_Officer'), guardVacancy(vacancyFrom.application('id')), offerFiles, offerController.recordOffer);
+router.patch('/offers/:offerId/answer', authenticate, requireStaffRole('Principal_HR_Officer'), guardVacancy(vacancyFrom.offer('offerId')), offerFiles, offerController.recordAnswer);
 router.patch('/offers/:offerId/withdraw', authenticate, requireStaffRole('Principal_HR_Officer'), guardVacancy(vacancyFrom.offer('offerId')), offerController.withdraw);
 // Mark as Hired (FR-ATS-067): one onboarding case per accepted offer.
 const hireController = require('../controllers/hireController');

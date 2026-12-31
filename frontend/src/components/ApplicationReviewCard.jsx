@@ -14,7 +14,7 @@ import ReasonDialog from './ReasonDialog';
 import { safeJsonParse } from '../utils/safeJsonParse';
 import InterviewScheduler from './interviews/InterviewScheduler';
 import InterviewRoundPanel from './interviews/InterviewRoundPanel';
-import OfferComposer from './offers/OfferComposer';
+import OfferRecorder from './offers/OfferRecorder';
 import OfferSummary from './offers/OfferSummary';
 import OfferActions from './offers/OfferActions';
 import { ROUND_LABELS } from './interviews/formStyles';
@@ -77,7 +77,7 @@ export default function ApplicationReviewCard({
   // Only one modal is ever open for this card at a time, so a single
   // discriminated slot is enough instead of five separate booleans.
   const [activeModal, setActiveModal] = useState(null); // 'verify' | 'reject' | null
-  // Drafting an offer (OfferComposer) is its own modal, like scheduling.
+  // Recording an offer made outside (OfferRecorder) is its own modal, like scheduling.
   const [composingOffer, setComposingOffer] = useState(false);
   // The scheduler and the round workspace are their own modals (shared with
   // the Interview Hub), so they sit outside activeModal.
@@ -424,7 +424,7 @@ export default function ApplicationReviewCard({
             candidates can be recommended (see MeritListBoard). */}
         {app.status === 'Interviewed' && !app.offer && app.meritStatus === 'Approved' && app.meritListStatus === 'Primary'
           && rank >= ROLE_RANK.Principal_HR_Officer && (
-          <Button style={{ marginLeft: 8 }} onClick={() => setComposingOffer(true)}>Draft offer</Button>
+          <Button style={{ marginLeft: 8 }} onClick={() => setComposingOffer(true)}>Record offer</Button>
         )}
         {app.status === 'Interviewed' && !app.offer && !(app.meritStatus === 'Approved' && app.meritListStatus === 'Primary') && (
           <span style={{ marginLeft: 8, fontSize: 13, color: 'var(--color-text-muted)' }}>
@@ -479,7 +479,7 @@ export default function ApplicationReviewCard({
       )}
 
       {composingOffer && (
-        <OfferComposer applicationId={app.id} onClose={() => setComposingOffer(false)} onSaved={onUpdated} />
+        <OfferRecorder applicationId={app.id} candidateName={app.candidate?.fullName} onClose={() => setComposingOffer(false)} onSaved={onUpdated} />
       )}
 
       {activeModal === 'verify' && (

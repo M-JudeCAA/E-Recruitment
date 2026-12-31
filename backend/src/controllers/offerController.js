@@ -18,6 +18,8 @@ const { toPublicVacancy } = require('../utils/publicVacancy');
 const { sendError } = require('../utils/errorResponse');
 const { hasRankOrDelegation } = require('../middleware/auth');
 const { formatWhen, formatDay, escapeHtml } = require('../utils/interviewFormat');
+const { fileUrl } = require('../middleware/upload');
+const { removeUploads } = require('../utils/uploadFiles');
 
 // Offer management - see offerService.js for the lifecycle. Everything
 // here is downstream of an approved merit list (meritListController).
@@ -73,28 +75,17 @@ async function draft(req, res) {
   }
 }
 
-// POST /api/applications/:id/recommend-offer - Principal HR Officer+, only
-// for a Primary candidate on the approved merit list, with the offer terms.
+// POST /api/applications/:id/recommend-offer - no longer: since 31 Dec 2026
+// offers are made outside the system and recorded (recordOffer). Offers
+// recommended before can still be revised, checked, approved and answered
+// here.
 async function recommend(req, res) {
   const applicationId = parseId(req.params.id);
   if (!applicationId) return res.status(400).json({ error: 'Invalid application id' });
-  let offer;
-  try {
-    offer = await offerService.recommend(applicationId, req.body, req.user.id);
-  } catch (err) {
-    return sendError(res, err);
-  }
-  await audit.record({
-    entityType: 'Offer', entityId: offer.id, action: 'Offer recommended', actor: audit.actorFrom(req),
-    details: { applicationId, terms: offerService.termsOf(offer) }
+  return res.status(409).json({
+    error: 'Offers are now made outside the system. Record the offer once it is made, and the candidate\'s answer once you have it.',
+    code: 'OFFERS_RECORDED_OUTSIDE'
   });
-  await audit.record({
-    entityType: 'Application', entityId: applicationId, action: 'Offer recommended', actor: audit.actorFrom(req),
-    details: { offerId: offer.id }
-  });
-  await askForApproval(offer.id, req, 'recommended');
-  broadcastDashboardEvent('OfferPendingApproval', { offerId: offer.id });
-  res.status(201).json(offer);
 }
 
 // PATCH /api/applications/offers/:offerId - revise the terms of an offer
@@ -272,6 +263,10 @@ async function loadOwnIssuedOffer(req, res, verb) {
   const existing = await offerModel.findById(offerId);
   if (!existing) { res.status(404).json({ error: 'Offer not found' }); return null; }
   if (existing.application.candidateId !== req.user.id) { res.status(403).json({ error: 'This is not your offer' }); return null; }
+  if (existing.recordedOutside) {
+    res.status(409).json({ error: 'This offer was made to you outside the system - please answer it as the offer letter says.', code: 'OFFER_OUTSIDE_SYSTEM' });
+    return null;
+  }
   if (existing.status !== 'Approved') {
     res.status(422).json({ error: `An offer at status "${existing.status}" cannot be ${verb}` });
     return null;
@@ -320,7 +315,20 @@ async function accept(req, res) {
     entityType: 'Offer', entityId: offerId, action: 'Offer accepted by the candidate', actor: audit.actorFrom(req),
     before: existing, after: offer, fields: ['status']
   });
+  await afterAccepted(existing, offer);
+  // The candidate is the caller - candidate-safe shapes only.
+  res.json({
+    ...offerService.toCandidateOffer(offer),
+    application: { id: offer.application.id, vacancy: toPublicVacancy(offer.application.vacancy) }
+  });
+}
 
+// What follows an acceptance, however it came in (the candidate, or HR
+// recording one made outside): the hire snapshot, other open offers flagged
+// when the vacancy is now filled, the pool and held regrets thanked, HR and
+// the hiring manager told.
+async function afterAccepted(existing, offer) {
+  const offerId = offer.id;
   await safely(`hire snapshot for offer ${offerId}`, () => workflow.captureSnapshot({
     entityType: 'HireSnapshot', entityId: offer.id, candidateId: offer.application.candidateId, performedById: offer.approvedById
   }));
@@ -370,11 +378,6 @@ async function accept(req, res) {
     });
   });
   broadcastDashboardEvent('OfferAccepted', { offerId });
-  // The candidate is the caller - candidate-safe shapes only.
-  res.json({
-    ...offerService.toCandidateOffer(offer),
-    application: { id: offer.application.id, vacancy: toPublicVacancy(offer.application.vacancy) }
-  });
 }
 
 async function decline(req, res) {
@@ -391,12 +394,117 @@ async function decline(req, res) {
     before: existing, after: { status: 'Declined' }, fields: ['status'], comment: reason,
     details: { promotedApplicationId: result.promoted?.id || null }
   });
-  await offerService.notifyPositionReleased('OfferDeclined', existing.id, existing.application.vacancy, existing.applicationId,
-    `was declined${reason ? ` (reason given: ${escapeHtml(reason)})` : ''}`, result.promoted);
-  await notifyHiringManagerOfRelease(existing, 'declined', result.promoted);
-  broadcastDashboardEvent('OfferDeclined', { offerId: existing.id });
+  await afterDeclined(existing, reason, result.promoted);
   // result.promoted is another applicant's row - never returned to this candidate.
   res.json({ message: 'Offer declined' });
+}
+
+async function afterDeclined(existing, reason, promoted) {
+  await offerService.notifyPositionReleased('OfferDeclined', existing.id, existing.application.vacancy, existing.applicationId,
+    `was declined${reason ? ` (reason given: ${escapeHtml(reason)})` : ''}`, promoted);
+  await notifyHiringManagerOfRelease(existing, 'declined', promoted);
+  broadcastDashboardEvent('OfferDeclined', { offerId: existing.id });
+}
+
+// ---------------------------------------------------------------------------
+// Offers made outside the system (31 Dec 2026, the director's remarks).
+// ---------------------------------------------------------------------------
+const uploaded = (req, field) => req.files?.[field]?.[0] || null;
+const asDoc = (file) => (file ? { url: fileUrl(file), name: String(file.originalname || 'document').slice(0, 190) } : null);
+const discardAll = (req) => removeUploads(['letter', 'acceptance'].map((f) => fileUrl(uploaded(req, f))).filter(Boolean));
+
+// The candidate's answer to an offer made outside, as HR records it: through
+// the same steps as the candidate answering in the system. Returns
+// { status, body } for the response.
+async function recordAnswerOn(existing, answer, acceptance, req) {
+  const offerId = existing.id;
+  if (answer.outcome === 'Accepted') {
+    const result = await workflow.acceptOfferTransactionally(offerId, existing.application.vacancyId);
+    if (result.conflict) return { status: 409, body: { error: 'This offer was already updated - please refresh and try again' } };
+    if (result.full) {
+      return { status: 409, body: { error: 'Every position on this vacancy is already filled, so the acceptance can\'t be recorded. Withdraw the offer, or raise the number of positions.', code: 'VACANCY_FULL' } };
+    }
+    await prisma.offer.update({ where: { id: offerId }, data: { decidedAt: answer.answeredOn, ...(acceptance ? { acceptanceUrl: acceptance.url, acceptanceName: acceptance.name } : {}) } });
+    const offer = { ...result.offer, decidedAt: answer.answeredOn };
+    await audit.record({
+      entityType: 'Offer', entityId: offerId, action: 'Candidate\'s acceptance recorded (offer made outside the system)', actor: audit.actorFrom(req),
+      before: existing, after: offer, fields: ['status', 'decidedAt']
+    });
+    await afterAccepted(existing, offer);
+    return { status: 200 };
+  }
+  const result = await workflow.handleOfferDeclined(offerId, answer.declineReason);
+  if (result.conflict) return { status: 409, body: { error: 'This offer was already updated - please refresh and try again' } };
+  await prisma.offer.update({ where: { id: offerId }, data: { decidedAt: answer.answeredOn, ...(acceptance ? { acceptanceUrl: acceptance.url, acceptanceName: acceptance.name } : {}) } });
+  await audit.record({
+    entityType: 'Offer', entityId: offerId, action: 'Candidate\'s decline recorded (offer made outside the system)', actor: audit.actorFrom(req),
+    before: existing, after: { status: 'Declined', decidedAt: answer.answeredOn }, fields: ['status', 'decidedAt'], comment: answer.declineReason,
+    details: { promotedApplicationId: result.promoted?.id || null }
+  });
+  await afterDeclined(existing, answer.declineReason, result.promoted);
+  return { status: 200, promotedApplicationId: result.promoted?.id || null };
+}
+
+// POST /api/applications/:id/offer-record (multipart: letter, acceptance?;
+// offeredOn, startDate?, outcome Waiting | Accepted | Declined, answeredOn,
+// declineReason) - Principal HR Officer+ records an offer made outside the
+// system, for a Primary candidate on the approved merit list, and the
+// candidate's answer if it is in.
+async function recordOffer(req, res) {
+  const applicationId = parseId(req.params.id);
+  if (!applicationId) { await discardAll(req); return res.status(400).json({ error: 'Invalid application id' }); }
+  const outcome = req.body?.outcome || 'Waiting';
+  let answer = null;
+  let offer;
+  try {
+    if (outcome !== 'Waiting') answer = offerService.parseAnswer(req.body, { approvedDate: offerService.parsePastDay(req.body?.offeredOn, 'The day the offer was made') });
+    offer = await offerService.recordOutside(applicationId, req.body || {}, asDoc(uploaded(req, 'letter')), req.user.id);
+  } catch (err) {
+    await discardAll(req);
+    return sendError(res, err);
+  }
+  await audit.record({
+    entityType: 'Offer', entityId: offer.id, action: 'Offer recorded (made outside the system)', actor: audit.actorFrom(req),
+    details: { applicationId, offeredOn: offer.approvedDate, letter: offer.letterName }
+  });
+  await audit.record({
+    entityType: 'Application', entityId: applicationId, action: 'Offer recorded (made outside the system)', actor: audit.actorFrom(req),
+    details: { offerId: offer.id }
+  });
+  const existing = await offerModel.findById(offer.id);
+  const name = await candidateName(existing.application.candidateId).catch(() => null);
+  await safely(`hiring manager update for offer ${offer.id}`, () => hiringManagers.notify(existing.application.vacancy, 'offerMade', { candidateName: name }));
+  broadcastDashboardEvent('OfferApproved', { offerId: offer.id });
+  if (answer) {
+    const done = await recordAnswerOn(existing, answer, asDoc(uploaded(req, 'acceptance')), req);
+    if (done.status !== 200) return res.status(done.status).json({ ...done.body, offerRecorded: true, offerId: offer.id });
+  } else if (uploaded(req, 'acceptance')) {
+    await removeUploads(fileUrl(uploaded(req, 'acceptance')));
+  }
+  res.status(201).json(await offerModel.findById(offer.id));
+}
+
+// PATCH /api/applications/offers/:offerId/answer (multipart: acceptance?;
+// outcome, answeredOn, declineReason) - the candidate's answer to an offer
+// made outside the system, once HR has it.
+async function recordAnswer(req, res) {
+  const acceptance = asDoc(uploaded(req, 'acceptance'));
+  const offerId = parseId(req.params.offerId);
+  const existing = offerId ? await offerModel.findById(offerId) : null;
+  const refuse = async (status, body) => { if (acceptance) await removeUploads(acceptance.url); return res.status(status).json(body); };
+  if (!existing) return refuse(404, { error: 'Offer not found' });
+  if (!existing.recordedOutside) return refuse(409, { error: 'The candidate answers this offer in the system', code: 'OFFER_IN_SYSTEM' });
+  if (existing.status !== 'Approved') return refuse(422, { error: `An offer at status "${existing.status}" has already been answered or closed` });
+  let answer;
+  try {
+    answer = offerService.parseAnswer(req.body, existing);
+  } catch (err) {
+    if (acceptance) await removeUploads(acceptance.url);
+    return sendError(res, err);
+  }
+  const done = await recordAnswerOn(existing, answer, acceptance, req);
+  if (done.status !== 200) return refuse(done.status, done.body);
+  res.json({ ...(await offerModel.findById(offerId)), promotedApplicationId: done.promotedApplicationId || null });
 }
 
 // PATCH /api/applications/offers/:offerId/withdraw - Principal HR Officer+
@@ -446,7 +554,10 @@ async function withdraw(req, res) {
   await slaModel.resolveEscalations('OfferApproval', offerId);
 
   // The candidate knows about an issued or accepted offer, so is told.
-  if (existing.status === 'Approved' || accepted) {
+  // One made outside the system is withdrawn outside too - HR tells them.
+  if ((existing.status === 'Approved' || accepted) && existing.recordedOutside) {
+    await notifyHiringManagerOfRelease(existing, accepted ? 'withdrawn after it was accepted' : 'withdrawn', result.promoted);
+  } else if (existing.status === 'Approved' || accepted) {
     await safely(`OfferWithdrawn notice for offer ${offerId}`, () => notifyCandidate(existing.application.candidateId, 'OfferWithdrawn',
       `Your offer for "${existing.application.vacancy.title}" has been withdrawn.`
       + (reason ? ` Reason given: ${escapeHtml(reason)}` : '')
@@ -458,5 +569,6 @@ async function withdraw(req, res) {
 }
 
 module.exports = {
-  draft, recommend, revise, list, listPendingApproval, check, approve, returnForRevision, accept, decline, withdraw
+  draft, recommend, revise, list, listPendingApproval, check, approve, returnForRevision, accept, decline, withdraw,
+  recordOffer, recordAnswer
 };

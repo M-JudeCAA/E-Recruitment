@@ -1172,9 +1172,9 @@ model Application {
 
 enum ApplicationDocumentCategory {
   Academic // certificates, transcripts, result slips
-  Other // professional certificates, licences, testimonials, anything else relevant
+  Other // professional certificates, licences, testimonials - no longer taken (31 Dec 2026), kept on older applications
   Evidence // proof of a claim screening relies on (utils/screeningEvidence.js) - see evidenceKey
-  CV // the candidate's own CV - optional, at most one per application
+  CV // the candidate's own CV - no longer taken (31 Dec 2026), kept on older applications
 }
 
 // One uploaded file attached to an application (see Application.documents).
@@ -1193,6 +1193,9 @@ model ApplicationDocument {
   evidenceKey   String?                     @db.VarChar(80)
   fileUrl       String
   originalName  String
+  // Bytes, for the application's upload limit (null on files from before -
+  // measured on disk, applicationDraftController.uploadedBytes).
+  sizeBytes     Int?
   uploadedAt    DateTime                    @default(now())
 
   @@index([applicationId])
@@ -1616,6 +1619,12 @@ model InterviewPanelist {
   replacedAt     DateTime?
   replacedById   Int?
   replacesId     Int?
+  // The panelist's final look at the marks entered for them (31 Dec 2026):
+  // confirmed (cleared whenever one of their marks is entered or changed), or
+  // queried with what is wrong, for the secretary to put right.
+  marksConfirmedAt DateTime?
+  marksQuery       String?        @db.Text
+  marksQueriedAt   DateTime?
   createdAt      DateTime         @default(now())
   scores         InterviewScore[]
 
@@ -1640,6 +1649,11 @@ model InterviewScore {
   conflictAt       DateTime?
   conflictReason   String?                @db.Text
   submittedAt      DateTime?
+  // Entered from the panelist's paper sheet by the secretary (or the chair,
+  // or HR) - since 31 Dec 2026 panelists don't score on their links. Null on
+  // marks a panelist gave on their link before.
+  enteredBy        String?                @db.VarChar(191)
+  enteredAt        DateTime?
   createdAt        DateTime               @default(now())
   updatedAt        DateTime               @updatedAt
   changes          InterviewScoreChange[]
@@ -1728,6 +1742,16 @@ model Offer {
   withdrawnById          Int?
   withdrawnBy            StaffUser?          @relation("OfferWithdrawnBy", fields: [withdrawnById], references: [id])
   withdrawalReason       String?             @db.Text
+  // Made outside the system (31 Dec 2026, the director's remarks): HR wrote
+  // the letter and the candidate answered it outside; HR recorded the offer
+  // (approvedDate = the day it was made, the letter as sent) and the answer
+  // (decidedAt, the signed acceptance if any). No approval chain, no
+  // response deadline, nothing for the candidate to do in the system.
+  recordedOutside        Boolean             @default(false)
+  letterUrl              String?             @db.VarChar(191)
+  letterName             String?             @db.VarChar(191)
+  acceptanceUrl          String?             @db.VarChar(191)
+  acceptanceName         String?             @db.VarChar(191)
 }
 
 model VerificationToken {
@@ -2596,6 +2620,12 @@ model SelectionStage {
   // EXCO sent the report back for the results to be looked at again.
   reopenedAt   DateTime?
   reopenReason String?                  @db.Text
+  // A report HR attaches - the examiner's, the medical board's (31 Dec 2026,
+  // the director's remarks) - beside the one the system generates.
+  reportUrl          String?            @db.VarChar(191)
+  reportName         String?            @db.VarChar(191)
+  reportUploadedAt   DateTime?
+  reportUploadedById Int?
   createdById  Int
   createdAt    DateTime                 @default(now())
   updatedAt    DateTime                 @default(now()) @updatedAt

@@ -50,7 +50,8 @@ const KIND_LABELS = {
   attachExcoReport: 'EXCO decision on the interview report',
   proposeMerit: 'Propose merit list',
   approveMerit: 'Merit list approval',
-  draftOffer: 'Draft offer',
+  draftOffer: 'Record offer',
+  recordAnswer: 'Answer to an offer',
   reviseOffer: 'Returned offer',
   markHired: 'Mark as hired',
   noApplicants: 'No applicants'
@@ -103,7 +104,8 @@ const APPROVAL_NOTICES = {
 // catch-up if it never went out) and are neither in the daily reminder
 // (`remind: false`, scripts/sendApprovalReminders.js) nor escalated
 // (scripts/checkSlaEscalations.js). Only approvers are reminded.
-const REVIEW_STEPS = new Set(['sendShortlist']);
+// recordAnswer: waiting on the candidate outside the system - told once, never nagged.
+const REVIEW_STEPS = new Set(['sendShortlist', 'recordAnswer']);
 
 function inAudience(role, rank, upTo) {
   if (!role) return false;

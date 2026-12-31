@@ -22,10 +22,15 @@ router.post('/:token/handover', casing({ name: 'name', title: 'title' }), contro
 router.delete('/:token/handover', controller.withdrawHandover);
 router.get('/:token/advert', controller.advert);
 router.get('/:token/candidates/:roundId', controller.candidate);
-router.put('/:token/candidates/:roundId/marks', controller.saveMarks);
-router.post('/:token/candidates/:roundId/submit', controller.submit);
-router.post('/:token/candidates/:roundId/conflict', controller.declareConflict);
-router.put('/:token/candidates/:roundId/revise', controller.revise);
+// Panelists score on paper (31 Dec 2026): the secretary enters each panelist's
+// marks with the signed sheets, and each panelist confirms theirs or says what is wrong.
+router.put('/:token/candidates/:roundId/marks', controller.scoredOnPaper);
+router.post('/:token/candidates/:roundId/submit', controller.scoredOnPaper);
+router.post('/:token/candidates/:roundId/conflict', controller.scoredOnPaper);
+router.put('/:token/candidates/:roundId/revise', controller.scoredOnPaper);
+router.put('/:token/candidates/:roundId/panelists/:panelistId/marks', uploadSupportingDocument.single('sheet'), controller.enterMarks);
+router.post('/:token/marks/confirm', controller.confirmMarks);
+router.post('/:token/marks/query', controller.queryMarks);
 // The secretary enters the marks of the final interview's other assessments, with the signed sheet (15 Dec 2026).
 router.put('/:token/candidates/:roundId/assessments/:assessmentId', uploadSupportingDocument.single('sheet'), controller.enterMark);
 // The chair or the secretary closes the panel once every candidate is scored (UAT, 14 Dec 2026).
