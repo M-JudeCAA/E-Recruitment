@@ -10,7 +10,9 @@ const applicationDocumentModel = require('../models/applicationDocumentModel');
 const evidence = require('../utils/screeningEvidence');
 const { assessEligibility } = require('../services/screeningService');
 const { fileUrl } = require('../middleware/upload');
-const { removeUploads } = require('../utils/uploadFiles');
+const { removeUploads, uploadPath } = require('../utils/uploadFiles');
+const fs = require('fs');
+const { MAX_APPLICATION_UPLOAD_BYTES } = require('../middleware/uploadConstants');
 const {
   assertPostingTypeEligible, assertVacancyAcceptingApplications, assertBeforeDeadline
 } = require('../utils/applicationEligibility');
@@ -42,7 +44,11 @@ const submission = require('../services/applicationSubmissionService');
 //    special-casing needed, it falls out of the existing unique
 //    constraint and this same branch.
 async function saveDraft(req, res) {
-  const coverLetterFile = req.files?.coverLetter?.[0];
+  // Candidates upload academic documents only (the director's remarks, 31 Dec
+  // 2026): a cover letter sent by an older page is not kept. One already on a
+  // draft stays.
+  if (req.files?.coverLetter?.[0]) await removeUploads(fileUrl(req.files.coverLetter[0]));
+  const coverLetterFile = null;
   // A request refused below keeps nothing it uploaded.
   const refuse = async (status, body) => {
     await removeUploads(fileUrl(coverLetterFile));
@@ -349,9 +355,26 @@ async function eligibility(req, res) {
   });
 }
 
-// CV: the candidate's own CV - optional, one per application; a new one
-// replaces the one before.
-const DOCUMENT_CATEGORIES = ['Academic', 'Other', 'Evidence', 'CV'];
+// Candidates upload academic documents only (the director's remarks, 31 Dec
+// 2026), plus the evidence screening asks for; Other documents and an own CV
+// on older applications stay, and can be removed. All of one application's
+// uploads together are at most MAX_APPLICATION_UPLOAD_BYTES.
+const DOCUMENT_CATEGORIES = ['Academic', 'Evidence'];
+const RETIRED_CATEGORIES = ['Other', 'CV'];
+
+// Bytes already uploaded to an application - files from before sizeBytes
+// was kept are measured on disk (a missing file counts as nothing).
+async function uploadedBytes(documents) {
+  let total = 0;
+  for (const d of documents) {
+    if (Number.isInteger(d.sizeBytes)) { total += d.sizeBytes; continue; }
+    const file = uploadPath(d.fileUrl);
+    if (file) total += await fs.promises.stat(file).then((st) => st.size).catch(() => 0);
+  }
+  return total;
+}
+
+const megabytes = (bytes) => `${(bytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')} MB`;
 const MAX_DOCUMENTS_PER_CATEGORY = 10;
 const MAX_DOCUMENTS_PER_EVIDENCE = 5;
 
@@ -382,6 +405,9 @@ async function addDocument(req, res) {
   if (!application) { await removeUploads(fileUrl(req.file)); return; }
   if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
   const category = req.body.category;
+  if (RETIRED_CATEGORIES.includes(category)) {
+    return refuse(400, { error: 'Only academic documents can be attached, and the evidence this role asks for', code: 'ACADEMIC_ONLY' });
+  }
   if (!DOCUMENT_CATEGORIES.includes(category)) {
     return refuse(400, { error: `Document category must be one of: ${DOCUMENT_CATEGORIES.join(', ')}` });
   }
@@ -403,8 +429,6 @@ async function addDocument(req, res) {
       return refuse(422, { error: `You can attach at most ${MAX_DOCUMENTS_PER_EVIDENCE} documents for one requirement` });
     }
     label = requirement.label.slice(0, evidence.MAX_LABEL);
-  } else if (category === 'CV') {
-    label = 'CV';
   } else if (category === 'Academic' && !label) {
     // The description is what tells HR and the committee which of the
     // vacancy's academic requirements the document answers.
@@ -412,17 +436,17 @@ async function addDocument(req, res) {
   } else if (await applicationDocumentModel.countByApplication(application.id, category) >= MAX_DOCUMENTS_PER_CATEGORY) {
     return refuse(422, { error: `You can attach at most ${MAX_DOCUMENTS_PER_CATEGORY} documents of this kind` });
   }
-  const earlierCvs = category === 'CV'
-    ? (await applicationDocumentModel.findByApplication(application.id)).filter((d) => d.category === 'CV')
-    : [];
+  const used = await uploadedBytes(await applicationDocumentModel.findByApplication(application.id));
+  if (used + req.file.size > MAX_APPLICATION_UPLOAD_BYTES) {
+    return refuse(422, {
+      error: `This file would take your uploads past the ${megabytes(MAX_APPLICATION_UPLOAD_BYTES)} allowed for one application (${megabytes(used)} used). Remove a document or attach a smaller file.`,
+      code: 'UPLOAD_LIMIT_REACHED', usedBytes: used, limitBytes: MAX_APPLICATION_UPLOAD_BYTES
+    });
+  }
   const document = await applicationDocumentModel.create({
-    applicationId: application.id, category, label, evidenceKey,
+    applicationId: application.id, category, label, evidenceKey, sizeBytes: req.file.size,
     fileUrl: fileUrl(req.file), originalName: req.file.originalname.slice(0, 190)
   });
-  for (const old of earlierCvs) {
-    await applicationDocumentModel.remove(old.id);
-    await removeUploads(old.fileUrl);
-  }
   res.status(201).json(document);
 }
 

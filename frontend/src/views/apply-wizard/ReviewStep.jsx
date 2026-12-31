@@ -4,7 +4,7 @@ import DocumentLink from '../../components/DocumentLink';
 import { academicDocuments } from '../../utils/screeningEvidence';
 
 export default function ReviewStep({
-  profile, coverLetter, documents, referees, profileDetails, questions, internalProfile, candidateType, goTo, stepIndexes,
+  profile, documents, referees, profileDetails, questions, internalProfile, candidateType, goTo, stepIndexes,
   desirableRequirements, desirableAnswers, disqualifyingRequirements, disqualifyingAnswers, vacancy, evidence = []
 }) {
   const RELOCATE_LABELS = { Yes: 'Yes', No: 'No', Depends: 'Depends on the offer' };
@@ -39,7 +39,6 @@ export default function ReviewStep({
       i: stepIndexes.documents,
       title: 'Documents',
       rows: [
-        ['Your CV', documentLinks(inCategory('CV')) || 'None attached (optional)'],
         ['Generated CV', <GeneratedCvLink candidate={cvCandidate} application={cvApplication} vacancyTitle={vacancy?.title} vacancyJobRef={vacancy?.jobRef}>View or download</GeneratedCvLink>],
         ['Academic documents', documentLinks(academic) || 'None attached', academic.length === 0],
         ...(academicAsked.length ? [['Academic evidence asked for', `${academicAsked.map((e) => e.label).join('; ')} - covered by your academic documents above`]] : []),
@@ -47,8 +46,9 @@ export default function ReviewStep({
           const attached = (documents || []).filter((d) => d.category === 'Evidence' && d.evidenceKey === e.key);
           return [e.label, documentLinks(attached) || 'Not attached - required', attached.length === 0];
         }),
-        ['Other documents', documentLinks(inCategory('Other')) || 'None attached'],
-        ['Cover letter', coverLetter ? coverLetter.name : 'Not attached'],
+        // Attached before only academic documents were taken (31 Dec 2026).
+        ...(inCategory('CV').length || inCategory('Other').length
+          ? [['Attached earlier', documentLinks([...inCategory('CV'), ...inCategory('Other')])]] : []),
         // The portfolio is set on My profile (public site only - Internal Careers has none).
         ...((candidateType || profile?.candidateType) === 'Internal' ? [] : [['Portfolio (from your profile)', profileDetails.portfolioUrl || '—']]),
       ],

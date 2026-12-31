@@ -1172,9 +1172,9 @@ model Application {
 
 enum ApplicationDocumentCategory {
   Academic // certificates, transcripts, result slips
-  Other // professional certificates, licences, testimonials, anything else relevant
+  Other // professional certificates, licences, testimonials - no longer taken (31 Dec 2026), kept on older applications
   Evidence // proof of a claim screening relies on (utils/screeningEvidence.js) - see evidenceKey
-  CV // the candidate's own CV - optional, at most one per application
+  CV // the candidate's own CV - no longer taken (31 Dec 2026), kept on older applications
 }
 
 // One uploaded file attached to an application (see Application.documents).
@@ -1193,6 +1193,9 @@ model ApplicationDocument {
   evidenceKey   String?                     @db.VarChar(80)
   fileUrl       String
   originalName  String
+  // Bytes, for the application's upload limit (null on files from before -
+  // measured on disk, applicationDraftController.uploadedBytes).
+  sizeBytes     Int?
   uploadedAt    DateTime                    @default(now())
 
   @@index([applicationId])

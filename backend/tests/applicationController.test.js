@@ -131,7 +131,7 @@ describe('uploaded files no longer needed', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  test('a new cover letter replaces the old file', async () => {
+  test('a cover letter is no longer taken - one sent is not kept, the one on the draft stays', async () => {
     upload('old.pdf');
     const coverLetter = upload('new.pdf');
     prisma.vacancy.findUnique.mockResolvedValue(openVacancy);
@@ -140,9 +140,9 @@ describe('uploaded files no longer needed', () => {
 
     await applicationDraftController.saveDraft({ body: { vacancyId: '10' }, files: { coverLetter: [coverLetter] }, user: { id: 5, candidateType: 'External' } }, mockRes());
 
-    expect(prisma.application.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ coverLetterUrl: '/api/files/new.pdf' }) }));
-    expect(exists('old.pdf')).toBe(false);
-    expect(exists('new.pdf')).toBe(true);
+    expect(prisma.application.update.mock.calls[0][0].data.coverLetterUrl).toBeUndefined();
+    expect(exists('old.pdf')).toBe(true);
+    expect(exists('new.pdf')).toBe(false);
   });
 
   test('a refused draft save keeps nothing it uploaded', async () => {
@@ -610,24 +610,42 @@ describe('supporting documents', () => {
     expect(prisma.applicationDocument.create).not.toHaveBeenCalled();
   });
 
-  test('keeps one CV per application - a new one replaces the one before', async () => {
+  test.each(['CV', 'Other'])('takes academic documents only - a %s upload is refused', async (category) => {
     prisma.application.findUnique.mockResolvedValue({ id: 1, candidateId: 5, status: 'Draft', vacancyId: 10 });
-    prisma.applicationDocument.findMany.mockResolvedValue([
-      { id: 3, category: 'CV', fileUrl: '/api/files/old-cv.pdf' },
-      { id: 4, category: 'Academic', fileUrl: '/api/files/degree.pdf' }
-    ]);
-    prisma.applicationDocument.create.mockResolvedValue({ id: 9, category: 'CV' });
     const res = mockRes();
 
     await applicationDraftController.addDocument({
-      params: { id: '1' }, user: { id: 5 }, file: { filename: 'cv.pdf', originalname: 'My CV.pdf' }, body: { category: 'CV', label: 'ignored' }
+      params: { id: '1' }, user: { id: 5 }, file: { filename: 'cv.pdf', originalname: 'My CV.pdf', size: 1000 }, body: { category }
     }, res);
 
-    expect(prisma.applicationDocument.create).toHaveBeenCalledWith({ data: expect.objectContaining({ category: 'CV', label: 'CV' }) });
-    expect(prisma.applicationDocument.delete).toHaveBeenCalledTimes(1);
-    expect(prisma.applicationDocument.delete).toHaveBeenCalledWith({ where: { id: 3 } });
-    expect(prisma.applicationDocument.count).not.toHaveBeenCalled();
-    expect(res.status).toHaveBeenCalledWith(201);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'ACADEMIC_ONLY' }));
+    expect(prisma.applicationDocument.create).not.toHaveBeenCalled();
+  });
+
+  test('keeps an application\'s uploads within 20 MB together, and records each file\'s size', async () => {
+    const MB = 1024 * 1024;
+    prisma.application.findUnique.mockResolvedValue({ id: 1, candidateId: 5, status: 'Draft', vacancyId: 10 });
+    prisma.applicationDocument.count.mockResolvedValue(2);
+    prisma.applicationDocument.findMany.mockResolvedValue([
+      { id: 3, category: 'Academic', sizeBytes: 12 * MB, fileUrl: '/api/files/a.pdf' },
+      { id: 4, category: 'Academic', sizeBytes: 6 * MB, fileUrl: '/api/files/b.pdf' }
+    ]);
+    const tooBig = mockRes();
+    await applicationDraftController.addDocument({
+      params: { id: '1' }, user: { id: 5 }, file: { filename: 'c.pdf', originalname: 'c.pdf', size: 3 * MB }, body: { category: 'Academic', label: 'Transcript' }
+    }, tooBig);
+    expect(tooBig.status).toHaveBeenCalledWith(422);
+    expect(tooBig.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'UPLOAD_LIMIT_REACHED', usedBytes: 18 * MB, limitBytes: 20 * MB }));
+    expect(prisma.applicationDocument.create).not.toHaveBeenCalled();
+
+    prisma.applicationDocument.create.mockResolvedValue({ id: 9 });
+    const fits = mockRes();
+    await applicationDraftController.addDocument({
+      params: { id: '1' }, user: { id: 5 }, file: { filename: 'c.pdf', originalname: 'c.pdf', size: 2 * MB }, body: { category: 'Academic', label: 'Transcript' }
+    }, fits);
+    expect(fits.status).toHaveBeenCalledWith(201);
+    expect(prisma.applicationDocument.create).toHaveBeenCalledWith({ data: expect.objectContaining({ sizeBytes: 2 * MB }) });
   });
 
   test('refuses changes once the application has been submitted', async () => {

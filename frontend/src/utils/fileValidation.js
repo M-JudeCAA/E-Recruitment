@@ -12,6 +12,15 @@ export const ALLOWED_DOCUMENT_MIME = [
 ];
 export const ALLOWED_DOCUMENT_EXTENSIONS = ['.pdf', '.doc', '.docx'];
 export const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024; // 10MB, matches MAX_FILE_SIZE in uploadConstants.js
+// Everything uploaded to one application together - MAX_APPLICATION_UPLOAD_BYTES.
+export const MAX_APPLICATION_UPLOAD_BYTES = 20 * 1024 * 1024; // 20MB
+
+// "3.4 MB" - for the limit and what is used of it.
+export const megabytes = (bytes) => `${(bytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')} MB`;
+
+// What the application's documents take of the limit (files from before
+// their size was kept count as nothing here; the server measures them).
+export const uploadedBytes = (documents = []) => documents.reduce((sum, d) => sum + (Number(d.sizeBytes) || 0), 0);
 
 // Returns an error message, or '' if the file is fine. Falls back to the
 // extension when the browser reports no mimetype at all (some OS file
