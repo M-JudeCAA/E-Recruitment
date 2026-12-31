@@ -15,10 +15,12 @@ const ROUND_SELECT = {
   id: true, applicationId: true, roundNumber: true, scheduledDate: true, durationMinutes: true, status: true,
   oralScore: true, score: true, recommendation: true, assessmentMarks: true, competencyScore: true, competencySheetUrl: true, competencySheetName: true,
   competencyRecordedAt: true, panelReviewNote: true, panelReviewedAt: true, panelReviewedBy: true, panelReviewRequiredAt: true, resultsRecordedAt: true,
+  scoreSheetUrl: true, scoreSheetName: true,
   application: { select: { id: true, status: true, candidateId: true, candidate: { select: { fullName: true, candidateType: true } } } },
   panelScores: {
     select: {
       id: true, panelistId: true, marks: true, comments: true, comment: true, conflictAt: true, conflictReason: true, submittedAt: true,
+      enteredBy: true, enteredAt: true, updatedAt: true,
       changes: { orderBy: { changedAt: 'asc' } }
     }
   }
@@ -119,12 +121,16 @@ module.exports = {
   findRoundOwningFile: (panelId, url) => prisma.interviewRound.findFirst({
     where: {
       panelId, ...LIVE_ROUND,
-      application: {
-        OR: [
-          { coverLetterUrl: url }, { documents: { some: { fileUrl: url } } },
-          { candidate: { OR: [{ education: { some: { proofUrl: url } } }, { certificates: { some: { proofUrl: url } } }, { trainings: { some: { proofUrl: url } } }] } }
-        ]
-      }
+      OR: [
+        // The panelists' signed score sheets the secretary attached (31 Dec 2026).
+        { scoreSheetUrl: url },
+        { application: {
+          OR: [
+            { coverLetterUrl: url }, { documents: { some: { fileUrl: url } } },
+            { candidate: { OR: [{ education: { some: { proofUrl: url } } }, { certificates: { some: { proofUrl: url } } }, { trainings: { some: { proofUrl: url } } }] } }
+          ]
+        } }
+      ]
     },
     select: { id: true, applicationId: true, application: { select: { vacancyId: true, candidateId: true } } }
   })

@@ -4,7 +4,8 @@ const prisma = require('../config/db');
 const signing = require('../services/reportSigningService');
 const { sendError } = require('../utils/errorResponse');
 const {
-  computeResults, closePanel, scorersOf, sheetChanges, sheetEditor, setSheetLock, setupAccess, openScoringFor, enterAssessmentMark, missingMarks
+  computeResults, closePanel, scorersOf, sheetChanges, sheetEditor, setSheetLock, setupAccess, openScoringFor, enterAssessmentMark, missingMarks,
+  enterPanelistMarks, confirmationsOf, entriesOf, stateOf
 } = require('./interviewPanelController');
 const fs = require('fs');
 const { sendUploadedFile, sendPreview, downloadOptions } = require('./fileController');
@@ -161,14 +162,12 @@ async function signOut(req, res) {
 // The panelist's marks for a candidate - or, in a seat handed over to them,
 // what the panelist before them submitted (inherited, not theirs to change).
 const mineOf = (row, panelist) => seatWork(row.scores, panelist.id, 'panelistId');
-const INHERITED = 'The panelist whose place you took had already scored this candidate - their marks stand';
 // Marks stay private until the whole panel has scored a candidate - the
 // predecessor's too: a substitute sees that they scored, not what.
 const marksHidden = (mine, row) => Boolean(mine?.inherited) && !row.panelDone;
 
 // The secretary scores nobody - unless they already had, before 14 Dec 2026.
 const scoresHere = (panelist, row) => !panelist.isSecretary || row.scores.some((s) => s.panelistId === panelist.id);
-const NOT_A_SCORER = 'The secretary doesn\'t score candidates';
 // Who may close the panel from their link.
 const mayClose = (panelist) => panelist.isChair || panelist.isSecretary;
 
@@ -179,15 +178,12 @@ function closeProblems(rows, panel) {
     notScored: live.filter((r) => r.counted === 0).map((r) => r.candidateName),
     tooFew: live.filter((r) => r.counted > 0 && r.insufficient).map((r) => r.candidateName),
     assessments: missingMarks(live),
-    drafts: live.flatMap((r) => r.scores.filter((s) => !s.submitted && !s.conflict).map((s) => `${s.name} (${r.candidateName})`))
+    drafts: live.flatMap((r) => r.scores.filter((s) => !s.submitted && !s.conflict).map((s) => `${s.name} (${r.candidateName})`)),
+    ...confirmationsOf(panel, live)
   };
 }
 
-function stateOf(mine) {
-  if (!mine) return 'notStarted';
-  if (mine.conflict) return 'stoodDown';
-  return mine.submitted ? 'submitted' : 'draft';
-}
+
 
 // GET - the panelist's list of candidates and where each stands.
 async function view(req, res) {
@@ -229,7 +225,18 @@ async function view(req, res) {
     scores: !panelist.isSecretary || rows.some((r) => r.scores.some((s) => s.panelistId === panelist.id)),
     canClose: mayClose(panelist),
     closeProblems: mayClose(panelist) ? closeProblems(rows, panel) : null,
-    panelists: panel.panelists.map((p) => ({ name: p.name, isChair: p.isChair, isSecretary: p.isSecretary })),
+    // The panelist's look over the marks entered for them (31 Dec 2026).
+    myMarks: {
+      entered: rows.filter(onList(panel)).filter((r) => r.scores.some((s) => s.panelistId === panelist.id && s.enteredBy && (s.submitted || s.conflict))).length,
+      confirmedAt: panelist.marksConfirmedAt || null,
+      query: panelist.marksQuery || null,
+      queriedAt: panelist.marksQueriedAt || null
+    },
+    panelists: panel.panelists.map((p) => ({
+      name: p.name, isChair: p.isChair, isSecretary: p.isSecretary,
+      // Who has confirmed the marks entered for them, for whoever enters them.
+      ...(sheetEditor(panelist, panel) ? { marksConfirmedAt: p.marksConfirmedAt || null, marksQuery: p.marksQuery || null } : {})
+    })),
     // EXCO sent the report back: why, for every panelist to see.
     reopened: panel.reopenedAt ? { at: panel.reopenedAt, reason: panel.reopenReason } : null,
     candidates: rows.filter(onList(panel)).map((r) => {
@@ -241,6 +248,8 @@ async function view(req, res) {
         scheduledDate: r.scheduledDate,
         state: stateOf(mine),
         myTotal: mine && !mine.conflict && !marksHidden(mine, r) ? mine.total : null,
+        // For whoever enters them: how many of the panelists' marks are in.
+        entered: sheetEditor(panelist, panel) ? entriesOf(panel, r).filter((e) => e.state === 'submitted' || e.state === 'stoodDown').length : null,
         panelDone: r.panelDone,
         scored: r.counted,
         scorers: scorersOf(panel, { panelScores: r.scores }).length,
@@ -298,7 +307,14 @@ async function candidate(req, res) {
         ? { marks: {}, comments: {}, comment: null, total: null, submitted: mine.submitted, conflict: mine.conflict ? { reason: null } : null, changes: [], hidden: true }
         : { marks: mine.marks, comments: mine.comments, comment: mine.comment, total: mine.total, submitted: mine.submitted, conflict: mine.conflict ? { reason: mine.conflictReason } : null, changes: mine.changes },
     scores: scoresHere(panelist, row),
-    editable: scoresHere(panelist, row) && (!mine || (!mine.submitted && !mine.conflict)),
+    // Panelists score on paper; the secretary enters the marks (31 Dec 2026).
+    editable: false,
+    // For the secretary (the chair when there is none): every panelist's entry, and the signed sheets.
+    entry: sheetEditor(panelist, panel) ? {
+      panelists: entriesOf(panel, row),
+      scoreSheetName: row.scoreSheetName,
+      scoreSheetUrl: fileUrl(row.scoreSheetUrl)
+    } : null,
     panelDone: row.panelDone,
     waitingFor: row.panelDone ? [] : scorersOf(panel, { panelScores: row.scores })
       .filter((p) => !row.scores.some((s) => s.seatId === p.id && (s.submitted || s.conflict)))
@@ -308,127 +324,91 @@ async function candidate(req, res) {
       oral: row.oral, spread: row.spread, final: row.final,
       // A review confirmed before 14 Dec 2026, kept for the record.
       review: row.reviewed ? { note: row.panelReviewNote, by: row.panelReviewedBy, at: row.panelReviewedAt } : null,
-      canRevise: Boolean(mine?.submitted) && !mine.conflict && !mine.inherited
+      canRevise: false
     } : null,
-    // Before everyone has scored, a panelist can still change their own submitted marks.
-    canRevise: Boolean(mine?.submitted) && !mine.conflict && !mine.inherited,
+    canRevise: false,
     // Scored by the panelist this one took over from.
     inheritedFrom: mine?.inherited ? mine.name : null
   });
 }
 
-function readMarks(criteria, input, { partial }) {
-  const marks = {};
-  for (const c of criteria) {
-    const value = input?.[c.id];
-    if (value === undefined || value === null || value === '') {
-      if (!partial) return { error: `"${c.label}": give a mark` };
-      continue;
-    }
-    if (!rules.validMark(c, value)) return { error: `"${c.label}": a mark from 0 to ${c.maxMarks}` };
-    marks[c.id] = Number(value);
-  }
-  return { marks };
+// Since 31 Dec 2026 (the director's remarks) panelists score the oral
+// interview on paper; the secretary enters their marks (enterMarks) and each
+// panelist confirms what was entered for them, or says what is wrong.
+const PAPER = 'Panelists score on paper - the secretary enters your marks from your signed sheet, and you confirm them here';
+function scoredOnPaper(req, res) {
+  res.status(403).json({ error: PAPER, code: 'SECRETARY_ENTERS_MARKS' });
 }
 
-function readComments(criteria, input) {
-  const comments = {};
-  for (const c of criteria) {
-    const text = typeof input?.[c.id] === 'string' ? input[c.id].trim().slice(0, 2000) : '';
-    if (text) comments[c.id] = text;
+// PUT candidates/:roundId/panelists/:panelistId/marks (multipart: marks
+// JSON, comment, reason, standDown, sheet) - the secretary (the chair when
+// there is none) enters one panelist's marks for one candidate, with the
+// panelists' signed sheets the first time for that candidate.
+async function enterMarks(req, res) {
+  const drop = () => { if (req.file?.path) fs.promises.rm(req.file.path, { force: true }).catch(() => {}); };
+  const panelist = await loadPanelist(req, res).catch((err) => { drop(); throw err; });
+  if (!panelist) { drop(); return; }
+  try {
+    const { panel } = panelist;
+    if (!sheetEditor(panelist, panel)) { drop(); return res.status(403).json({ error: 'The secretary enters the panelists\' marks' }); }
+    if (panel.status !== 'Scoring') { drop(); return res.status(422).json({ error: 'Marks are entered once scoring is open' }); }
+    const result = await enterPanelistMarks(req, panel, {
+      roundId: req.params.roundId, panelistId: req.params.panelistId, body: req.body || {}, file: req.file, byName: panelistLabel(panelist)
+    });
+    if (result.status !== 200) { drop(); return res.status(result.status).json(result.body); }
+    return view(req, res);
+  } catch (err) {
+    drop();
+    throw err;
   }
-  return comments;
 }
 
-// PUT marks { marks, comments, comment } - saves the panelist's marks for
-// one candidate (a draft - partial is fine) until they submit them.
-async function saveMarks(req, res) {
+// What a panelist has to look over: every candidate the secretary entered
+// marks for them (counted, theirs - not a predecessor's).
+async function enteredFor(panelist) {
+  await model.attachRounds(panelist.panel.id, panelist.panel.vacancyId);
+  const rows = (await computeResults(panelist.panel)).filter(onList(panelist.panel));
+  return rows.filter((r) => r.scores.some((s) => s.panelistId === panelist.id && s.enteredBy && (s.submitted || s.conflict)));
+}
+
+// POST marks/confirm - the panelist confirms the marks entered for them.
+async function confirmMarks(req, res) {
   const panelist = await loadPanelist(req, res);
   if (!panelist) return;
-  const row = await loadRow(req, res, panelist);
-  if (!row) return;
-  if (!scoresHere(panelist, row)) return res.status(403).json({ error: NOT_A_SCORER, code: 'SECRETARY_DOES_NOT_SCORE' });
-  const mine = mineOf(row, panelist);
-  if (mine?.inherited) return res.status(409).json({ error: INHERITED, code: 'SEAT_ALREADY_SCORED' });
-  if (mine?.conflict) return res.status(422).json({ error: 'You stood down for this candidate' });
-  if (mine?.submitted) return res.status(422).json({ error: 'You have submitted your marks for this candidate - to change them, give your reason (Change my marks)' });
-  const { criteria } = panelist.panel;
-  const { marks, error } = readMarks(criteria, req.body?.marks, { partial: true });
-  if (error) return res.status(400).json({ error });
-  const comment = typeof req.body?.comment === 'string' ? req.body.comment.trim().slice(0, 4000) || null : null;
-  await model.saveScore(panelist.id, row.roundId, { marks, comments: readComments(criteria, req.body?.comments), comment });
-  res.json({ saved: true, total: rules.totalOf(criteria, marks) });
-}
-
-// POST submit - final for this candidate: every criterion marked.
-async function submit(req, res) {
-  const panelist = await loadPanelist(req, res);
-  if (!panelist) return;
-  const row = await loadRow(req, res, panelist);
-  if (!row) return;
-  if (!scoresHere(panelist, row)) return res.status(403).json({ error: NOT_A_SCORER, code: 'SECRETARY_DOES_NOT_SCORE' });
-  const mine = mineOf(row, panelist);
-  if (mine?.inherited) return res.status(409).json({ error: INHERITED, code: 'SEAT_ALREADY_SCORED' });
-  if (mine?.conflict) return res.status(422).json({ error: 'You stood down for this candidate' });
-  if (mine?.submitted) return res.status(409).json({ error: 'You have already submitted your marks for this candidate' });
-  const { criteria } = panelist.panel;
-  // The marks sent with the submit are saved first, so one call does both.
-  if (req.body?.marks) {
-    const { marks, error } = readMarks(criteria, req.body.marks, { partial: false });
-    if (error) return res.status(400).json({ error });
-    const comment = typeof req.body.comment === 'string' ? req.body.comment.trim().slice(0, 4000) || null : null;
-    await model.saveScore(panelist.id, row.roundId, { marks, comments: readComments(criteria, req.body.comments), comment });
-  }
-  const score = await model.findScore(panelist.id, row.roundId);
-  if (!score || !rules.complete(criteria, score.marks)) return res.status(422).json({ error: 'Give a mark for every criterion before you submit' });
-  const result = await model.submitScore(score.id, new Date());
-  if (result.count === 0) return res.status(409).json({ error: 'You have already submitted your marks for this candidate' });
+  if (panelist.panel.status !== 'Scoring') return res.status(422).json({ error: 'Marks are confirmed while the panel is scoring' });
+  if ((await enteredFor(panelist)).length === 0) return res.status(422).json({ error: 'No marks have been entered for you yet' });
+  await model.updatePanelist(panelist.id, { marksConfirmedAt: new Date(), marksQuery: null, marksQueriedAt: null });
+  await prisma.auditLog.create({ data: {
+    entityType: 'Vacancy', entityId: panelist.panel.vacancyId, action: `Interview marks confirmed by ${panelist.name}`, performedById: null
+  } });
   broadcastDashboardEvent('InterviewPanelUpdated', { vacancyId: panelist.panel.vacancyId });
-  res.json({ message: 'Your marks have been submitted.' });
+  return view(req, res);
 }
 
-// POST conflict { reason } - the panelist stands down for this candidate
-// (before submitting); any marks they saved are cleared.
-async function declareConflict(req, res) {
+// POST marks/query { reason } - something in the marks entered for them is
+// wrong: the secretary (the chair when there is none) is emailed what.
+async function queryMarks(req, res) {
   const panelist = await loadPanelist(req, res);
   if (!panelist) return;
-  const row = await loadRow(req, res, panelist);
-  if (!row) return;
-  if (!scoresHere(panelist, row)) return res.status(403).json({ error: NOT_A_SCORER, code: 'SECRETARY_DOES_NOT_SCORE' });
-  const mine = mineOf(row, panelist);
-  if (mine?.inherited) return res.status(409).json({ error: INHERITED, code: 'SEAT_ALREADY_SCORED' });
-  if (mine?.submitted) return res.status(422).json({ error: 'You have already submitted your marks for this candidate' });
-  if (mine?.conflict) return res.status(409).json({ error: 'You have already stood down for this candidate' });
-  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 1000) : '';
-  if (reason.length < 3) return res.status(400).json({ error: 'Please say briefly why' });
-  await model.saveScore(panelist.id, row.roundId, { marks: {}, comments: null, comment: null, conflictAt: new Date(), conflictReason: reason });
-  broadcastDashboardEvent('InterviewPanelUpdated', { vacancyId: panelist.panel.vacancyId });
-  res.json({ message: 'Recorded. You won\'t score this candidate.' });
-}
-
-// PUT revise { marks, reason } - the panelist changes their own submitted
-// marks, any time until the panel closes, with the reason; each changed
-// mark is kept and printed on the report.
-async function revise(req, res) {
-  const panelist = await loadPanelist(req, res);
-  if (!panelist) return;
-  const row = await loadRow(req, res, panelist);
-  if (!row) return;
-  const mine = mineOf(row, panelist);
-  if (mine?.inherited) return res.status(409).json({ error: INHERITED, code: 'SEAT_ALREADY_SCORED' });
-  if (!mine?.submitted || mine.conflict) return res.status(422).json({ error: 'Only a panelist whose submitted marks count can change them' });
+  const { panel } = panelist;
+  if (panel.status !== 'Scoring') return res.status(422).json({ error: 'Marks are queried while the panel is scoring' });
   const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 2000) : '';
-  if (reason.length < MIN_REASON) return res.status(400).json({ error: 'Say why you are changing your marks (10 characters or more)' });
-  const { criteria } = panelist.panel;
-  const { marks, error } = readMarks(criteria, req.body?.marks, { partial: false });
-  if (error) return res.status(400).json({ error });
-  const changes = criteria
-    .filter((c) => Number(mine.marks?.[c.id]) !== marks[c.id])
-    .map((c) => ({ criterionId: c.id, fromValue: mine.marks?.[c.id] ?? null, toValue: marks[c.id], reason, panelistName: panelist.name }));
-  if (changes.length === 0) return res.status(422).json({ error: 'Those are already your marks' });
-  await model.reviseScore(mine.scoreId, marks, changes);
-  broadcastDashboardEvent('InterviewPanelUpdated', { vacancyId: panelist.panel.vacancyId });
-  res.json({ message: 'Your marks have been changed.' });
+  if (reason.length < MIN_REASON) return res.status(400).json({ error: 'Say what is wrong (10 characters or more)', code: 'REASON_REQUIRED' });
+  if ((await enteredFor(panelist)).length === 0) return res.status(422).json({ error: 'No marks have been entered for you yet' });
+  await model.updatePanelist(panelist.id, { marksConfirmedAt: null, marksQuery: reason, marksQueriedAt: new Date() });
+  await prisma.auditLog.create({ data: {
+    entityType: 'Vacancy', entityId: panel.vacancyId, action: `Interview marks queried by ${panelist.name}`, performedById: null, payload: { reason }
+  } });
+  const enterer = panel.panelists.find((p) => p.isSecretary) || panel.panelists.find((p) => p.isChair);
+  if (enterer?.email && enterer.id !== panelist.id) {
+    await sendMail({
+      to: enterer.email,
+      subject: `Interview marks to check - ${panel.vacancy?.title || 'interview panel'}`,
+      html: `<p>Dear ${escapeHtml(enterer.name)},</p><p>${escapeHtml(panelist.name)} says something is wrong with the marks entered for them:</p><p><em>${escapeHtml(reason)}</em></p><p>Please check their signed score sheet and correct the marks on your panel link. They will be asked to confirm them again.</p>`
+    });
+  }
+  broadcastDashboardEvent('InterviewPanelUpdated', { vacancyId: panel.vacancyId });
+  return view(req, res);
 }
 
 // POST close { } - the chair or the secretary closes the panel from their
@@ -443,6 +423,9 @@ async function close(req, res) {
   if (result.status !== 200) {
     if (result.body?.code === 'SCORES_NOT_SUBMITTED') {
       return res.status(409).json({ ...result.body, error: `${result.body.error}. Ask them to submit, or ask HR to close the panel.` });
+    }
+    if (result.body?.code === 'MARKS_NOT_CONFIRMED') {
+      return res.status(409).json({ ...result.body, error: `${result.body.error} Ask them to confirm on their link, or ask HR to close the panel.` });
     }
     return res.status(result.status).json(result.body);
   }
@@ -566,6 +549,6 @@ const { handover, requestHandover, withdrawHandover } = require('../services/sea
 
 module.exports = {
   handover, requestHandover, withdrawHandover,
-  signReport, sendCode, verify, signInWithMicrosoft, signOut, view, candidate, saveMarks, submit, declareConflict, revise, close, file, filePreview, advert,
+  signReport, sendCode, verify, signInWithMicrosoft, signOut, view, candidate, scoredOnPaper, enterMarks, confirmMarks, queryMarks, close, file, filePreview, advert,
   updateSheet, lockSheet, openScoring, enterMark
 };

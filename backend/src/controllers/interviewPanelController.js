@@ -27,15 +27,17 @@ const { broadcastDashboardEvent } = require('../realtime/dashboardSocket');
 const { ROLE_RANK } = require('../middleware/auth');
 const { fileUrl } = require('../middleware/upload');
 const { removeUploads } = require('../utils/uploadFiles');
-const { seatHolders } = require('../utils/seats');
+const { seatHolders, seatWork } = require('../utils/seats');
 const excoDecisions = require('../services/excoDecisionService');
 
 // HR's side of a vacancy's interview panel (UAT, 8 Dec 2026 - scoring in
 // the system instead of on paper; the rules are in interviewPanelService).
 // HR builds the score sheet and names the panel; the DHRA approves the
-// panel; HR opens scoring, and the panelists score each candidate through
-// their private links (interviewPanelistController) - from the moment the
-// candidate is there, with no wait for the booked time. The secretary - or HR -
+// panel; HR opens scoring. Since 31 Dec 2026 panelists score on paper: the
+// secretary (the chair when there is none, HR as a fallback) enters each
+// panelist's marks from the signed sheets (enterPanelistMarks) and each
+// panelist confirms theirs on their private link (interviewPanelistController)
+// - from the moment the candidate is there, with no wait for the booked time. The secretary - or HR -
 // enters each candidate's mark for each of the final interview's other
 // assessments (15 Dec 2026), HR closes the panel (which writes
 // the results onto the interview rounds, as recording them from a paper
@@ -87,13 +89,15 @@ score sheet - the criteria, their marks and the other assessments with their sha
 you can open scoring from your link, and close the panel once every candidate has been scored.</p>`)
     : reopenReason
     ? `<p>EXCO has asked the interview panel for ${job} to review its scores:</p><blockquote>${escapeHtml(reopenReason)}</blockquote>
-<p>Your link is open again. You can change any marks you submitted, giving your reason - every change is kept. The chair, the secretary or HR closes the panel again when the review is done.</p>`
+<p>Your link is open again. The secretary enters any changed marks from the signed sheets, giving the reason - every change is kept - and you confirm your marks again on your link. The chair, the secretary or HR closes the panel again when the review is done.</p>`
     : panelist.isSecretary
       ? `<p>You have been appointed ${role} for ${job}.
-As secretary you don't score the candidates: your private link shows how the panel's scoring stands${rules.assessmentsOf(panel).length ? `. Please also enter each candidate's mark for ${rules.assessmentsOf(panel).map((a) => escapeHtml(a.label)).join(', ').replace(/, ([^,]*)$/, ' and $1')} there, attaching the signed result sheet` : ''}, and once every candidate has been scored you - or the chair - can close the panel.${panel.accessExpiresAt ? ` The link works until ${escapeHtml(formatWhen(panel.accessExpiresAt))}.` : ''}</p>`
+As secretary you don't score the candidates. The panelists score on paper: please enter each panelist's marks for each candidate on your private link from their signed score sheets, attaching the sheets${rules.assessmentsOf(panel).length ? `. Please also enter each candidate's mark for ${rules.assessmentsOf(panel).map((a) => escapeHtml(a.label)).join(', ').replace(/, ([^,]*)$/, ' and $1')} there, attaching the signed result sheet` : ''}. Each panelist then confirms the marks entered for them, and once every candidate has been scored you - or the chair - can close the panel.${panel.accessExpiresAt ? ` The link works until ${escapeHtml(formatWhen(panel.accessExpiresAt))}.` : ''}</p>`
       : `<p>You have been appointed ${role} for ${job}.
-Please score each candidate on the score sheet through your private link, during or straight after their interview.
-Your marks stay private until every panelist has scored that candidate.${panelist.isChair ? ' Once every candidate has been scored, you - or the secretary - can close the panel from the same link.' : ''}${panel.accessExpiresAt ? ` The link works until ${escapeHtml(formatWhen(panel.accessExpiresAt))}.` : ''}</p>`;
+Please score each candidate on the paper score sheet and sign it.${sheetEditor(panelist, panel)
+    ? ' As there is no secretary, you enter each panelist\'s marks on your private link from their signed sheets.'
+    : ' The secretary enters your marks in the system, and you check and confirm them on your private link.'}
+Other panelists' marks stay hidden until every panelist's are in for that candidate.${panelist.isChair ? ' Once every candidate has been scored, you - or the secretary - can close the panel from the same link.' : ''}${panel.accessExpiresAt ? ` The link works until ${escapeHtml(formatWhen(panel.accessExpiresAt))}.` : ''}</p>`;
   try {
     const info = await sendMail({
       from: 'public',
@@ -139,6 +143,8 @@ async function computeResults(panel) {
       marks: s.marks || {},
       comments: s.comments || {},
       comment: s.comment,
+      enteredBy: s.enteredBy || null,
+      enteredAt: s.enteredAt || null,
       changes: (s.changes || []).map((c) => ({ criterionId: c.criterionId, from: c.fromValue, to: c.toValue, reason: c.reason, name: c.panelistName, at: c.changedAt }))
     }));
     const result = rules.resultFor(panel.criteria, rules.assessmentsOf(panel), r, scores, scorersOf(panel, r).length);
@@ -156,6 +162,9 @@ async function computeResults(panel) {
       scheduledDate: r.scheduledDate,
       roundStatus: r.status,
       assessmentSheets,
+      // The panelists' signed paper score sheets for this candidate (31 Dec 2026).
+      scoreSheetUrl: r.scoreSheetUrl || null,
+      scoreSheetName: r.scoreSheetName || null,
       panelReviewNote: r.panelReviewNote,
       panelReviewedAt: r.panelReviewedAt,
       panelReviewedBy: r.panelReviewedBy,
@@ -178,11 +187,155 @@ function closeBlockers(panel, rows) {
   const tooFew = live.filter((r) => r.counted > 0 && r.insufficient).map((r) => r.candidateName);
   const assessments = missingMarks(live);
   const drafts = live.flatMap((r) => r.scores.filter((s) => !s.submitted && !s.conflict).map((s) => `${s.name} (${r.candidateName})`));
-  return { notScored, tooFew, assessments, drafts };
+  return { notScored, tooFew, assessments, drafts, ...confirmationsOf(panel, live) };
+}
+
+// The panelists' final look at the marks entered for them (31 Dec 2026):
+// who has marks counting and hasn't confirmed them, and who said something
+// is wrong. Only marks the secretary entered ask for it.
+function confirmationsOf(panel, live) {
+  const entered = new Set(live.flatMap((r) => r.scores.filter((s) => s.submitted && !s.conflict && s.enteredBy).map((s) => s.panelistId)));
+  const panelists = panel.panelists.filter((p) => entered.has(p.id));
+  return {
+    unconfirmed: panelists.filter((p) => !p.marksConfirmedAt && !p.marksQuery).map((p) => p.name),
+    queried: panelists.filter((p) => p.marksQuery).map((p) => `${p.name}: "${p.marksQuery}"`)
+  };
+}
+
+// --- the secretary enters the marks (31 Dec 2026, the director's remarks) ---
+// Panelists score the oral interview on paper. The secretary - the chair
+// when there is none, HR as a fallback - enters each panelist's marks for
+// each candidate from the signed sheets (attached the first time for that
+// candidate). Changing marks already entered needs the reason, kept as the
+// mark's history. Every change asks that panelist to confirm their marks again.
+
+function readMarks(criteria, input, { partial }) {
+  const marks = {};
+  for (const c of criteria) {
+    const value = input?.[c.id];
+    if (value === undefined || value === null || value === '') {
+      if (!partial) return { error: `"${c.label}": give a mark` };
+      continue;
+    }
+    if (!rules.validMark(c, value)) return { error: `"${c.label}": a mark from 0 to ${c.maxMarks}` };
+    marks[c.id] = Number(value);
+  }
+  return { marks };
+}
+
+const MIN_CHANGE_REASON = 10;
+const parseJson = (value) => {
+  if (typeof value !== 'string') return value;
+  try { return JSON.parse(value); } catch { return undefined; }
+};
+
+/**
+ * Enters one panelist's marks for one candidate - { marks, comment } or
+ * { standDown: reason } - with the signed score sheet the first time for the
+ * candidate (file). reason: why marks already entered are being changed.
+ * Returns { status: 200 } or { status, body }; the caller removes a refused upload.
+ */
+async function enterPanelistMarks(req, panel, { roundId, panelistId, body = {}, file, byName }) {
+  const round = await model.findRound(panel.id, Number(roundId));
+  const open = round && (round.status === 'Scheduled' || (panel.reopenedAt && round.status === 'Completed'));
+  if (!open) return { status: 404, body: { error: 'That interview is not scored by this panel' } };
+  const scorer = scorersOf(panel, round).find((p) => p.id === Number(panelistId));
+  if (!scorer) return { status: 404, body: { error: 'That panelist doesn\'t score for this panel' } };
+  if (!file && !round.scoreSheetUrl) {
+    return { status: 400, body: { error: `Attach the panelists' signed score sheets for ${round.application.candidate.fullName}`, code: 'SHEET_REQUIRED' } };
+  }
+  // What the panelist before them in this seat submitted stands (seat handovers).
+  const holders = seatHolders(panel.panelists, panel.formerPanelists || []);
+  const before = round.panelScores.find((s) => s.panelistId !== scorer.id && holders.get(s.panelistId) === scorer.id && (s.submittedAt || s.conflictAt));
+  if (before) return { status: 409, body: { error: 'The panelist whose place they took had already scored this candidate - those marks stand', code: 'SEAT_ALREADY_SCORED' } };
+  const existing = round.panelScores.find((s) => s.panelistId === scorer.id) || null;
+  const now = new Date();
+  const standDown = typeof body.standDown === 'string' ? body.standDown.trim().slice(0, 1000) : '';
+  let action;
+  if (standDown) {
+    if (standDown.length < 3) return { status: 400, body: { error: 'Say briefly why they stood down' } };
+    await model.saveScore(scorer.id, round.id, { marks: {}, comments: null, comment: null, conflictAt: now, conflictReason: standDown, submittedAt: null, enteredBy: byName, enteredAt: now });
+    action = `${scorer.name} recorded as standing down by ${byName}`;
+  } else {
+    const { marks, error } = readMarks(panel.criteria, parseJson(body.marks), { partial: false });
+    if (error) return { status: 400, body: { error } };
+    const comment = typeof body.comment === 'string' ? body.comment.trim().slice(0, 4000) || null : null;
+    const counted = existing && existing.submittedAt && !existing.conflictAt;
+    const changes = counted ? panel.criteria.filter((c) => Number(existing.marks?.[c.id]) !== marks[c.id]) : [];
+    if (counted && changes.length) {
+      const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 2000) : '';
+      if (reason.length < MIN_CHANGE_REASON) {
+        return { status: 400, body: { error: `Say why ${scorer.name}'s marks are being changed (10 characters or more)`, code: 'REASON_REQUIRED' } };
+      }
+      await model.reviseScore(existing.id, marks, changes.map((c) => ({
+        criterionId: c.id, fromValue: existing.marks?.[c.id] ?? null, toValue: marks[c.id], reason, panelistName: `${scorer.name} (entered by ${byName})`
+      })));
+      await model.saveScore(scorer.id, round.id, { comment, enteredBy: byName, enteredAt: now });
+    } else {
+      await model.saveScore(scorer.id, round.id, {
+        marks, comments: null, comment, conflictAt: null, conflictReason: null, submittedAt: existing?.submittedAt && !existing.conflictAt ? existing.submittedAt : now,
+        enteredBy: byName, enteredAt: now
+      });
+    }
+    action = `${scorer.name}'s marks ${counted ? (changes.length ? 'changed' : 'entered again') : 'entered'} by ${byName}`;
+  }
+  if (file) {
+    await model.updateRound(round.id, { scoreSheetUrl: fileUrl(file), scoreSheetName: String(file.originalname || 'score-sheets').slice(0, 190) });
+    if (round.scoreSheetUrl) await removeUploads(round.scoreSheetUrl);
+  }
+  // Their marks changed: they look them over again (which answers anything they said was wrong).
+  await model.updatePanelist(scorer.id, { marksConfirmedAt: null, marksQuery: null, marksQueriedAt: null });
+  await auditService.record({ entityType: 'InterviewRound', entityId: round.id, action, actor: auditService.actorFrom(req) });
+  broadcastDashboardEvent('InterviewPanelUpdated', { vacancyId: panel.vacancyId });
+  return { status: 200 };
+}
+
+// PUT rounds/:roundId/panelists/:panelistId/marks (multipart: marks JSON,
+// comment, reason, standDown, sheet) - HR enters a panelist's marks when the
+// secretary can't (the secretary does it on their link).
+async function recordPanelistMarks(req, res) {
+  const panel = await loadPanel(req, res, ['Scoring']).catch((err) => { discard(req.file); throw err; });
+  if (!panel) { discard(req.file); return; }
+  try {
+    const result = await enterPanelistMarks(req, panel, {
+      roundId: req.params.roundId, panelistId: req.params.panelistId, body: req.body || {}, file: req.file, byName: hrName(req)
+    });
+    if (result.status !== 200) { discard(req.file); return res.status(result.status).json(result.body); }
+    return get(req, res);
+  } catch (err) {
+    discard(req.file);
+    throw err;
+  }
 }
 
 // HR sees each panelist's marks once that candidate's panel is done (every
 // panelist submitted) - as the panelists do - and everything once closed.
+function stateOf(mine) {
+  if (!mine) return 'notStarted';
+  if (mine.conflict) return 'stoodDown';
+  return mine.submitted ? 'submitted' : 'draft';
+}
+
+// For whoever enters them: each scorer's entry for one candidate.
+function entriesOf(panel, row) {
+  return scorersOf(panel, { panelScores: row.scores }).map((p) => {
+    const s = seatWork(row.scores, p.id, 'panelistId');
+    return {
+      panelistId: p.id,
+      name: p.name,
+      state: stateOf(s),
+      marks: s && !s.conflict ? s.marks : {},
+      comment: s?.comment || null,
+      total: s && !s.conflict ? s.total : null,
+      standDownReason: s?.conflict ? s.conflictReason : null,
+      enteredBy: s?.enteredBy || null,
+      enteredAt: s?.enteredAt || null,
+      // Submitted by the panelist this one took over from: it stands.
+      inheritedFrom: s?.inherited ? s.name : null
+    };
+  });
+}
+
 function toHrRow(panel, r) {
   const visible = panel.status === 'Closed' || r.panelDone;
   return {
@@ -196,7 +349,10 @@ function toHrRow(panel, r) {
     panelReviewNote: r.panelReviewNote, panelReviewedBy: r.panelReviewedBy, panelReviewedAt: r.panelReviewedAt,
     assessmentMarks: r.assessmentMarks, assessmentSheets: r.assessmentSheets,
     final: visible ? r.final : null, outcome: visible ? r.outcome : null, rank: visible ? r.rank ?? null : null,
-    recommendation: r.recommendation
+    recommendation: r.recommendation,
+    // While scoring: each panelist's marks as entered, for HR to enter or correct (31 Dec 2026).
+    entries: panel.status === 'Scoring' ? entriesOf(panel, r) : null,
+    scoreSheetName: r.scoreSheetName, scoreSheetUrl: r.scoreSheetUrl
   };
 }
 
@@ -294,6 +450,7 @@ async function get(req, res) {
     panelists: panelists.map((p) => ({
       id: p.id, name: p.name, email: p.email, title: p.title, isChair: p.isChair, isSecretary: p.isSecretary, externalReason: p.externalReason,
       verifiedAt: p.verifiedAt,
+      marksConfirmedAt: p.marksConfirmedAt || null, marksQuery: p.marksQuery || null, marksQueriedAt: p.marksQueriedAt || null,
       scored: rows.filter((r) => r.scores.some((s) => (s.seatId ?? s.panelistId) === p.id && s.submitted)).length,
       tookOverFrom: p.replacesId ? (formerPanelists || []).find((f) => f.id === p.replacesId)?.name ?? null : null
     })),
@@ -755,6 +912,14 @@ async function closePanel(req, panel, { force = false, staffId = null, byName = 
       body: { error: `Some marks were saved but never submitted, so they won't count: ${b.drafts.join(', ')}`, code: 'SCORES_NOT_SUBMITTED', drafts: b.drafts }
     };
   }
+  // Every panelist has looked over the marks entered for them (31 Dec 2026).
+  if ((b.unconfirmed.length || b.queried.length) && !force) {
+    const said = [
+      b.unconfirmed.length && `still to confirm the marks entered for them: ${b.unconfirmed.join(', ')}`,
+      b.queried.length && `said something is wrong with their marks: ${b.queried.join('; ')}`
+    ].filter(Boolean).join('. ');
+    return { status: 409, body: { error: `Not every panelist has confirmed their marks - ${said}.`, code: 'MARKS_NOT_CONFIRMED', unconfirmed: b.unconfirmed, queried: b.queried } };
+  }
   const live = rows.filter(liveRound(panel)).sort((x, y) => x.applicationId - y.applicationId || x.roundNumber - y.roundNumber);
   const now = new Date();
   const reinstated = [];
@@ -1062,5 +1227,6 @@ module.exports = {
   get, create, update, addPanelist, updatePanelist, removePanelist, reissueLink,
   submitNomination, approveNomination, returnNomination, pendingNominations,
   openScoring, recordAssessment, enterAssessmentMark, missingMarks, close, closePanel, decideExco, computeResults, scorersOf, linkFor, emailPanelist,
+  enterPanelistMarks, recordPanelistMarks, confirmationsOf, readMarks, entriesOf, stateOf,
   lockSheet, setSheetLock, sheetChanges, sheetEditor, setupAccess, openScoringFor
 };

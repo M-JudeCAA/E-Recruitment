@@ -183,7 +183,22 @@ describe('closing the panel', () => {
     expect(res.status).toHaveBeenCalledWith(422);
     const body = res.json.mock.calls[0][0];
     expect(body.code).toBe('PANEL_NOT_READY');
-    expect(body.blockers).toEqual({ notScored: ['Candidate 1'], tooFew: [], assessments: ['Candidate 3 (Competency assessment)'], drafts: [] });
+    expect(body.blockers).toEqual({ notScored: ['Candidate 1'], tooFew: [], assessments: ['Candidate 3 (Competency assessment)'], drafts: [], unconfirmed: [], queried: [] });
+  });
+
+  test('HR enters a panelist\'s marks when the secretary can\'t, and can close over marks not yet confirmed', async () => {
+    prisma.interviewRound.findFirst.mockResolvedValue(round(1, [], { scoreSheetUrl: '/api/files/s.pdf' }));
+    let res = await call(hr.recordPanelistMarks, { user: hro, params: { ...params, roundId: '1', panelistId: '2' }, body: { marks: JSON.stringify({ a: 50, b: 30 }) } });
+    expect(prisma.interviewScore.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: expect.objectContaining({ enteredBy: 'HR Person (HR)' }) }));
+    const entered = { enteredBy: 'HR Person (HR)' };
+    prisma.interviewRound.findMany.mockResolvedValue([round(1, [score(1, 50, 35, entered), score(2, 48, 34, entered), score(3, 49, 36, entered)], { competencyScore: 70 })]);
+    res = await call(hr.close, { user: hro });
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'MARKS_NOT_CONFIRMED' }));
+    prisma.interviewRound.updateMany.mockResolvedValue({ count: 1 });
+    prisma.application.findUnique.mockResolvedValue({ status: 'InterviewScheduled' });
+    prisma.$transaction = jest.fn((fn) => fn(prisma));
+    res = await call(hr.close, { user: hro, body: { force: true } });
+    expect(prisma.interviewPanel.updateMany).toHaveBeenCalledWith({ where: { id: 9, status: 'Scoring' }, data: expect.objectContaining({ status: 'Closed' }) });
   });
 
   test('marks saved but never submitted need HR to confirm they will not count', async () => {
@@ -278,26 +293,107 @@ describe('a panelist\'s link', () => {
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'VERIFICATION_REQUIRED', method: 'code' }));
   });
 
-  test('any candidate on the list can be scored, whatever time the interview was booked for', async () => {
-    prisma.interviewRound.findMany.mockResolvedValue([round(1, [])]); // booked for tomorrow
-    const res = await linkCall(link.saveMarks, 1, { body: { marks: { a: 50 } } });
-    expect(res.status).not.toHaveBeenCalled();
+  // Since 31 Dec 2026 panelists score on paper and the secretary enters their marks.
+  const sheet = { filename: 'sheets.pdf', path: 'x', originalname: 'oral-sheets.pdf' };
+  const enter = (p, panelistId, body, file) => linkCall(link.enterMarks, p, { params: { token: `t${p}`, roundId: '1', panelistId: String(panelistId) }, body, file });
+
+  test('panelists no longer score on their links', async () => {
+    for (const fn of ['saveMarks', 'submit', 'declareConflict', 'revise']) expect(link[fn]).toBeUndefined();
+    const res = await linkCall(link.scoredOnPaper, 2);
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'SECRETARY_ENTERS_MARKS' }));
+  });
+
+  test('the secretary enters a panelist\'s marks, with the signed sheets the first time for the candidate', async () => {
+    prisma.interviewRound.findFirst.mockResolvedValue(round(1, [])); // booked for tomorrow - no time gate
+    let res = await enter(2, 2, { marks: JSON.stringify({ a: 50, b: 30 }) }, sheet);
+    expect(res.status).toHaveBeenCalledWith(403); // a panelist can't
+    res = await enter(4, 2, { marks: JSON.stringify({ a: 50, b: 30 }) });
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'SHEET_REQUIRED' }));
+    res = await enter(4, 2, { marks: JSON.stringify({ a: 50 }) }, sheet);
+    expect(res.status).toHaveBeenCalledWith(400); // every criterion
+    res = await enter(4, 2, { marks: JSON.stringify({ a: 50, b: 45 }) }, sheet);
+    expect(res.status).toHaveBeenCalledWith(400); // above the maximum
+    await enter(4, 2, { marks: JSON.stringify({ a: 50, b: 30 }) }, sheet);
     expect(prisma.interviewScore.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      where: { panelistId_interviewRoundId: { panelistId: 1, interviewRoundId: 1 } }, update: expect.objectContaining({ marks: { a: 50 } })
+      where: { panelistId_interviewRoundId: { panelistId: 2, interviewRoundId: 1 } },
+      create: expect.objectContaining({ marks: { a: 50, b: 30 }, submittedAt: expect.any(Date), enteredBy: 'Secretary Four (secretary)' })
+    }));
+    expect(prisma.interviewRound.update).toHaveBeenCalledWith({ where: { id: 1 }, data: { scoreSheetUrl: '/api/files/sheets.pdf', scoreSheetName: 'oral-sheets.pdf' } });
+    expect(prisma.interviewPanelist.update).toHaveBeenCalledWith({ where: { id: 2 }, data: { marksConfirmedAt: null, marksQuery: null, marksQueriedAt: null } });
+    expect(prisma.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ entityType: 'InterviewRound', action: "Member Two's marks entered by Secretary Four (secretary)" }) });
+  });
+
+  test('the secretary is no scorer - their marks are not entered', async () => {
+    prisma.interviewRound.findFirst.mockResolvedValue(round(1, [], { scoreSheetUrl: '/api/files/s.pdf' }));
+    const res = await enter(4, 4, { marks: JSON.stringify({ a: 50, b: 30 }) });
+    expect(res.status).toHaveBeenCalledWith(404);
+  });
+
+  test('changing marks already entered needs the reason, kept as their history', async () => {
+    prisma.interviewRound.findFirst.mockResolvedValue(round(1, [score(2, 40, 25, { enteredBy: 'Secretary Four (secretary)' })], { scoreSheetUrl: '/api/files/s.pdf' }));
+    let res = await enter(4, 2, { marks: JSON.stringify({ a: 50, b: 30 }), reason: 'typo' });
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'REASON_REQUIRED' }));
+    prisma.$transaction = jest.fn((ops) => Promise.all(ops));
+    res = await enter(4, 2, { marks: JSON.stringify({ a: 50, b: 30 }), reason: 'Misread the sheet for knowledge' });
+    expect(res.status).not.toHaveBeenCalled();
+    expect(prisma.interviewScoreChange.createMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({ scoreId: 102, criterionId: 'a', fromValue: 40, toValue: 50, panelistName: 'Member Two (entered by Secretary Four (secretary))' }),
+        expect.objectContaining({ scoreId: 102, criterionId: 'b', fromValue: 25, toValue: 30 })
+      ]
+    });
+  });
+
+  test('a panelist who stood down is recorded so', async () => {
+    prisma.interviewRound.findFirst.mockResolvedValue(round(1, [], { scoreSheetUrl: '/api/files/s.pdf' }));
+    await enter(4, 3, { standDown: 'Knows the candidate' });
+    expect(prisma.interviewScore.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ conflictAt: expect.any(Date), conflictReason: 'Knows the candidate', submittedAt: null })
     }));
   });
 
-  test('a mark above the criterion\'s maximum is refused', async () => {
-    prisma.interviewRound.findMany.mockResolvedValue([round(1, [])]);
-    const res = await linkCall(link.saveMarks, 1, { body: { marks: { b: 45 } } });
+  test('a panelist sees the marks entered for them and confirms them, or says what is wrong', async () => {
+    prisma.interviewRound.findMany.mockResolvedValue([round(1, [score(2, 40, 30, { enteredBy: 'Secretary Four (secretary)' })])]);
+    let res = await linkCall(link.candidate, 2);
+    let body = res.json.mock.calls[0][0];
+    expect(body.mine).toMatchObject({ marks: { a: 40, b: 30 }, submitted: true });
+    expect(body.editable).toBe(false);
+    expect(body.entry).toBeNull();
+    res = await linkCall(link.queryMarks, 2, { body: { reason: 'short' } });
     expect(res.status).toHaveBeenCalledWith(400);
+    await linkCall(link.queryMarks, 2, { body: { reason: 'I gave 45 for knowledge, not 40' } });
+    expect(prisma.interviewPanelist.update).toHaveBeenCalledWith({ where: { id: 2 }, data: { marksConfirmedAt: null, marksQuery: 'I gave 45 for knowledge, not 40', marksQueriedAt: expect.any(Date) } });
+    expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({ to: 'four@caa.co.ug', html: expect.stringContaining('I gave 45 for knowledge, not 40') }));
+    await linkCall(link.confirmMarks, 2);
+    expect(prisma.interviewPanelist.update).toHaveBeenCalledWith({ where: { id: 2 }, data: { marksConfirmedAt: expect.any(Date), marksQuery: null, marksQueriedAt: null } });
   });
 
-  test('submitting needs every criterion marked', async () => {
+  test('nothing to confirm before marks are entered', async () => {
     prisma.interviewRound.findMany.mockResolvedValue([round(1, [])]);
-    const res = await linkCall(link.submit, 1, { body: { marks: { a: 50 } } });
-    expect(res.status).toHaveBeenCalledWith(400);
-    expect(prisma.interviewScore.updateMany).not.toHaveBeenCalled();
+    const res = await linkCall(link.confirmMarks, 2);
+    expect(res.status).toHaveBeenCalledWith(422);
+  });
+
+  test('the secretary sees every panelist\'s entry for a candidate, and who has confirmed', async () => {
+    prisma.interviewRound.findMany.mockResolvedValue([round(1, [score(1, 50, 30, { enteredBy: 'S' }), score(2, 40, 30, { enteredBy: 'S' })], { scoreSheetUrl: '/api/files/s.pdf', scoreSheetName: 'sheets.pdf' })]);
+    let res = await linkCall(link.candidate, 4);
+    const body = res.json.mock.calls[0][0];
+    expect(body.entry.panelists.map((e) => [e.name, e.state, e.total])).toEqual([['Chair Person', 'submitted', 80], ['Member Two', 'submitted', 70], ['Member Three', 'notStarted', null]]);
+    expect(body.entry.scoreSheetName).toBe('sheets.pdf');
+    res = await linkCall(link.view, 4);
+    const v = res.json.mock.calls[0][0];
+    expect(v.candidates[0].entered).toBe(2);
+    expect(v.panelists[0]).toHaveProperty('marksConfirmedAt', null);
+    expect(v.closeProblems.unconfirmed).toEqual(['Chair Person', 'Member Two']);
+  });
+
+  test('the panel closes from a link only once every panelist has confirmed their marks', async () => {
+    const entered = { enteredBy: 'Secretary Four (secretary)' };
+    prisma.interviewRound.findMany.mockResolvedValue([round(1, [score(1, 50, 35, entered), score(2, 48, 34, entered), score(3, 49, 36, entered)], { competencyScore: 70 })]);
+    const res = await linkCall(link.close, 4);
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'MARKS_NOT_CONFIRMED', unconfirmed: ['Chair Person', 'Member Two', 'Member Three'] }));
   });
 
   test('other panelists\' marks stay hidden until everyone has scored the candidate', async () => {
@@ -313,42 +409,13 @@ describe('a panelist\'s link', () => {
     expect(body.panel.oral).toBe(75);
   });
 
-  test('a panelist changes their own submitted marks any time before close, with a reason, kept - however close the totals', async () => {
-    prisma.interviewRound.findMany.mockResolvedValue([round(1, [score(1, 50, 30), score(2, 40, 25), score(3, 50, 32)])]);
-    let res = await linkCall(link.revise, 2, { body: { marks: { a: 50, b: 30 }, reason: 'short' } });
-    expect(res.status).toHaveBeenCalledWith(400);
-    prisma.$transaction = jest.fn((ops) => Promise.all(ops));
-    res = await linkCall(link.revise, 2, { body: { marks: { a: 50, b: 30 }, reason: 'Discussed the answer on budgeting again' } });
-    expect(res.status).not.toHaveBeenCalled();
-    expect(prisma.interviewScoreChange.createMany).toHaveBeenCalledWith({
-      data: [
-        expect.objectContaining({ scoreId: 102, criterionId: 'a', fromValue: 40, toValue: 50, panelistName: 'Member Two' }),
-        expect.objectContaining({ scoreId: 102, criterionId: 'b', fromValue: 25, toValue: 30 })
-      ]
-    });
-    // No review is started: there is none any more.
-    expect(prisma.interviewRound.updateMany).not.toHaveBeenCalled();
-  });
-
-  test('only submitted marks are changed this way', async () => {
-    prisma.interviewRound.findMany.mockResolvedValue([round(1, [score(2, 40, 25, { submittedAt: null })])]);
-    const res = await linkCall(link.revise, 2, { body: { marks: { a: 50, b: 30 }, reason: 'Discussed the answer on budgeting again' } });
-    expect(res.status).toHaveBeenCalledWith(422);
-  });
-
-  test('the secretary does not score - and is not waited for', async () => {
-    prisma.interviewRound.findMany.mockResolvedValue([round(1, [])]);
-    for (const fn of [link.saveMarks, link.submit, link.declareConflict]) {
-      const res = await linkCall(fn, 4, { body: { marks: { a: 50, b: 30 }, reason: 'I know them' } });
-      expect(res.status).toHaveBeenCalledWith(403);
-      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'SECRETARY_DOES_NOT_SCORE' }));
-    }
+  test('the secretary is not waited for, and follows the results', async () => {
     prisma.interviewRound.findMany.mockResolvedValue([round(1, [score(1, 50, 30), score(2, 40, 30), score(3, 45, 30)])]);
     const res = await linkCall(link.candidate, 4);
     const body = res.json.mock.calls[0][0];
     expect(body.scores).toBe(false);
     expect(body.panelDone).toBe(true);
-    expect(body.panel.oral).toBe(75); // the secretary follows the results
+    expect(body.panel.oral).toBe(75);
   });
 
   test('the chair or the secretary closes the panel from their link; a member can\'t', async () => {
@@ -481,10 +548,12 @@ describe('a place handed over (17 Dec 2026)', () => {
     expect(two).toMatchObject({ state: 'submitted', panelDone: false, myTotal: null });
   });
 
-  test('the substitute can\'t score again what was submitted for the seat', async () => {
+  test('the substitute\'s marks can\'t be entered again for what was submitted for the seat', async () => {
     asLink('t5');
     const res = mockRes();
-    await link.submit({ params: { token: 't5', roundId: '1' }, body: { marks: { a: 10, b: 10 } } }, res);
+    prisma.interviewRound.findFirst.mockResolvedValue(round(1, [score(1, 50, 30), score(2, 40, 30), score(3, 45, 30)], { scoreSheetUrl: '/api/files/s.pdf' }));
+    asLink('t4');
+    await link.enterMarks({ params: { token: 't4', roundId: '1', panelistId: '5' }, body: { marks: JSON.stringify({ a: 10, b: 10 }) } }, res);
     expect(res.status).toHaveBeenCalledWith(409);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'SEAT_ALREADY_SCORED' }));
     expect(prisma.interviewScore.upsert).not.toHaveBeenCalled();

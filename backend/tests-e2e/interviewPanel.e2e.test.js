@@ -123,24 +123,31 @@ test('panelists score in the system; closing writes the results; the merit list 
   const committeeCookie = `${verification.COOKIE}=${verification.sessionValue(panelists[0])}`;
   expectStatus(await request(app).get(`/api/interview-panel/${panelists[0].token}`).set('Cookie', committeeCookie), 401);
 
-  // Scored though the interview is booked for tomorrow - the candidate is there.
+  // Panelists score on paper; the secretary enters their marks (31 Dec 2026) -
+  // though the interview is booked for tomorrow: the candidate is there.
   const view = expectStatus(await as(panelists[0]).get(), 200).body;
   expect(view.candidates).toHaveLength(2);
   const [ann, bob] = rounds;
+  expect(expectStatus(await as(panelists[0]).post(`/candidates/${ann.id}/submit`, { marks: { k: 50, c: 30 } }), 403).body.code).toBe('SECRETARY_ENTERS_MARKS');
+  const sheets = () => [Buffer.from('%PDF-1.4 oral sheets'), { filename: 'Oral sheets.pdf', contentType: 'application/pdf' }];
+  const enter = (r, p, marks) => as(secretary).putForm(`/candidates/${r.id}/panelists/${p.id}/marks`).field('marks', JSON.stringify(marks));
+  // A member can't enter marks; the first entry for a candidate needs the signed sheets.
+  expectStatus(await as(panelists[1]).putForm(`/candidates/${ann.id}/panelists/${panelists[1].id}/marks`).field('marks', JSON.stringify({ k: 50, c: 30 })).attach('sheet', ...sheets()), 403);
+  expect(expectStatus(await enter(ann, panelists[0], { k: 54, c: 36 }), 400).body.code).toBe('SHEET_REQUIRED');
   // Ann: 90, 88, 86 -> oral 88. Bob: 50, 55, 70 - 20 apart, no review any more (14 Dec 2026).
   const marks = { [ann.id]: [[54, 36], [52, 36], [50, 36]], [bob.id]: [[30, 20], [33, 22], [42, 28]] };
-  for (const [i, p] of panelists.entries()) {
-    for (const r of [ann, bob]) {
+  for (const r of [ann, bob]) {
+    for (const [i, p] of panelists.entries()) {
       const [k, c] = marks[r.id][i];
-      expectStatus(await as(p).post(`/candidates/${r.id}/submit`, { marks: { k, c } }), 200);
-      if (i === 0) {
-        // Private until everyone has scored.
-        expect(expectStatus(await as(p).get(`/candidates/${r.id}`), 200).body.panel).toBeNull();
-      }
+      const req = enter(r, p, { k, c });
+      expectStatus(await (i === 0 ? req.attach('sheet', ...sheets()) : req), 200);
     }
   }
-  // The secretary doesn't score.
-  expect(expectStatus(await as(secretary).post(`/candidates/${ann.id}/submit`, { marks: { k: 50, c: 30 } }), 403).body.code).toBe('SECRETARY_DOES_NOT_SCORE');
+  expect((await prisma.interviewRound.findUnique({ where: { id: ann.id } })).scoreSheetName).toBe('Oral sheets.pdf');
+  // The panelist sees the marks entered for them.
+  expect(expectStatus(await as(panelists[1]).get(`/candidates/${ann.id}`), 200).body.mine).toEqual(expect.objectContaining({ marks: { k: 52, c: 36 }, submitted: true }));
+  // The secretary is no scorer.
+  expectStatus(await enter(ann, secretary, { k: 50, c: 30 }), 404);
 
   // Not closable yet: no assessment marks.
   let res = expectStatus(await api(tokens.shro).post(`${base}/close`, {}), 422);
@@ -148,9 +155,12 @@ test('panelists score in the system; closing writes the results; the merit list 
     assessments: ['Ann Strong (Psychometric test, Practical test)', 'Bob Weak (Psychometric test, Practical test)']
   }));
 
-  // Member Three lowers their submitted marks, with the reason (kept): 70 -> 66.
-  expectStatus(await as(panelists[2]).put(`/candidates/${bob.id}/revise`, { marks: { k: 40, c: 26 }, reason: 'Agreed the budgeting answer was weak' }), 200);
+  // Member Three says a mark is wrong; the secretary corrects it, with the reason (kept): 70 -> 66.
+  expectStatus(await as(panelists[2]).post('/marks/query', { reason: 'I gave Bob 40 for knowledge, not 42' }), 200);
+  expect(expectStatus(await enter(bob, panelists[2], { k: 40, c: 26 }), 400).body.code).toBe('REASON_REQUIRED');
+  expectStatus(await enter(bob, panelists[2], { k: 40, c: 26 }).field('reason', 'Agreed the budgeting answer was weak'), 200);
   expect(await prisma.interviewScoreChange.count()).toBe(2);
+  expect((await prisma.interviewPanelist.findUnique({ where: { id: panelists[2].id } })).marksQuery).toBeNull();
 
   // The secretary enters the psychometric marks on their link, with the signed sheet; a member can't.
   const sheetPdf = () => [Buffer.from('%PDF-1.4 result sheet'), { filename: 'Psychometric.pdf', contentType: 'application/pdf' }];
@@ -177,6 +187,10 @@ test('panelists score in the system; closing writes the results; the merit list 
     .field('score', '90').field('recommendation', 'Shortlist').attach('scoreSheet', Buffer.from('%PDF-1.4 x'), { filename: 's.pdf', contentType: 'application/pdf' });
   expect(expectStatus(res, 409).body.code).toBe('SCORED_BY_PANEL');
 
+  // Not closed until every panelist has confirmed the marks entered for them.
+  res = expectStatus(await as(secretary).post('/close', {}), 409);
+  expect(res.body).toEqual(expect.objectContaining({ code: 'MARKS_NOT_CONFIRMED', unconfirmed: panelists.map((p) => p.name) }));
+  for (const p of panelists) expectStatus(await as(p).post('/marks/confirm', {}), 200);
   const closed = expectStatus(await api(tokens.shro).post(`${base}/close`, {}), 200).body.panel;
   expect(closed.status).toBe('Closed');
   // The report is the DHRA's to present to EXCO: told, and an Inbox item to open it.
