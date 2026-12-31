@@ -26,6 +26,33 @@ describe('tierBelow', () => {
   });
 });
 
+describe('delegateRoles (31 Dec 2026)', () => {
+  test.each([
+    ['Director', ['Manager', 'Principal_HR_Officer']],
+    ['Manager', ['Principal_HR_Officer', 'Senior_HR_Officer']],
+    ['Principal_HR_Officer', ['Senior_HR_Officer']],
+    ['Senior_HR_Officer', ['HR_Officer']],
+    ['HR_Officer', []]
+  ])('%s may delegate to %j', (role, expected) => {
+    expect(delegationController.delegateRoles(role)).toEqual(expected);
+  });
+
+  test('a Director can delegate to a Principal HR Officer, not to a Senior HR Officer', async () => {
+    prisma.delegation.create.mockResolvedValue({ id: 1 });
+    const body = { delegateId: '4', startDate: '2026-01-01', endDate: '2026-01-05', reason: 'leave' };
+    prisma.staffUser.findUnique.mockResolvedValue({ id: 4, role: 'Principal_HR_Officer', active: true });
+    const ok = mockRes();
+    await delegationController.create({ body, user: { id: 1, role: 'Director' } }, ok);
+    expect(ok.status).toHaveBeenCalledWith(201);
+
+    prisma.staffUser.findUnique.mockResolvedValue({ id: 4, role: 'Senior_HR_Officer', active: true });
+    const refused = mockRes();
+    await delegationController.create({ body, user: { id: 1, role: 'Director' } }, refused);
+    expect(refused.status).toHaveBeenCalledWith(400);
+    expect(refused.json).toHaveBeenCalledWith({ error: 'Delegate must be a Manager or Principal HR Officer' });
+  });
+});
+
 describe('create', () => {
   test('an HR Officer has nobody below them to delegate to', async () => {
     const req = {

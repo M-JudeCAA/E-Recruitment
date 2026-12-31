@@ -10,6 +10,20 @@ function tierBelow(role) {
   return Object.keys(ROLE_RANK).find((r) => ROLE_RANK[r] === targetRank) || null;
 }
 
+// Who each tier may delegate to (the director's remarks, 31 Dec 2026): a
+// Director down to a Principal HR Officer, a Manager down to a Senior HR
+// Officer; the others, as before, only the tier just below. Highest first.
+const LOWEST_DELEGATE = { Director: 'Principal_HR_Officer', Manager: 'Senior_HR_Officer' };
+function delegateRoles(role) {
+  const below = tierBelow(role);
+  if (!below) return [];
+  const floor = ROLE_RANK[LOWEST_DELEGATE[role] || below];
+  return Object.keys(ROLE_RANK)
+    .filter((r) => ROLE_RANK[r] < ROLE_RANK[role] && ROLE_RANK[r] >= floor)
+    .sort((a, b) => ROLE_RANK[b] - ROLE_RANK[a]);
+}
+const roleWords = (r) => r.replace(/_/g, ' ');
+
 // Self-service delegation: a staff member delegates their OWN authority
 // to a subordinate exactly one tier below them (e.g. a Senior HR
 // Officer delegating to an HR Officer) - there is no separate
@@ -19,8 +33,8 @@ function tierBelow(role) {
 async function create(req, res) {
   const { delegateId, startDate, endDate, reason } = req.body;
 
-  const requiredDelegateRole = tierBelow(req.user.role);
-  if (!requiredDelegateRole) {
+  const allowedRoles = delegateRoles(req.user.role);
+  if (!allowedRoles.length) {
     return res.status(422).json({
       error: `${req.user.role.replace(/_/g, ' ')} has no tier below it - there is nobody to delegate to`
     });
@@ -28,9 +42,9 @@ async function create(req, res) {
 
   const delegate = await staffModel.findById(Number(delegateId));
   if (!delegate || !delegate.active) return res.status(400).json({ error: 'Delegate must be an active staff account' });
-  if (delegate.role !== requiredDelegateRole) {
+  if (!allowedRoles.includes(delegate.role)) {
     return res.status(400).json({
-      error: `Delegate must be a ${requiredDelegateRole.replace(/_/g, ' ')}`
+      error: `Delegate must be a ${allowedRoles.map(roleWords).join(' or ')}`
     });
   }
 
@@ -62,4 +76,4 @@ async function list(req, res) {
   res.json(delegations);
 }
 
-module.exports = { create, list, tierBelow };
+module.exports = { create, list, tierBelow, delegateRoles };
