@@ -169,3 +169,19 @@ test('a vacancy above the approved headcount needs a reason, and a Director to a
     expect.objectContaining({ inRecruitment: 2, available: 0 })
   );
 });
+
+test('the Positions page knocks off the posts already advertised (31 Dec 2026)', async () => {
+  await prisma.position.update({ where: { id: org.position.id }, data: { headcount: 5, occupied: 1 } });
+  const vacancy = (jobRef, status, positionsRequired) => prisma.vacancy.create({
+    data: {
+      jobRef, title: 'HR Analyst', positionId: org.position.id, departmentId: org.department.id, postingType: 'External',
+      status, positionsRequired, createdById: staff.hro.id
+    }
+  });
+  await vacancy('UCAA/ADV/EXT/910/2026', 'Open', 2);
+  await vacancy('UCAA/ADV/EXT/911/2026', 'PendingApproval', 1);
+  await vacancy('UCAA/ADV/EXT/912/2026', 'Closed', 3); // no longer recruiting
+
+  const [row] = expectStatus(await api(tokens.hro).get('/api/positions/admin'), 200).body;
+  expect(row).toEqual(expect.objectContaining({ headcount: 5, occupied: 1, advertised: 3, notAdvertised: 1 }));
+});

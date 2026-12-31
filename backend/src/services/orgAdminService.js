@@ -6,6 +6,7 @@ const { approverRights } = require('./orgApprovalService');
 const { levelFromInput, LEVEL_WORDS } = require('../utils/positionLevels');
 const { clean, normalizeCode, codeError, nameError } = require('../utils/orgFields');
 const { AppError } = require('../utils/errorResponse');
+const { RECRUITING } = require('./headcountService');
 
 // Managing the organisation structure after something is added - the
 // Directorates, Departments and Positions pages: lists with what each one
@@ -112,7 +113,24 @@ async function listPositions() {
     },
     orderBy: [{ department: { directorate: { code: 'asc' } } }, { department: { code: 'asc' } }, { level: 'desc' }, { name: 'asc' }]
   });
-  return rows.map(({ _count, ...p }) => ({ ...p, vacancyCount: _count.vacancies, reportingVacancyCount: _count.vacanciesReportingHere }));
+  // Posts knocked off as advertised (the director's remarks, 31 Dec 2026):
+  // the unfilled posts of vacancies still recruiting for the title - waiting
+  // for approval or advertised - as headcountService counts them.
+  const recruiting = await prisma.vacancy.findMany({
+    where: { status: { in: RECRUITING } },
+    select: { positionId: true, positionsRequired: true, _count: { select: { hires: true } } }
+  });
+  const advertised = new Map();
+  for (const v of recruiting || []) {
+    advertised.set(v.positionId, (advertised.get(v.positionId) || 0) + Math.max(0, v.positionsRequired - v._count.hires));
+  }
+  return rows.map(({ _count, ...p }) => {
+    const posts = advertised.get(p.id) || 0;
+    return {
+      ...p, vacancyCount: _count.vacancies, reportingVacancyCount: _count.vacanciesReportingHere, advertised: posts,
+      notAdvertised: p.headcount == null ? null : Math.max(0, p.headcount - (p.occupied || 0) - posts)
+    };
+  });
 }
 
 // --- Editing ----------------------------------------------------------------
