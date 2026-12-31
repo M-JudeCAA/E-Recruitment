@@ -396,6 +396,26 @@ async function recordResult(req, res) {
   }
 }
 
+// PUT /:stageId/report (multipart document) - a report on the stage HR
+// attaches (the examiner's, the medical board's; 31 Dec 2026), once results
+// are being recorded and until EXCO has decided on the stage. A new one
+// replaces it; each is audited on the vacancy.
+async function attachReport(req, res) {
+  const stage = await loadStage(req, res, ['Recording', 'Closed']).catch((err) => { discard(req.file); throw err; });
+  if (!stage) { discard(req.file); return; }
+  if (!req.file) return res.status(400).json({ error: 'Attach the report', code: 'REPORT_REQUIRED' });
+  const name = String(req.file.originalname || 'stage-report').slice(0, 190);
+  const moved = await prisma.selectionStage.updateMany({
+    where: { id: stage.id, status: { in: ['Recording', 'Closed'] } },
+    data: { reportUrl: fileUrl(req.file), reportName: name, reportUploadedAt: new Date(), reportUploadedById: req.user.id }
+  });
+  if (moved.count === 0) { discard(req.file); return res.status(409).json({ error: 'The stage changed meanwhile - reload and try again' }); }
+  if (stage.reportUrl) await removeUploads(stage.reportUrl);
+  await audit(stage.vacancyId, `${stage.name} report ${stage.reportUrl ? 'replaced' : 'attached'}: ${name}`, req);
+  broadcastDashboardEvent('SelectionStagesUpdated', { vacancyId: stage.vacancyId });
+  return list({ ...req, params: { vacancyId: String(stage.vacancyId) } }, res);
+}
+
 // POST /:stageId/close - every candidate's result in: the outcomes by the
 // stage's rule. Nobody is told; EXCO decides on the stage's report.
 async function close(req, res) {
@@ -562,6 +582,6 @@ async function decideExco(req, res) {
 }
 
 module.exports = {
-  list, create, update, remove, addAssessor, removeAssessor, reissueLink, invite, recordResult, close, decideExco,
+  list, create, update, remove, addAssessor, removeAssessor, reissueLink, invite, recordResult, close, attachReport, decideExco,
   present, poolWhere, linkFor, emailAssessor, STAGE_INCLUDE
 };

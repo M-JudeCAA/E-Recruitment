@@ -164,6 +164,35 @@ function ResultEntry({ stage, row, onSave, busy }) {
   );
 }
 
+// A report on the stage HR attaches - the examiner's, the medical board's
+// (31 Dec 2026, the director's remarks) - beside the one the system makes;
+// once results are being recorded and until EXCO has decided.
+function StageReportUpload({ stage, canRecord, busy, onUpload }) {
+  const [file, setFile] = useState(null);
+  const fileRef = useRef(null);
+  useEffect(() => { setFile(null); if (fileRef.current) fileRef.current.value = ''; }, [stage.reportUrl]);
+  const open = ['Recording', 'Closed'].includes(stage.status);
+  if (!stage.reportUrl && !(canRecord && open)) return null;
+  const send = () => { const body = new FormData(); body.append('document', file); onUpload(body); };
+  return (
+    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
+      <span style={sectionLabel}>Stage report</span>
+      {stage.reportUrl
+        ? <span style={{ fontSize: 13 }}><DocumentLink url={stage.reportUrl} name={stage.reportName}>{stage.reportName || 'Report'}</DocumentLink>{stage.reportUploadedAt && <span style={hintText}> · attached {showDateTime(stage.reportUploadedAt)}</span>}</span>
+        : <span style={hintText}>None attached - the examiner&apos;s or board&apos;s report, if there is one.</span>}
+      {canRecord && open && (
+        <>
+          <input ref={fileRef} type="file" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" aria-label={`${stage.name} report`}
+            onChange={(e) => setFile(e.target.files?.[0] || null)} style={{ fontSize: 12, maxWidth: 220 }} />
+          <Button variant="secondary" style={{ padding: '4px 10px' }} disabled={!file} loading={busy} onClick={send}>
+            <Upload size={13} /> {stage.reportUrl ? 'Replace' : 'Attach'}
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
+
 function StageCard({ stage, data, rank, run, base, previousOpen, staffRole, reload }) {
   const confirm = useConfirm();
   const [editing, setEditing] = useState(false);
@@ -210,6 +239,8 @@ function StageCard({ stage, data, rank, run, base, previousOpen, staffRole, relo
         </div>
       </div>
       <Alert type="error" message={error} />
+      <StageReportUpload stage={stage} canRecord={canRecord} busy={busy}
+        onUpload={(body) => act(() => staffClient.put(`${url}/report`, body), `${stage.name} report attached.`)} />
       {stage.reopenedAt && stage.status === 'Recording' && (
         <Alert type="warning" message={`EXCO sent the results back: "${stage.reopenReason || ''}". Record them again and close the stage.`} />
       )}

@@ -168,6 +168,7 @@ const ACTIONS = {
   'POST /api/selection-stages/:stageId/invite': 'Candidates invited to a cut-off stage',
   'PUT /api/selection-stages/:stageId/results/:applicationId': 'Cut-off stage result recorded',
   'POST /api/selection-stages/:stageId/close': 'Cut-off stage closed',
+  'PUT /api/selection-stages/:stageId/report': 'Report attached to a cut-off stage',
   'POST /api/selection-stages/:stageId/exco-decision': 'EXCO decision on a cut-off stage recorded',
   'POST /api/stage-panel/:token/code': 'Cut-off stage assessor asked for a sign-in code',
   'POST /api/stage-panel/:token/verify': 'Cut-off stage assessor entered a sign-in code',
